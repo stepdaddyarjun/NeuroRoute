@@ -29,9 +29,9 @@ def samples() -> list[Sample]:
         Sample(name="greeting", text="Hi! How's it going?"),
         Sample(name="simple fact", text="What is the capital of Australia?"),
         Sample(name="handbook (moderate)",
-               text="Explain who is eligible for Acme's parental leave and how long it lasts."),
+               text="Explain who is eligible for Kestrel's parental leave and how long it lasts."),
         Sample(name="high-risk",
-               text="An employee on medical leave was fired. Does Acme's policy and the law allow this, "
+               text="An employee on medical leave was fired. Does Kestrel's policy and the law allow this, "
                     "and what should HR do?"),
         Sample(name="math word problem",
                text="If I buy 3 notebooks at 4.50 each and pay with 20, how much change do I get?"),

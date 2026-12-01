@@ -260,6 +260,11 @@ legal) and several questions in one, so retrieval and verification are both need
 }
 ```
 
+**Note (P3, real corpus):** with the real BM25 probe, this exact high-risk question scores 0.23 (below the 0.35 gate),
+because its key words (fired, law, medical, HR) are not in the Kestrel documents. So the live plan is
+`llm_strong -> verify` without retrieval. A high-risk question that IS covered by the documents (for example,
+about security incident rules) gets `retrieve -> llm_strong -> verify` as shown above.
+
 These three plans have different nodes, different edges and different conditions. That is the
 "graph genuinely differs" requirement (MASTER_PROMPT 4D).
 

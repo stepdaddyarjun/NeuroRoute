@@ -84,13 +84,18 @@ def estimate(analysis: InputAnalysis, settings: EstimatorSettings,
     # Retrieval: cheap BM25 probe against the local corpus, plus document-style wording.
     probe_score = max(0.0, min(1.0, float(probe(analysis.text)) if analysis.text else 0.0))
     doc_words = m.get("document", [])
-    needs_retrieval = bool(analysis.text) and (probe_score >= settings.retrieval_probe_gate or bool(doc_words))
+    corpus = getattr(probe, "available", True)
+    if corpus:   # real BM25 probe (P3+): the probe decides
+        needs_retrieval = bool(analysis.text) and probe_score >= settings.retrieval_probe_gate
+    else:        # no corpus loaded: fall back to document-style wording
+        needs_retrieval = bool(analysis.text) and bool(doc_words)
     if needs_retrieval:
         why = (f"BM25 probe {probe_score:.2f} >= gate {settings.retrieval_probe_gate}"
                if probe_score >= settings.retrieval_probe_gate else f"document wording {_ev(doc_words)}")
         hit("retrieval", w["retrieval"], why)
-        if doc_words and probe_score < settings.retrieval_probe_gate and getattr(probe, "available", True):
-            flags.append("document-style question but the local documents scored low")
+    if corpus and doc_words and not needs_retrieval:
+        flags.append(f"document-style wording {_ev(doc_words)} but the local documents scored low "
+                     f"(probe {probe_score:.2f}) - no retrieval")
 
     if analysis.word_count >= settings.length_very_long_words:
         hit("length", w["length_very_long"], f"{analysis.word_count} words (weak signal)")

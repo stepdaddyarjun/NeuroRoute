@@ -6,7 +6,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P0 Setup: planning docs, folder structure, `.venv`, dependencies installed
 - [x] P1 Core: config, schemas, adapters + mock, smoke test, analyzer, estimator, budget, registry, planner, tests
 - [x] P2 Execution: DAG executor, LangGraph loop, tracing, FastAPI, first real end-to-end calls
-- [ ] P3 Retrieval, calculator, vision + test images
+- [x] P3 Retrieval, calculator, vision + test images
 - [ ] P4 Confidence, verifier, escalation, budget termination, demo scenarios
 - [ ] P5 Baselines, 44-case dataset, graders, benchmark runner, charts
 - [ ] P6 Streamlit dashboard
@@ -111,3 +111,43 @@ Deviation from the P2 prompt: it asked for a moderate question to use the STRONG
 - Evaluate accepts everything (no confidence yet); escalation off.
 
 **Next:** P3 (retrieval, calculator, vision + test images) after user approval.
+
+### P3 — Retrieval, calculator, vision (2026-12-02)
+**Works (265 tests pass, offline, mock):**
+- `data/docs/`: 9 fictional **Kestrel Robotics** documents (handbook, leave and travel, KR-7 spec, Scout spec, warranty
+  and refunds, IT security, on-call runbook, API rate limits, 2025 annual summary). 387-497 words each, specific
+  numbers, names and dates. `README.md` says it is all fictional (not indexed).
+- `components/retrieval.py`: paragraph chunking with 1-paragraph overlap (57 chunks, about 100 words each), BM25Okapi
+  index built ONCE per router (test proves 1 build for 3 requests), `retrieve(query, k)`, relevance gate =
+  0.6 x normalised top score + 0.4 x IDF-weighted query-term coverage (word terms only; numbers alone never count),
+  threshold 0.35. The context cites `[doc:chunk]`. The Retriever is the estimator's probe (callable). With a real corpus,
+  retrieval is decided by the probe, not by document-style wording.
+  Calibration on 17 in-corpus vs 12 off-corpus questions: lowest in = 0.46, highest out = 0.31 (clean split at 0.35).
+  Tried light stemming: it raised false matches ("receipt" -> expense "receipts", 0.62), so it was reverted.
+- `components/calculator.py`: ast whitelist evaluator (no eval/exec/subprocess; a test checks the module's own AST),
+  limits on length / tree size / exponent / result; `parse_expression` handles JSON in fences or prose. 49 malicious
+  or invalid inputs rejected.
+- Vision is a real model node; it is the ONLY node that gets the image (executor never attaches it elsewhere; the adapter
+  guard is a second net). Tests: image + document question -> retrieve + vision, image only in the vision call.
+- Math path retrieves first when the numbers live in the documents ("3 KR-7 arms" -> the extraction step sees
+  EUR 18,900). A test checks the "retrieval" routing decision always matches the graph.
+- `scripts/make_test_images.py`: 7 deterministic images + `data/images/answers.json`.
+- Mock: the extraction step returns `[MOCK] {"expression": ...}` when the question contains an explicit expression, so
+  offline demos can use the calculator path. Pure word problems make the calculator fail and fall back (no invented result).
+
+**Real end-to-end (Groq free tier, 4 model calls, $0 billed):**
+| path | question | plan | result | latency | tokens in/out |
+|---|---|---|---|---|---|
+| retrieval | vacation days per year | retrieve -> llm_small (medium fallback skipped) | 25 days (+28 after 5 yrs), correct | 1.2 s | 598/118 |
+| calculator | 5000 EUR, 4% monthly, 3 yrs | llm_small -> calculator -> llm_small | `5000*(1+0.04/12)**(12*3)` = 5636.36, correct | 4.5 s | 289/371 |
+| vision | receipt.png total | vision | EUR 14.40, correct | 2.6 s | 1339/169 |
+
+**Doesn't / open:**
+- Answers don't cite `[doc:chunk]` themselves (the context does). The money answer is not rounded to cents
+  ("5636.359373 euros"). Both are small prompt tweaks; candidates for P4/P7.
+- The ARCHITECTURE high-risk example no longer retrieves with the real corpus (dismissal law is not in the docs). Noted there.
+- The receipt question's probe is 0.31, close to the 0.35 gate. Watch it in the P5 benchmark.
+- verify is still a stub (P4); evaluate still accepts everything; escalation off.
+
+**Next:** P4 (confidence, verifier, escalation, budget termination, demo scenarios) after user approval.
+

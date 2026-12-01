@@ -163,10 +163,12 @@ def test_image_never_reaches_a_text_model(run, settings):
     import base64, io
     from PIL import Image
     buf = io.BytesIO(); Image.new("RGB", (8, 8), "red").save(buf, "PNG")
-    res, rec, plan = run("What colour is this?", image=base64.b64encode(buf.getvalue()).decode())
+    rec = Recorder(capture=True)
+    res, _, plan = run("What colour is this?", image=base64.b64encode(buf.getvalue()).decode(), recorder=rec)
     assert [n.type for n in plan.nodes] == [T.vision]
-    assert status(res) == {"n1": S.not_implemented} and rec.roles == []   # vision arrives in P3
-    assert res.answer is None
+    assert status(res) == {"n1": S.executed} and rec.roles == [ModelRole.vision]   # real vision node (P3)
+    part = rec.messages[0][-1]["content"][1]
+    assert part["type"] == "image_url" and part["image_url"]["url"].startswith("data:image/png;base64,")
 
 
 def test_truncated_answer_is_flagged(run):

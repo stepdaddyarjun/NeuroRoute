@@ -2,7 +2,7 @@
 
 Policy in plain words:
 - Image input          -> [retrieve ->] vision  (only the vision node ever sees the image)
-- Math / word problem  -> llm_small extracts {"expression"} -> calculator ->
+- Math / word problem  -> [retrieve ->] llm_small extracts {"expression"} -> calculator ->
                           llm_small phrases the result   (if the tool succeeded)
                           or a stronger model answers     (if the tool failed)
 - Needs documents      -> retrieve -> tier model with context (if relevant)
@@ -119,7 +119,12 @@ class Planner:
                            task=LLMTask.answer, use_context_from=retrieve_id)
             answer_ids = [answer]
         elif est.needs_tool:
-            extract = b.add(NodeType.llm_small, task=LLMTask.extract_expression)
+            # Math. If the numbers live in our documents ("price of 3 KR-7 arms"), retrieve first and let the
+            # extraction step read the context.
+            if est.needs_retrieval:
+                retrieve_id = b.add(NodeType.retrieve, top_k=top_k)
+            extract = b.add(NodeType.llm_small, [retrieve_id] if retrieve_id else [],
+                            task=LLMTask.extract_expression, use_context_from=retrieve_id)
             calc = b.add(NodeType.calculator, [extract], expression_from=extract)
             answer = b.add(NodeType.llm_small, [calc], Condition.if_tool_succeeded,
                            task=LLMTask.phrase_tool_result, tool_result_from=calc)

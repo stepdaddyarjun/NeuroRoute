@@ -63,10 +63,16 @@ end-to-end calls.
 relevance gate, safe ast calculator + word-problem flow, vision node, `scripts/make_test_images.py`.
 
 **Acceptance**
-- [ ] Handbook questions retrieve the right document. Off-topic questions fail the gate (tests)
-- [ ] Calculator tests: correct results, rejects `__import__`, attribute access, huge exponents, long input
-- [ ] Generated images have known answers. A real vision call answers at least one correctly
-- [ ] Images never reach a text-only node (test)
+- [x] Handbook questions retrieve the right document. Off-topic questions fail the gate (tests)
+- [x] Calculator tests: correct results, rejects `__import__`, attribute access, huge exponents, long input
+- [x] Generated images have known answers. A real vision call answers at least one correctly
+- [x] Images never reach a text-only node (test)
+- [x] (P3 prompt) 9 fictional Kestrel Robotics documents (387-497 words each) + data/docs/README.md (fictional notice)
+- [x] (P3 prompt) BM25 index built once at startup; retrieve(query, k); relevance gate; context with [doc:chunk] citations; real probe feeds the estimator
+- [x] (P3 prompt) Calculator rejects malicious input (__import__, attribute access, lambda, huge exponents, long input, ...): 49 cases
+- [x] (P3 prompt) scripts/make_test_images.py: 7 images + answers.json (bar chart, receipt total, shape counts, sign text, pie, line)
+- [x] (P3 prompt) Planner: retrieval only when the estimator says so; calculator for math; vision only with an image; image guard test
+- [x] (P3 prompt) Real calls: handbook (retrieval), compound interest (calculator), receipt image (vision) - all correct
 
 ## P4 — Confidence, verifier, escalation, budget stop
 Heuristic confidence with weighted signals, verifier node, escalation controller, amended plans,

@@ -19,6 +19,7 @@ from neuroroute.core.schemas import ExecutionPlan  # noqa: E402
 from neuroroute.planning.demo_samples import samples  # noqa: E402
 from neuroroute.planning.planner import dry_run  # noqa: E402
 from neuroroute.planning.registry import cost_table  # noqa: E402
+from neuroroute.components.retrieval import Retriever  # noqa: E402
 
 
 def graph_signature(plan: ExecutionPlan) -> tuple:
@@ -46,7 +47,9 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = load_settings()
     prices = PriceTable.load(settings.pricing_path)
-    print("DRY RUN - no model is called. Retrieval probe: none yet (P3), so retrieval uses document wording.\n")
+    retriever = Retriever.from_dir(settings.app.retrieval)
+    print(f"DRY RUN - no model is called. Retrieval probe: BM25 over {retriever.doc_count} documents "
+          f"({len(retriever.chunks)} chunks).\n")
     print("Component registry (estimated cost per call at reference prices):")
     for c in cost_table(settings, prices):
         model = c.model or "-"
@@ -55,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
 
     signatures = set()
     for i, s in enumerate(samples(), 1):
-        r = dry_run(s.text, s.image_b64, settings=settings, prices=prices)
+        r = dry_run(s.text, s.image_b64, settings=settings, prices=prices, probe=retriever)
         p, e = r.plan, r.estimate
         signatures.add(graph_signature(p))
         print(f"\n[{i}] {s.name}: {s.text[:90]}{'...' if len(s.text) > 90 else ''}"

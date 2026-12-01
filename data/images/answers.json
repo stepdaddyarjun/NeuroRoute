@@ -1,0 +1,79 @@
+[
+  {
+    "file": "bar_chart.png",
+    "kind": "chart",
+    "question": "Which quarter has the highest value in this bar chart, and what is that value?",
+    "answer": "Q2, 19",
+    "accept": [
+      "q2",
+      "19"
+    ],
+    "accept_mode": "all"
+  },
+  {
+    "file": "receipt.png",
+    "kind": "receipt",
+    "question": "What is the total amount on this receipt?",
+    "answer": "EUR 14.40",
+    "accept": [
+      "14.40",
+      "14.4"
+    ],
+    "accept_mode": "any"
+  },
+  {
+    "file": "circles.png",
+    "kind": "count",
+    "question": "How many circles are in this image?",
+    "answer": "7",
+    "accept": [
+      "7",
+      "seven"
+    ],
+    "accept_mode": "any"
+  },
+  {
+    "file": "sign_text.png",
+    "kind": "text",
+    "question": "What does the sign in this image say?",
+    "answer": "GATE 7 CLOSED",
+    "accept": [
+      "gate 7",
+      "closed"
+    ],
+    "accept_mode": "all"
+  },
+  {
+    "file": "mixed_shapes.png",
+    "kind": "count",
+    "question": "How many triangles are in this image?",
+    "answer": "3",
+    "accept": [
+      "3",
+      "three"
+    ],
+    "accept_mode": "any"
+  },
+  {
+    "file": "pie_chart.png",
+    "kind": "chart",
+    "question": "Which region has the largest share in this pie chart, and what percentage is it?",
+    "answer": "Europe, 64%",
+    "accept": [
+      "europe",
+      "64"
+    ],
+    "accept_mode": "all"
+  },
+  {
+    "file": "line_chart.png",
+    "kind": "chart",
+    "question": "On which day is the temperature highest in this line chart, and what is it?",
+    "answer": "Wednesday, 21 \u00b0C",
+    "accept": [
+      "wed",
+      "21"
+    ],
+    "accept_mode": "all"
+  }
+]

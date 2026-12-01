@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 import time
 
 from neuroroute.adapters.base import Message, guard_image, message_text
 from neuroroute.core.schemas import CallStatus, LLMCallResult, ModelRole
 
 MOCK_PREFIX = "[MOCK]"
+_EXPR = re.compile(r"\(?\s*\d+(?:\.\d+)?(?:\s*(?:\*\*|[-+*/%])\s*\(?\s*\d+(?:\.\d+)?\s*\)?)+")
 
 
 def _approx_tokens(text: str) -> int:
@@ -25,6 +28,13 @@ class MockAdapter:
         self._fixed_text = fixed_text   # for tests that need a specific answer
         self._fail_with = fail_with     # for tests that need a failed call
 
+    @staticmethod
+    def _extracts(messages: list[Message]) -> str | None:
+        """Longest arithmetic-looking substring of the user's text, e.g. "17 * 23 + 5" (None if absent)."""
+        last_user = next((m for m in reversed(messages) if m.get("role") == "user"), {})
+        found = _EXPR.findall(message_text([last_user]))
+        return max(found, key=len).strip() if found else None
+
     def complete(self, messages: list[Message], *, max_tokens: int | None = None,
                  temperature: float | None = None, json_mode: bool = False) -> LLMCallResult:
         guard_image(self.role, messages)
@@ -37,6 +47,12 @@ class MockAdapter:
                                  latency_ms=round((time.perf_counter() - start) * 1000, 3), **common)
         if self._fixed_text is not None:
             body = self._fixed_text
+        elif '"expression"' in prompt and json_mode is False and self._extracts(messages):
+            # Calculator flow: "[MOCK] {"expression": ...}" - still marked; the calculator finds the JSON inside.
+            expr = self._extracts(messages)
+            return LLMCallResult(status=CallStatus.ok, text=f"{MOCK_PREFIX} " + json.dumps({"expression": expr}),
+                                 output_tokens=_approx_tokens(expr), finish_reason="stop",
+                                 latency_ms=round((time.perf_counter() - start) * 1000, 3), **common)
         else:
             last_user = next((m for m in reversed(messages) if m.get("role") == "user"), {})
             question = message_text([last_user]).strip().replace("\n", " ")

@@ -103,6 +103,8 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
             "roles": roles,
             "providers": {name: {"key_set": pc.api_key is not None} for name, pc in settings.providers.items()},
             "escalation_enabled": settings.app.escalation.enabled,
+            "retrieval": {"documents": router.retriever.doc_count, "chunks": len(router.retriever.chunks),
+                          "relevance_threshold": settings.app.retrieval.relevance_threshold},
             "budget_presets": sorted(settings.app.budgets),
             "default_budget_preset": settings.default_budget_preset,
         })

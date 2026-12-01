@@ -8,7 +8,9 @@ Rules (simple words):
   every remaining node is recorded as skipped ("budget exhausted").
 - Each node runs inside try/except. A failure is recorded as FAILED with the error. We never replace
   a failed call with invented text.
-- retrieve / calculator / vision / verify are stubs in P2 that return "not_implemented" (P3, P4).
+- vision is a model node: the ONLY node that ever receives the image (decision 8).
+- retrieve / calculator are components plugged in by the router (P3); without one they return
+  "not_implemented". verify is a stub until P4.
 """
 from __future__ import annotations
 
@@ -30,8 +32,11 @@ from neuroroute.planning.registry import estimate_call, spec
 AdapterFactory = Callable[[ModelRole, Settings], ModelAdapter]
 
 STUB_PHASE = {
-    NodeType.retrieve: "P3", NodeType.calculator: "P3", NodeType.vision: "P3", NodeType.verify: "P4",
+    NodeType.retrieve: "P3 (not configured)", NodeType.calculator: "P3 (not configured)", NodeType.verify: "P4",
 }
+
+# Nodes that call a model. Only `vision` may carry an image.
+MODEL_NODE_TYPES = LLM_NODE_TYPES | {NodeType.vision}
 
 
 class NodeOutput(BaseModel):
@@ -130,7 +135,11 @@ class Executor:
     def _messages(self, node: PlanNode, analysis: InputAnalysis, outputs: dict[str, NodeOutput]) -> list[dict]:
         task = node.params.get("task", LLMTask.answer)
         if task == LLMTask.extract_expression:
-            return build_messages(analysis.text, system=prompts.EXTRACT_EXPRESSION_SYSTEM)
+            system = prompts.EXTRACT_EXPRESSION_SYSTEM
+            ctx = outputs.get(node.params.get("use_context_from") or "")
+            if ctx and ctx.status == NodeStatus.executed and ctx.data.get("relevant") and ctx.data.get("context"):
+                system += prompts.EXTRACT_CONTEXT_SUFFIX.format(context=ctx.data["context"])
+            return build_messages(analysis.text, system=system)
         if task == LLMTask.phrase_tool_result:
             result = outputs[node.params["tool_result_from"]].text
             return build_messages(analysis.text, system=prompts.PHRASE_TOOL_RESULT_SYSTEM.format(result=result))
@@ -140,8 +149,13 @@ class Executor:
             system = prompts.ANSWER_WITH_CONTEXT_SYSTEM.format(context=ctx.data["context"])
         else:
             system = prompts.ANSWER_SYSTEM
-        # Images are NEVER attached here: only the vision node may see them.
-        return build_messages(analysis.text, system=system)
+        if node.type == NodeType.vision:
+            if not analysis.image_data_url:
+                raise ValueError("vision node has no image to look at")
+            return build_messages(analysis.text or "Describe this image.", system=system,
+                                  image_data_url=analysis.image_data_url)
+        # Text-only nodes: the image is NEVER attached (guard_image in the adapter is a second safety net).
+        return build_messages(analysis.text or "(the user sent only an image)", system=system)
 
     def _run_model(self, node: PlanNode, analysis: InputAnalysis, outputs: dict[str, NodeOutput],
                    budget: BudgetManager) -> tuple[NodeResult, NodeOutput]:
@@ -197,8 +211,9 @@ class Executor:
                 try:
                     output = self.components[node.type](node, analysis, outputs)
                     result = NodeResult(node_id=node.id, type=node.type, status=output.status,
-                                        reason=f"{node.type.value} component ran",
-                                        output_summary=_summary(output.text or str(output.data)))
+                                        reason=output.data.get("reason") or f"{node.type.value} component ran",
+                                        error=output.data.get("error"),
+                                        output_summary=_summary(output.text or ""))
                 except Exception as exc:  # noqa: BLE001
                     output = NodeOutput(status=NodeStatus.failed)
                     result = NodeResult(node_id=node.id, type=node.type, status=NodeStatus.failed,
@@ -231,7 +246,7 @@ class Executor:
                 continue
 
             try:
-                if node.type not in LLM_NODE_TYPES:
+                if node.type not in MODEL_NODE_TYPES:
                     raise RuntimeError(f"no runner registered for {node.type.value}")
                 result, output = self._run_model(node, analysis, outputs, budget)
             except Exception as exc:  # noqa: BLE001 - recorded, never hidden, never replaced with invented text

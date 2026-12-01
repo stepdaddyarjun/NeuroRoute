@@ -2,6 +2,9 @@
 
 LangGraph only drives this outer loop. The plan itself is run by the plain-Python Executor.
 
+Components (P3): retrieve = BM25 over data/docs (index built once at startup), calculator = safe ast
+evaluator, vision = VISION_LLM (the only node that sees images). verify arrives in P4.
+
 P2 status:
 - evaluate is a PLACEHOLDER that accepts every answer (heuristic confidence arrives in P4).
 - the escalate edge is wired but switched off by config (settings.yaml: escalation.enabled=false).
@@ -19,6 +22,8 @@ from langgraph.graph import END, START, StateGraph
 from neuroroute.adapters.factory import create_adapter
 from neuroroute.analysis.analyzer import analyze
 from neuroroute.analysis.estimator import RetrievalProbe, estimate
+from neuroroute.components.calculator import make_component as make_calculator
+from neuroroute.components.retrieval import Retriever
 from neuroroute.core.config import ConfigError, Settings
 from neuroroute.core.pricing import PriceTable
 from neuroroute.core.schemas import (BudgetAllocation, ComplexityEstimate, Condition, EscalationRecord, ExecutionPlan,
@@ -51,13 +56,19 @@ class RouteState(TypedDict, total=False):
 class NeuroRouter:
     def __init__(self, settings: Settings, *, prices: PriceTable | None = None,
                  trace_logger: TraceLogger | None = None, adapter_factory: AdapterFactory = create_adapter,
-                 probe: RetrievalProbe | None = None) -> None:
+                 probe: RetrievalProbe | None = None, retriever: Retriever | None = None) -> None:
         self.settings = settings
         self.prices = prices or PriceTable.load(settings.pricing_path)
         self.tracer = trace_logger or TraceLogger()
-        self.probe = probe
+        # The BM25 index is built ONCE here (at app startup) and reused for every request.
+        self.retriever = retriever or Retriever.from_dir(settings.app.retrieval)
+        self.probe = probe or self.retriever          # real BM25 probe for the estimator
         self.planner = Planner(settings, self.prices)
-        self.executor = Executor(settings, self.prices, adapter_factory)
+        components = {
+            NodeType.retrieve: self.retriever.component,
+            NodeType.calculator: make_calculator(settings.app.calculator),
+        }
+        self.executor = Executor(settings, self.prices, adapter_factory, components)
         self.graph = self._build_graph()
 
     # ------------------------------------------------------------ graph wiring

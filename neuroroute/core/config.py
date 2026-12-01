@@ -134,6 +134,24 @@ class BudgetPresetSettings(_Strict):
     latency_deadline_ms: int
 
 
+class RetrievalSettings(_Strict):
+    docs_dir: str = "data/docs"
+    chunk_max_words: int = Field(default=120, ge=20)
+    chunk_overlap_paragraphs: int = Field(default=1, ge=0)
+    bm25_k1: float = 1.5
+    bm25_b: float = 0.75
+    score_weight: float = Field(default=0.6, ge=0, le=1)
+    relevance_threshold: float = Field(default=0.35, ge=0, le=1)
+    max_context_chars: int = 3500
+
+
+class CalculatorSettings(_Strict):
+    max_expression_chars: int = 200
+    max_exponent: int = 100
+    max_abs_result: float = 1e15
+    max_nodes: int = 60
+
+
 class EscalationSettings(_Strict):
     enabled: bool = False   # P2: edge is wired but switched off; P4 turns it on
 
@@ -144,6 +162,8 @@ class AppSettings(_Strict):
     estimator: EstimatorSettings
     planner: PlannerSettings
     budgets: dict[str, BudgetPresetSettings]
+    retrieval: RetrievalSettings = RetrievalSettings()
+    calculator: CalculatorSettings = CalculatorSettings()
     escalation: EscalationSettings = EscalationSettings()
 
 

@@ -74,6 +74,23 @@ planner:
     extract_expression: {input: 250, output: 40}
   context_tokens_per_chunk: 200
 
+retrieval:
+  docs_dir: data/docs           # README.md is skipped
+  chunk_max_words: 120          # paragraphs are grouped into chunks of about this size
+  chunk_overlap_paragraphs: 1   # last paragraph of a chunk is repeated at the start of the next
+  bm25_k1: 1.5
+  bm25_b: 0.75
+  # Relevance gate: relevance = score_weight * normalised_top_score + (1 - score_weight) * query_term_coverage
+  score_weight: 0.6
+  relevance_threshold: 0.35     # below this the retrieved context is "not relevant" and is not used
+  max_context_chars: 3500
+
+calculator:
+  max_expression_chars: 200
+  max_exponent: 100             # |exponent| in a ** b
+  max_abs_result: 1.0e+15
+  max_nodes: 60                 # size of the expression tree
+
 escalation:
   enabled: false   # P2: the escalate edge exists in the LangGraph loop but is switched off (P4 turns it on)
 

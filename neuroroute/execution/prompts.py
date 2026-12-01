@@ -17,6 +17,10 @@ EXTRACT_EXPRESSION_SYSTEM = (
     'Reply with JSON only, exactly like: {"expression": "3 * 4.5"}'
 )
 
+EXTRACT_CONTEXT_SUFFIX = (
+    "\nTake any numbers the question refers to (prices, limits, counts) from this CONTEXT:\n{context}"
+)
+
 PHRASE_TOOL_RESULT_SYSTEM = (
     "A calculator computed the result for the user's question. Write ONE short sentence that answers "
     "the question using exactly this result: {result}"

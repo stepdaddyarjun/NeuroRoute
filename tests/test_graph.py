@@ -87,7 +87,7 @@ def test_baselines(settings, tracer):
     assert [n.type.value for n in small.initial_plan.nodes] == ["retrieve", "llm_small"]
     assert strong.termination_reason == TR.baseline_complete and strong.complexity is None
     assert strong.models_invoked == ["mock:openai/gpt-oss-120b"]
-    assert {r.node_id: r.status for r in strong.node_results} == {"n1": S.not_implemented, "n2": S.executed}
+    assert {r.node_id: r.status for r in strong.node_results} == {"n1": S.executed, "n2": S.executed}   # real BM25
     with pytest.raises(ValueError):
         router.baseline(RouteRequest(text="hi"), Mode.adaptive)
 
