@@ -17,8 +17,8 @@ Real calls are made only for smoke tests, demos and the benchmark.
 - `.gitignore`, planning documents, `.env.example`, `requirements.txt`, folder structure, `.venv`.
 
 **Acceptance**
-- [ ] `.\.venv\Scripts\python.exe -c "import fastapi, langgraph, openai, rank_bm25"` prints no error
-- [ ] `git status` does not list `.env` or `.venv`
+- [x] `.\.venv\Scripts\python.exe -c "import fastapi, langgraph, openai, rank_bm25"` prints no error
+- [x] `git status` does not list `.env` or `.venv`
 
 ## P1 — Core
 Config loader (`.env` + `config/settings.yaml` + `config/pricing.yaml`), Pydantic schemas, redaction,
@@ -26,13 +26,13 @@ Config loader (`.env` + `config/settings.yaml` + `config/pricing.yaml`), Pydanti
 complexity estimator, budget manager, registry, planner (+ dry run), unit tests.
 
 **Acceptance**
-- [ ] `pytest` passes in mock mode with no network
-- [ ] With mock off and `GROQ_API_KEY` removed, startup fails with a message naming `GROQ_API_KEY`
-- [ ] Smoke test reports OK/FAIL, latency and tokens for each of the 5 roles (1 tiny call each, free tier). MEDIUM/VISION/VERIFIER model names are chosen and written to `.env`
-- [ ] Greeting, handbook and high-risk example inputs produce 3 different valid plans, using `llm_small`, `llm_medium` and `llm_strong`+`verify` respectively (brief's easy/moderate/high-risk tiers)
-- [ ] The planner rejects plans with an unknown node type, a cycle or a missing dependency (tests)
-- [ ] Estimator reasons are readable, and a long-but-easy question does not score as complex (test)
-- [ ] Redaction test: a fake key string never appears in log output
+- [x] `pytest` passes in mock mode with no network
+- [x] With mock off and `GROQ_API_KEY` removed, startup fails with a message naming `GROQ_API_KEY`
+- [x] Smoke test reports OK/FAIL, latency and tokens for each of the 5 roles (1 tiny call each, free tier). MEDIUM/VISION/VERIFIER model names are chosen and written to `.env`
+- [x] Greeting, handbook and high-risk example inputs produce 3 different valid plans, using `llm_small`, `llm_medium` and `llm_strong`+`verify` respectively (brief's easy/moderate/high-risk tiers)
+- [x] The planner rejects plans with an unknown node type, a cycle or a missing dependency (tests)
+- [x] Estimator reasons are readable, and a long-but-easy question does not score as complex (test)
+- [x] Redaction test: a fake key string never appears in log output
 
 ## P2 — Execution
 DAG executor (topological order, conditions, per-node results), LangGraph outer loop (escalate is a

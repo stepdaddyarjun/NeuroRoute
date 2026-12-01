@@ -12,17 +12,13 @@ providers:
 
 models:
   # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
-  llama-3.1-8b-instant: {input_per_1m: 0.05, output_per_1m: 0.08}       # TODO-VERIFY
-  # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
-  llama-3.3-70b-versatile: {input_per_1m: 0.59, output_per_1m: 0.79}    # TODO-VERIFY
-  # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
-  qwen/qwen3-32b: {input_per_1m: 0.29, output_per_1m: 0.59}             # TODO-VERIFY
+  qwen/qwen3.8-27b: {input_per_1m: 0.29, output_per_1m: 0.59}           # TODO-VERIFY (price not known yet)
   # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
   openai/gpt-oss-20b: {input_per_1m: 0.075, output_per_1m: 0.30}        # TODO-VERIFY
   # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
   openai/gpt-oss-120b: {input_per_1m: 0.15, output_per_1m: 0.60}        # TODO-VERIFY
   # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
-  meta-llama/llama-4-scout-17b-16e-instruct: {input_per_1m: 0.11, output_per_1m: 0.34}  # TODO-VERIFY
+  allam-2-7b: {input_per_1m: 0.10, output_per_1m: 0.10}                 # TODO-VERIFY (not used by default)
   # source: https://ai.google.dev/gemini-api/docs/pricing, checked: never (TODO-VERIFY)
   gemini-2.5-flash: {input_per_1m: 0.30, output_per_1m: 2.50}           # TODO-VERIFY
 

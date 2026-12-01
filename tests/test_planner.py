@@ -132,11 +132,11 @@ def test_tight_preset_keeps_verifier_when_affordable(plan):
 
 def test_tiny_budget_drops_verifier_then_steps_down(settings, prices):
     budgets = dict(settings.app.budgets)
-    budgets["tiny"] = budgets["tight"].model_copy(update={"max_cost_usd": 0.0008})
+    budgets["tiny"] = budgets["tight"].model_copy(update={"max_cost_usd": 0.0003})
     s = settings.model_copy(update={"app": settings.app.model_copy(update={"budgets": budgets})})
     p = dry_run(COMPLEX_Q, settings=s, prices=prices, budget_preset="tiny").plan
     assert T.verify not in types(p)
-    assert types(p) == [T.llm_medium]                    # strong alone (~$0.0009) didn't fit either
+    assert types(p) == [T.llm_small]   # strong (~$0.00039) and medium (~$0.00035) did not fit either
     assert p.estimate.cost_usd <= p.budget.max_cost_usd
     reasons = {d.decision: d.reason for d in p.routing_decisions}
     assert "dropped" in reasons["verification"]

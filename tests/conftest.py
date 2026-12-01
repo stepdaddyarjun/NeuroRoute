@@ -31,11 +31,11 @@ def _isolate(monkeypatch: pytest.MonkeyPatch) -> None:
 def env(**overrides: str) -> dict[str, str]:
     base = {
         "NEUROROUTE_MOCK": "true",
-        "SMALL_LLM_PROVIDER": "groq", "SMALL_LLM_MODEL": "llama-3.1-8b-instant",
-        "MEDIUM_LLM_PROVIDER": "groq", "MEDIUM_LLM_MODEL": "qwen/qwen3-32b",
-        "STRONG_LLM_PROVIDER": "groq", "STRONG_LLM_MODEL": "llama-3.3-70b-versatile",
-        "VISION_LLM_PROVIDER": "groq", "VISION_LLM_MODEL": "meta-llama/llama-4-scout-17b-16e-instruct",
-        "VERIFIER_LLM_PROVIDER": "groq", "VERIFIER_LLM_MODEL": "openai/gpt-oss-120b",
+        "SMALL_LLM_PROVIDER": "groq", "SMALL_LLM_MODEL": "openai/gpt-oss-20b",
+        "MEDIUM_LLM_PROVIDER": "groq", "MEDIUM_LLM_MODEL": "qwen/qwen3.8-27b",
+        "STRONG_LLM_PROVIDER": "groq", "STRONG_LLM_MODEL": "openai/gpt-oss-120b",
+        "VISION_LLM_PROVIDER": "groq", "VISION_LLM_MODEL": "qwen/qwen3.8-27b",
+        "VERIFIER_LLM_PROVIDER": "groq", "VERIFIER_LLM_MODEL": "qwen/qwen3.8-27b",
     }
     base.update(overrides)
     return base

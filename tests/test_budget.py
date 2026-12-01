@@ -11,7 +11,7 @@ def alloc(**kw) -> BudgetAllocation:
     return BudgetAllocation(**base)
 
 
-def call(tin=100, tout=50, model="llama-3.3-70b-versatile", provider="groq", status=CallStatus.ok):
+def call(tin=100, tout=50, model="openai/gpt-oss-120b", provider="groq", status=CallStatus.ok):
     return LLMCallResult(role=ModelRole.strong, provider=provider, model=model, status=status,
                          input_tokens=tin, output_tokens=tout)
 
@@ -19,7 +19,7 @@ def call(tin=100, tout=50, model="llama-3.3-70b-versatile", provider="groq", sta
 def test_records_usage_and_costs(prices):
     bm = BudgetManager(alloc(), prices)
     cost = bm.record_call(call(1000, 500))
-    p = prices.models["llama-3.3-70b-versatile"]
+    p = prices.models["openai/gpt-oss-120b"]
     assert cost == pytest.approx((1000 * p.input_per_1m + 500 * p.output_per_1m) / 1e6)
     snap = bm.snapshot()
     assert snap.model_calls_used == 1 and snap.input_tokens_used == 1000 and snap.output_tokens_used == 500

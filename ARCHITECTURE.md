@@ -55,9 +55,9 @@ A `synthesize` node type is added only if a later phase genuinely needs one.
 
 | Complexity category | Default text model | Brief example |
 |---------------------|--------------------|---------------|
-| `trivial`, `simple` | `llm_small` (8B) | Easy → small model |
-| `moderate` | `llm_medium` (≈20–32B), with RAG when the probe says the documents are relevant | Moderate → RAG + medium model |
-| `complex` | `llm_strong` (70B) | — |
+| `trivial`, `simple` | `llm_small` (gpt-oss-20b) | Easy → small model |
+| `moderate` | `llm_medium` (qwen3.8-27b), with RAG when the probe says the documents are relevant | Moderate → RAG + medium model |
+| `complex` | `llm_strong` (gpt-oss-120b) | — |
 | `high_risk` | `llm_strong` + `verify` (a second model from a different family) | High-risk → multiple models + verification |
 
 The escalation ladder goes one step up: small → medium → strong. One exception: if the failed
@@ -337,7 +337,7 @@ NeuroRoute/
 | How much computational budget | Budget presets `normal` / `tight` + per-request override |
 | When the system should stop reasoning | `stopping_conditions` + escalation controller (confidence met, max 1 escalation, budget exhausted, deadline) |
 | Easy → small model (~120 ms) | `trivial`/`simple` → `llm_small` (greeting plan 4.1) |
-| Moderate → RAG + medium model (~600 ms) | `retrieve` → `llm_medium` (MEDIUM_LLM, ≈20–32B), with `llm_strong` as fallback (plan 4.2) |
+| Moderate → RAG + medium model (~600 ms) | `retrieve` → `llm_medium` (MEDIUM_LLM, qwen3.8-27b), with `llm_strong` as fallback (plan 4.2) |
 | High-risk → multiple models + verification (~2.5 s) | `retrieve` → `llm_strong` → `verify` (plan 4.3) |
 | ≥3 components/models, dynamic routing, confidence, cost/latency tracking, automatic escalation, measurable improvement over a fixed pipeline | 6 registered components; planner; heuristic confidence; per-node tokens/latency/cost in traces; escalation controller; P5 benchmark vs `baseline_strong` |
 
@@ -353,7 +353,7 @@ they turn out to be.
   (no network, no quota used). Real calls are only for smoke tests, demos and the benchmark.
 - **Respect the free-tier limits.** A per-provider RPM throttle, at most 2 retries that honour
   `Retry-After`, and a clear error (not a silent mock) when a daily limit is hit.
-- **Spread the load.** The biggest free-tier risk is the daily token limit of the 70B model. Mixing
+- **Spread the load.** The biggest free-tier risk is the daily token limit of each model, especially qwen3.8-27b, which serves 3 roles (medium, vision, verifier) and so shares one quota. Mixing
   tiers (small/medium for easy requests) is itself what NeuroRoute is for, and keeps us under the limit.
 - **Benchmark in small batches.** The P5 runner takes `--limit` and `--modes` and appends to the
   same run (it can resume after a rate-limit stop), so 44 cases × 3 modes can be spread over the day

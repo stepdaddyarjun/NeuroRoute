@@ -56,11 +56,11 @@ def make_adapter(outcomes, role=ModelRole.small, **cfg):
 # ------------------------------------------------------------------ mock adapter
 
 def test_mock_is_deterministic_and_marked():
-    a = MockAdapter(ModelRole.small, "llama-3.1-8b-instant")
+    a = MockAdapter(ModelRole.small, "openai/gpt-oss-20b")
     r1 = a.complete(build_messages("What is 2+2?"))
     r2 = a.complete(build_messages("What is 2+2?"))
     assert r1.text == r2.text and r1.text.startswith(MOCK_PREFIX)
-    assert r1.mock is True and r1.model == "mock:llama-3.1-8b-instant" and r1.status == CallStatus.ok
+    assert r1.mock is True and r1.model == "mock:openai/gpt-oss-20b" and r1.status == CallStatus.ok
     assert r1.input_tokens > 0 and r1.output_tokens > 0
     assert MockAdapter(ModelRole.strong, "x").complete(build_messages("What is 2+2?")).text != r1.text
 

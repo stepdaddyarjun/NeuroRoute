@@ -85,10 +85,10 @@ def test_log_filter_redacts(caplog):
 
 
 def test_pricing_reference_vs_billed(prices: PriceTable):
-    cost, known = prices.reference_cost("llama-3.3-70b-versatile", 1_000_000, 0)
-    assert known and cost == pytest.approx(prices.models["llama-3.3-70b-versatile"].input_per_1m)
-    assert prices.billed_cost("groq", "llama-3.3-70b-versatile", 1000, 1000) == 0.0   # free tier
-    assert prices.billed_cost("mock", "mock:llama-3.3-70b-versatile", 1000, 1000) == 0.0
-    assert prices.billed_cost("openai_compatible", "llama-3.3-70b-versatile", 1000, 1000) > 0
+    cost, known = prices.reference_cost("openai/gpt-oss-120b", 1_000_000, 0)
+    assert known and cost == pytest.approx(prices.models["openai/gpt-oss-120b"].input_per_1m)
+    assert prices.billed_cost("groq", "openai/gpt-oss-120b", 1000, 1000) == 0.0   # free tier
+    assert prices.billed_cost("mock", "mock:openai/gpt-oss-120b", 1000, 1000) == 0.0
+    assert prices.billed_cost("openai_compatible", "openai/gpt-oss-120b", 1000, 1000) > 0
     _, known = prices.reference_cost("some-unknown-model", 10, 10)
     assert known is False

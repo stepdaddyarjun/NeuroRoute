@@ -20,7 +20,8 @@ Update this at the end of every phase: what works, what doesn't, next step.
 Spec files copied into `docs/`. Added a MEDIUM_LLM role / `llm_medium` node (brief's "moderate →
 RAG + medium model") and a $0 free-tier strategy (ARCHITECTURE section 7).
 **Doesn't / open:** No code yet. MEDIUM, VISION and VERIFIER model names are still
-`CHOOSE_AFTER_SMOKE_TEST`. Audio (mentioned in the brief) is out of scope for the MVP.
+`CHOOSE_AFTER_SMOKE_TEST` (resolved in P1 by the real smoke test). Audio (mentioned in the brief) is out of scope for the MVP.
+**P0 audit (2026-12-02):** every Step 1-4 item verified (files, .gitignore entries, pinned deps, .venv 3.12, import check, package folders, .env untracked).
 **Next:** P1 Core (after the user replies "approved").
 
 ### P1 — Core (2026-12-02)
@@ -44,4 +45,16 @@ Budget update from user: free tiers first, at most $1–3 total paid spend if re
 - The retrieval probe is a `NullProbe` until P3. Retrieval is currently triggered by document wording only.
 - Mock `extract_expression` returns generic text; P3 makes the calculator flow work in mock mode.
 
-**Next:** the user runs the smoke test with a real Groq key and chooses the MEDIUM/VISION/VERIFIER models. Then P2 (executor, LangGraph loop, tracing, FastAPI).
+**Real smoke test done (2026-12-02, Groq free tier, 12 tiny calls total, $0):** Groq's catalogue had
+changed. The Llama 3.1/3.3/4 models are gone. Chat models available: gpt-oss-20b, gpt-oss-120b,
+qwen3.8-27b, allam-2-7b. Chosen and written to `.env` (all 5/5 OK):
+small=`openai/gpt-oss-20b` (~0.5–0.8 s), medium=`qwen/qwen3.8-27b` (~2 s), strong=`openai/gpt-oss-120b` (~2.6 s),
+vision=`qwen/qwen3.8-27b` (correctly answered "Red" for the test image), verifier=`qwen/qwen3.8-27b`
+(a different family from strong). `.env.example`, `pricing.yaml`, ARCHITECTURE.md and the tests were
+updated to match.
+**Risks found:** (1) qwen3.8-27b serves 3 roles and shares one free-tier daily quota. A free Gemini key
+as backup is recommended. (2) The gpt-oss models spend hidden reasoning tokens: 43 output tokens for "OK".
+That adds latency and tokens; P2 may set Groq's `reasoning_effort=low` for the small model.
+(3) The medium model is slower than the small one, so the brief's latency ordering only partly holds.
+
+**Next:** P2 (executor, LangGraph loop, tracing, FastAPI, first real end-to-end calls).
