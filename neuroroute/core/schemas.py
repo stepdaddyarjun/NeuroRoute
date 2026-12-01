@@ -1,0 +1,369 @@
+"""All data shapes used by NeuroRoute (Pydantic v2, strict: unknown fields are rejected).
+
+The most important one is ExecutionPlan: it is validated so that only registered node types,
+known conditions, existing dependencies and acyclic graphs can ever reach the executor.
+"""
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# ---------------------------------------------------------------- enums
+
+class ModelRole(StrEnum):
+    small = "small"
+    medium = "medium"
+    strong = "strong"
+    vision = "vision"
+    verifier = "verifier"
+
+
+class Modality(StrEnum):
+    text = "text"
+    image = "image"
+
+
+class TaskType(StrEnum):
+    general_conversation = "general_conversation"
+    factual_query = "factual_query"
+    mathematical_reasoning = "mathematical_reasoning"
+    knowledge_intensive = "knowledge_intensive"
+    document_query = "document_query"
+    image_understanding = "image_understanding"
+    code_tool = "code_tool"
+    complex_multi_step = "complex_multi_step"
+
+
+class ComplexityCategory(StrEnum):
+    trivial = "trivial"
+    simple = "simple"
+    moderate = "moderate"
+    complex = "complex"
+    high_risk = "high_risk"
+
+
+class NodeType(StrEnum):
+    """The ONLY node types that can appear in a plan (the component registry)."""
+    retrieve = "retrieve"
+    calculator = "calculator"
+    vision = "vision"
+    llm_small = "llm_small"
+    llm_medium = "llm_medium"
+    llm_strong = "llm_strong"
+    verify = "verify"
+
+
+LLM_NODE_TYPES = {NodeType.llm_small, NodeType.llm_medium, NodeType.llm_strong}
+
+
+class Condition(StrEnum):
+    always = "always"
+    if_retrieval_relevant = "if_retrieval_relevant"
+    if_retrieval_not_relevant = "if_retrieval_not_relevant"
+    if_tool_succeeded = "if_tool_succeeded"
+    if_tool_failed = "if_tool_failed"
+
+
+# Conditions that mark a fallback branch (not on the "primary path" used for cost estimates).
+FALLBACK_CONDITIONS = {Condition.if_retrieval_not_relevant, Condition.if_tool_failed}
+
+
+class StoppingCondition(StrEnum):
+    confidence_met = "confidence_met"
+    max_escalations_reached = "max_escalations_reached"
+    budget_exhausted = "budget_exhausted"
+    deadline_exceeded = "deadline_exceeded"
+    unrecoverable_error = "unrecoverable_error"
+
+
+class Mode(StrEnum):
+    adaptive = "adaptive"
+    baseline_strong = "baseline_strong"
+    baseline_small = "baseline_small"
+
+
+class NodeStatus(StrEnum):
+    executed = "executed"
+    skipped = "skipped"
+    failed = "failed"
+
+
+class CallStatus(StrEnum):
+    ok = "ok"
+    error = "error"
+
+
+class LLMTask(StrEnum):
+    answer = "answer"
+    extract_expression = "extract_expression"   # word problem -> {"expression": "..."}
+    phrase_tool_result = "phrase_tool_result"   # tool result -> final sentence
+
+
+# ---------------------------------------------------------------- model calls
+
+class LLMCallResult(Strict):
+    """What every adapter call returns. On error, text is None: we never invent an answer."""
+    role: ModelRole
+    provider: str
+    model: str
+    status: CallStatus
+    text: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    usage_reported: bool = False
+    latency_ms: float = 0.0
+    attempts: int = 1
+    error: str | None = None
+    mock: bool = False
+
+
+# ---------------------------------------------------------------- analysis / estimation
+
+class InputAnalysis(Strict):
+    text: str
+    modalities: list[Modality]
+    has_image: bool = False
+    image_mime: str | None = None
+    image_bytes: int = 0
+    # The image itself: kept out of JSON output, traces and reprs.
+    image_data_url: str | None = Field(default=None, exclude=True, repr=False)
+    word_count: int
+    sub_question_count: int
+    markers: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class FeatureHit(Strict):
+    name: str
+    weight: float
+    evidence: str
+
+
+class ComplexityEstimate(Strict):
+    score: float = Field(ge=0.0, le=1.0)
+    category: ComplexityCategory
+    task_type: TaskType
+    modalities: list[Modality]
+    needs_retrieval: bool
+    needs_tool: bool
+    needs_verification: bool
+    retrieval_probe: float = Field(ge=0.0, le=1.0)
+    features: list[FeatureHit]
+    reasons: list[str]
+    uncertainty_flags: list[str] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------- plan
+
+class RetrieveParams(Strict):
+    top_k: int = Field(default=3, ge=1, le=20)
+
+
+class CalculatorParams(Strict):
+    expression_from: str
+
+
+class LLMParams(Strict):
+    task: LLMTask = LLMTask.answer
+    use_context_from: str | None = None
+    tool_result_from: str | None = None
+    max_tokens: int | None = Field(default=None, ge=1, le=4096)
+
+
+class VisionParams(Strict):
+    task: LLMTask = LLMTask.answer
+    use_context_from: str | None = None
+    max_tokens: int | None = Field(default=None, ge=1, le=4096)
+
+
+class VerifyParams(Strict):
+    evidence_from: str | None = None
+
+
+PARAMS_MODEL: dict[NodeType, type[Strict]] = {
+    NodeType.retrieve: RetrieveParams,
+    NodeType.calculator: CalculatorParams,
+    NodeType.vision: VisionParams,
+    NodeType.llm_small: LLMParams,
+    NodeType.llm_medium: LLMParams,
+    NodeType.llm_strong: LLMParams,
+    NodeType.verify: VerifyParams,
+}
+
+# Param fields that refer to other node ids (they must be ancestors of the node).
+NODE_REF_PARAMS = ("use_context_from", "tool_result_from", "expression_from", "evidence_from")
+
+
+class PlanNode(Strict):
+    id: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9_]+$")
+    type: NodeType
+    depends_on: list[str] = Field(default_factory=list)
+    condition: Condition = Condition.always
+    params: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_params(self) -> "PlanNode":
+        try:
+            parsed = PARAMS_MODEL[self.type].model_validate(self.params)
+        except ValidationError as exc:
+            raise ValueError(f"node {self.id!r}: invalid params for {self.type.value}: {exc.errors()}") from None
+        self.params = parsed.model_dump(exclude_none=True)
+        return self
+
+
+class PlanComplexity(Strict):
+    score: float = Field(ge=0.0, le=1.0)
+    category: ComplexityCategory
+    task_type: TaskType
+
+
+class RoutingDecision(Strict):
+    decision: str
+    choice: str
+    reason: str
+
+
+class BudgetAllocation(Strict):
+    preset: str
+    max_model_calls: int = Field(gt=0)
+    max_escalations: int = Field(ge=0, le=1)  # MVP: at most 1 escalation
+    max_total_tokens: int = Field(gt=0)
+    max_cost_usd: float = Field(gt=0)
+    latency_deadline_ms: int = Field(gt=0)
+
+
+class PlanEstimate(Strict):
+    """Pre-run estimate for the primary path (fallback branches excluded), at reference prices."""
+    model_calls: int = Field(ge=0)
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    cost_usd: float = Field(ge=0)
+    prices_known: bool = True
+
+
+def topological_order(nodes: list[PlanNode]) -> list[str]:
+    """Kahn's algorithm. Keeps the plan's listed order among ready nodes. Raises on cycles."""
+    ids = [n.id for n in nodes]
+    indegree = {n.id: len(set(n.depends_on)) for n in nodes}
+    children: dict[str, list[str]] = {i: [] for i in ids}
+    for n in nodes:
+        for d in set(n.depends_on):
+            children[d].append(n.id)
+    order: list[str] = []
+    ready = [i for i in ids if indegree[i] == 0]
+    while ready:
+        cur = ready.pop(0)
+        order.append(cur)
+        for c in children[cur]:
+            indegree[c] -= 1
+            if indegree[c] == 0:
+                ready.append(c)
+        ready.sort(key=ids.index)
+    if len(order) != len(ids):
+        stuck = sorted(set(ids) - set(order))
+        raise ValueError(f"plan has a cycle involving nodes {stuck}")
+    return order
+
+
+def ancestors(nodes: list[PlanNode], node_id: str) -> set[str]:
+    by_id = {n.id: n for n in nodes}
+    seen: set[str] = set()
+    stack = list(by_id[node_id].depends_on)
+    while stack:
+        cur = stack.pop()
+        if cur in seen:
+            continue
+        seen.add(cur)
+        stack.extend(by_id[cur].depends_on)
+    return seen
+
+
+class ExecutionPlan(Strict):
+    plan_id: str
+    request_id: str
+    amends_plan_id: str | None = None
+    mode: Mode = Mode.adaptive
+    complexity: PlanComplexity
+    routing_decisions: list[RoutingDecision]
+    nodes: list[PlanNode] = Field(min_length=1)
+    answer_node: str
+    budget: BudgetAllocation
+    estimate: PlanEstimate
+    verification_required: bool
+    confidence_threshold: float = Field(ge=0.0, le=1.0)
+    overrides: dict[str, str | float] = Field(default_factory=dict)
+    stopping_conditions: list[StoppingCondition] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_graph(self) -> "ExecutionPlan":
+        ids = [n.id for n in self.nodes]
+        if len(ids) != len(set(ids)):
+            dupes = sorted({i for i in ids if ids.count(i) > 1})
+            raise ValueError(f"duplicate node ids: {dupes}")
+        id_set = set(ids)
+        by_id = {n.id: n for n in self.nodes}
+        for n in self.nodes:
+            if n.id in n.depends_on:
+                raise ValueError(f"node {n.id!r} depends on itself")
+            missing = [d for d in n.depends_on if d not in id_set]
+            if missing:
+                raise ValueError(f"node {n.id!r} depends on missing nodes {missing}")
+        topological_order(self.nodes)  # raises on cycles
+        if self.answer_node not in id_set:
+            raise ValueError(f"answer_node {self.answer_node!r} is not a node in the plan")
+
+        for n in self.nodes:
+            anc = ancestors(self.nodes, n.id)
+            anc_types = {by_id[a].type for a in anc}
+            if n.condition in (Condition.if_retrieval_relevant, Condition.if_retrieval_not_relevant) \
+                    and NodeType.retrieve not in anc_types:
+                raise ValueError(f"node {n.id!r}: condition {n.condition.value} needs a retrieve ancestor")
+            if n.condition in (Condition.if_tool_succeeded, Condition.if_tool_failed) \
+                    and NodeType.calculator not in anc_types:
+                raise ValueError(f"node {n.id!r}: condition {n.condition.value} needs a calculator ancestor")
+            for key in NODE_REF_PARAMS:
+                ref = n.params.get(key)
+                if ref is not None and ref not in anc:
+                    raise ValueError(f"node {n.id!r}: params.{key}={ref!r} must be an ancestor node")
+            if n.type == NodeType.calculator:
+                src = by_id[n.params["expression_from"]]
+                if src.type not in LLM_NODE_TYPES or src.params.get("task") != LLMTask.extract_expression:
+                    raise ValueError(f"node {n.id!r}: expression_from must be an llm node with task extract_expression")
+            if n.params.get("use_context_from") is not None \
+                    and by_id[n.params["use_context_from"]].type != NodeType.retrieve:
+                raise ValueError(f"node {n.id!r}: use_context_from must point to a retrieve node")
+
+        has_verify = any(n.type == NodeType.verify for n in self.nodes)
+        if has_verify != self.verification_required:
+            raise ValueError("verification_required must be true exactly when the plan has a verify node")
+        return self
+
+    def node(self, node_id: str) -> PlanNode:
+        for n in self.nodes:
+            if n.id == node_id:
+                return n
+        raise KeyError(node_id)
+
+    def order(self) -> list[str]:
+        return topological_order(self.nodes)
+
+
+class NodeResult(Strict):
+    """Recorded by the executor (P2) for every node, including skipped ones."""
+    node_id: str
+    type: NodeType
+    status: NodeStatus
+    reason: str = ""
+    output_summary: str = ""
+    model: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    latency_ms: float = 0.0
+    cost_usd: float = 0.0
+    error: str | None = None

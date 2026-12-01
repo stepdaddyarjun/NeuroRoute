@@ -1,0 +1,256 @@
+"""Deterministic planner: (complexity estimate + budget) -> validated ExecutionPlan.
+
+Policy in plain words:
+- Image input          -> [retrieve ->] vision  (only the vision node ever sees the image)
+- Math / word problem  -> llm_small extracts {"expression"} -> calculator ->
+                          llm_small phrases the result   (if the tool succeeded)
+                          or a stronger model answers     (if the tool failed)
+- Needs documents      -> retrieve -> tier model with context (if relevant)
+                                   -> one tier up without context (if not relevant)
+                          high_risk/complex: retrieve -> strong model (always)
+- Otherwise            -> a single tier model
+- Tier by category: trivial/simple -> small, moderate -> medium, complex/high_risk -> strong
+- Verification for high_risk (always) and complex (only if the budget allows)
+- If the plan's estimated cost doesn't fit the budget: drop optional verification, then step the
+  model down a tier (never for high_risk). Every choice is written to routing_decisions.
+"""
+from __future__ import annotations
+
+import uuid
+
+from pydantic import BaseModel, ConfigDict
+
+from neuroroute.analysis.analyzer import analyze
+from neuroroute.analysis.estimator import RetrievalProbe, estimate
+from neuroroute.core.config import ConfigError, Settings
+from neuroroute.core.pricing import PriceTable
+from neuroroute.core.schemas import (FALLBACK_CONDITIONS, BudgetAllocation, ComplexityCategory, ComplexityEstimate,
+                                     Condition, ExecutionPlan, InputAnalysis, LLMTask, Modality, NodeType,
+                                     PlanComplexity, PlanEstimate, PlanNode, RoutingDecision, StoppingCondition,
+                                     TaskType)
+from neuroroute.planning.registry import TEXT_TIERS, max_tier, spec, tier_down, tier_up
+
+STOPPING_CONDITIONS = [StoppingCondition.confidence_met, StoppingCondition.max_escalations_reached,
+                       StoppingCondition.budget_exhausted, StoppingCondition.deadline_exceeded,
+                       StoppingCondition.unrecoverable_error]
+
+
+class _Builder:
+    def __init__(self) -> None:
+        self.nodes: list[PlanNode] = []
+
+    def add(self, node_type: NodeType, depends_on: list[str] | None = None,
+            condition: Condition = Condition.always, **params: object) -> str:
+        node_id = f"n{len(self.nodes) + 1}"
+        self.nodes.append(PlanNode(id=node_id, type=node_type, depends_on=depends_on or [],
+                                   condition=condition, params={k: v for k, v in params.items() if v is not None}))
+        return node_id
+
+
+class Planner:
+    def __init__(self, settings: Settings, prices: PriceTable) -> None:
+        self.settings = settings
+        self.cfg = settings.app.planner
+        self.prices = prices
+
+    # ------------------------------------------------------------ estimates
+    def estimate_nodes(self, nodes: list[PlanNode]) -> PlanEstimate:
+        """Cost of the primary path (fallback branches are excluded: they run only if the primary fails)."""
+        calls = tin = tout = 0
+        cost = 0.0
+        known = True
+        top_k = {n.id: n.params.get("top_k", 0) for n in nodes if n.type == NodeType.retrieve}
+        for n in nodes:
+            role = spec(n.type).role
+            if role is None or n.condition in FALLBACK_CONDITIONS:
+                continue
+            key = "extract_expression" if n.params.get("task") == LLMTask.extract_expression else n.type.value
+            est = self.cfg.token_estimates[key]
+            ctx_ref = n.params.get("use_context_from") or n.params.get("evidence_from")
+            ctx = top_k.get(ctx_ref, 0) * self.cfg.context_tokens_per_chunk if ctx_ref else 0
+            node_cost, node_known = self.prices.reference_cost(self.settings.model_for(role),
+                                                               est.input + ctx, est.output)
+            calls += 1
+            tin += est.input + ctx
+            tout += est.output
+            cost += node_cost
+            known = known and node_known
+        return PlanEstimate(model_calls=calls, input_tokens=tin, output_tokens=tout,
+                            cost_usd=round(cost, 8), prices_known=known)
+
+    @staticmethod
+    def fits(est: PlanEstimate, budget: BudgetAllocation) -> list[str]:
+        problems = []
+        if est.model_calls > budget.max_model_calls:
+            problems.append(f"{est.model_calls} calls > {budget.max_model_calls}")
+        if est.input_tokens + est.output_tokens > budget.max_total_tokens:
+            problems.append(f"~{est.input_tokens + est.output_tokens} tokens > {budget.max_total_tokens}")
+        if est.cost_usd > budget.max_cost_usd:
+            problems.append(f"~${est.cost_usd:.6f} > ${budget.max_cost_usd}")
+        return problems
+
+    # ------------------------------------------------------------ graph shapes
+    def _build(self, analysis: InputAnalysis, est: ComplexityEstimate, tier: NodeType,
+               verify: bool, top_k: int) -> tuple[list[PlanNode], str]:
+        b = _Builder()
+        retrieve_id: str | None = None
+        answer_ids: list[str] = []
+
+        if Modality.image in est.modalities:
+            if est.needs_retrieval:
+                retrieve_id = b.add(NodeType.retrieve, top_k=top_k)
+            answer = b.add(NodeType.vision, [retrieve_id] if retrieve_id else [],
+                           task=LLMTask.answer, use_context_from=retrieve_id)
+            answer_ids = [answer]
+        elif est.needs_tool:
+            extract = b.add(NodeType.llm_small, task=LLMTask.extract_expression)
+            calc = b.add(NodeType.calculator, [extract], expression_from=extract)
+            answer = b.add(NodeType.llm_small, [calc], Condition.if_tool_succeeded,
+                           task=LLMTask.phrase_tool_result, tool_result_from=calc)
+            fallback = b.add(max_tier(tier, NodeType.llm_medium), [calc], Condition.if_tool_failed,
+                             task=LLMTask.answer)
+            answer_ids = [answer, fallback]
+        elif est.needs_retrieval:
+            retrieve_id = b.add(NodeType.retrieve, top_k=top_k)
+            if tier == NodeType.llm_strong:
+                answer = b.add(tier, [retrieve_id], task=LLMTask.answer, use_context_from=retrieve_id)
+                answer_ids = [answer]
+            else:
+                answer = b.add(tier, [retrieve_id], Condition.if_retrieval_relevant,
+                               task=LLMTask.answer, use_context_from=retrieve_id)
+                fallback = b.add(tier_up(tier), [retrieve_id], Condition.if_retrieval_not_relevant,
+                                 task=LLMTask.answer)
+                answer_ids = [answer, fallback]
+        else:
+            answer = b.add(tier, task=LLMTask.answer)
+            answer_ids = [answer]
+
+        if verify:
+            # Depends on every possible answer node, so it runs after whichever one executed.
+            b.add(NodeType.verify, answer_ids, evidence_from=retrieve_id)
+        return b.nodes, answer_ids[0]
+
+    # ------------------------------------------------------------ main entry
+    def plan(self, analysis: InputAnalysis, est: ComplexityEstimate, *, request_id: str | None = None,
+             budget_preset: str | None = None, confidence_threshold: float | None = None) -> ExecutionPlan:
+        budgets = self.settings.app.budgets
+        preset = budget_preset or self.settings.default_budget_preset
+        if preset not in budgets:
+            raise ConfigError(f"unknown budget preset {preset!r}; use one of {sorted(budgets)}")
+        budget = BudgetAllocation(preset=preset, **budgets[preset].model_dump())
+
+        overrides: dict[str, str | float] = {}
+        if budget_preset is not None and budget_preset != self.settings.default_budget_preset:
+            overrides["budget_preset"] = budget_preset
+        thr_cfg = self.cfg.confidence_threshold
+        threshold = thr_cfg.get(est.category.value, thr_cfg["default"])
+        if confidence_threshold is not None:
+            if not 0.0 <= confidence_threshold <= 1.0:
+                raise ValueError("confidence_threshold must be between 0 and 1")
+            overrides["confidence_threshold"] = confidence_threshold
+            threshold = confidence_threshold
+
+        decisions: list[RoutingDecision] = []
+        cat = est.category
+        has_image = Modality.image in est.modalities
+
+        # Model tier
+        tier = self.cfg.tiers[cat]
+        tier_reason = f"category {cat.value} -> {tier.value} (tier table)"
+        if est.task_type == TaskType.code_tool and TEXT_TIERS.index(tier) < TEXT_TIERS.index(self.cfg.code_min_tier):
+            tier = self.cfg.code_min_tier
+            tier_reason += f"; raised to {tier.value} for a code task"
+        retrieval_feat = next((f for f in est.features if f.name == "retrieval"), None)
+        decisions.append(RoutingDecision(
+            decision="retrieval", choice="retrieve" if est.needs_retrieval else "skip",
+            reason=retrieval_feat.evidence if retrieval_feat else
+            f"no document wording and BM25 probe {est.retrieval_probe:.2f} below gate"))
+        decisions.append(RoutingDecision(
+            decision="tool", choice="calculator" if est.needs_tool and not has_image else "skip",
+            reason="numbers + math wording/expression" if est.needs_tool else "no math or calculation markers"))
+
+        # Verification
+        verify = est.needs_verification
+        if cat == ComplexityCategory.high_risk:
+            v_reason = "high_risk always requires an independent verifier"
+        elif verify:
+            v_reason = f"{cat.value}: verifier planned (optional, dropped first if budget is short)"
+        else:
+            v_reason = f"{cat.value}, not high-stakes: no verifier needed"
+
+        top_k = self.cfg.retrieval_top_k.get(cat.value, self.cfg.retrieval_top_k["default"])
+        nodes, answer = self._build(analysis, est, tier, verify, top_k)
+        plan_est = self.estimate_nodes(nodes)
+
+        # Fit to budget: drop optional verifier, then step down tiers (never for high_risk).
+        budget_notes: list[str] = []
+        problems = self.fits(plan_est, budget)
+        if problems and verify and cat != ComplexityCategory.high_risk:
+            verify = False
+            v_reason = f"verifier dropped to fit the {preset} budget ({'; '.join(problems)})"
+            nodes, answer = self._build(analysis, est, tier, verify, top_k)
+            plan_est = self.estimate_nodes(nodes)
+            problems = self.fits(plan_est, budget)
+        while problems and cat != ComplexityCategory.high_risk and not has_image \
+                and tier != NodeType.llm_small:
+            lower = tier_down(tier)
+            budget_notes.append(f"stepped {tier.value} -> {lower.value} ({'; '.join(problems)})")
+            tier = lower
+            nodes, answer = self._build(analysis, est, tier, verify, top_k)
+            plan_est = self.estimate_nodes(nodes)
+            problems = self.fits(plan_est, budget)
+        if budget_notes:
+            tier_reason += "; " + "; ".join(budget_notes)
+        if has_image:
+            model_decision = RoutingDecision(decision="model", choice="vision",
+                                             reason="image input: only VISION_LLM may receive images")
+        elif est.needs_tool:
+            model_decision = RoutingDecision(
+                decision="model", choice="llm_small + calculator",
+                reason="math detected: small model extracts the expression, the calculator computes it; "
+                       f"if the tool fails, {max_tier(tier, NodeType.llm_medium).value} answers directly")
+        else:
+            model_decision = RoutingDecision(decision="model", choice=tier.value, reason=tier_reason)
+        decisions.insert(0, model_decision)
+
+        decisions.append(RoutingDecision(decision="verification", choice="verify" if verify else "skip",
+                                         reason=v_reason))
+        budget_reason = (f"preset {preset}{' (request override)' if 'budget_preset' in overrides else ''}: "
+                         f"plan estimate {plan_est.model_calls} calls, "
+                         f"~{plan_est.input_tokens + plan_est.output_tokens} tokens, "
+                         f"~${plan_est.cost_usd:.6f} at reference prices")
+        if problems:
+            budget_reason += f"; STILL OVER BUDGET ({'; '.join(problems)}) - runtime budget checks will stop early"
+        if not plan_est.prices_known:
+            budget_reason += "; some model prices unknown (default price used)"
+        decisions.append(RoutingDecision(decision="budget", choice=preset, reason=budget_reason))
+
+        return ExecutionPlan(
+            plan_id=f"pl_{uuid.uuid4().hex[:8]}",
+            request_id=request_id or f"req_{uuid.uuid4().hex[:10]}",
+            complexity=PlanComplexity(score=est.score, category=cat, task_type=est.task_type),
+            routing_decisions=decisions, nodes=nodes, answer_node=answer, budget=budget,
+            estimate=plan_est, verification_required=verify, confidence_threshold=threshold,
+            overrides=overrides, stopping_conditions=STOPPING_CONDITIONS,
+        )
+
+
+class DryRunResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    analysis: InputAnalysis
+    estimate: ComplexityEstimate
+    plan: ExecutionPlan
+    model_calls_made: int = 0
+    note: str = "dry run: plan only, no model was called"
+
+
+def dry_run(text: str, image_b64: str | None = None, *, settings: Settings, prices: PriceTable | None = None,
+            probe: RetrievalProbe | None = None, budget_preset: str | None = None,
+            confidence_threshold: float | None = None, request_id: str | None = None) -> DryRunResult:
+    """Analyze -> estimate -> plan, without calling any model."""
+    prices = prices or PriceTable.load(settings.pricing_path)
+    analysis = analyze(text, image_b64, settings=settings.app.analyzer)
+    est = estimate(analysis, settings.app.estimator, probe)
+    plan = Planner(settings, prices).plan(analysis, est, request_id=request_id, budget_preset=budget_preset,
+                                          confidence_threshold=confidence_threshold)
+    return DryRunResult(analysis=analysis, estimate=est, plan=plan)

@@ -1,0 +1,30 @@
+# Reference prices in USD per 1M tokens. Used to report
+#   "estimated cost at reference prices" (what this traffic WOULD cost on a paid plan).
+# free_tier: true  -> calls are billed $0 (that is what you actually pay on a free key).
+# If you move a provider to a paid plan (budget: max $1-3 total), set free_tier: false.
+#
+# ALL VALUES ARE PLACEHOLDERS until checked on the provider's pricing page (TODO-VERIFY).
+
+providers:
+  groq: {free_tier: true}
+  gemini: {free_tier: true}
+  openai_compatible: {free_tier: false}
+
+models:
+  # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
+  llama-3.1-8b-instant: {input_per_1m: 0.05, output_per_1m: 0.08}       # TODO-VERIFY
+  # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
+  llama-3.3-70b-versatile: {input_per_1m: 0.59, output_per_1m: 0.79}    # TODO-VERIFY
+  # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
+  qwen/qwen3-32b: {input_per_1m: 0.29, output_per_1m: 0.59}             # TODO-VERIFY
+  # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
+  openai/gpt-oss-20b: {input_per_1m: 0.075, output_per_1m: 0.30}        # TODO-VERIFY
+  # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
+  openai/gpt-oss-120b: {input_per_1m: 0.15, output_per_1m: 0.60}        # TODO-VERIFY
+  # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
+  meta-llama/llama-4-scout-17b-16e-instruct: {input_per_1m: 0.11, output_per_1m: 0.34}  # TODO-VERIFY
+  # source: https://ai.google.dev/gemini-api/docs/pricing, checked: never (TODO-VERIFY)
+  gemini-2.5-flash: {input_per_1m: 0.30, output_per_1m: 2.50}           # TODO-VERIFY
+
+# Used for any model not listed above (reported as price_known=false).
+default: {input_per_1m: 0.50, output_per_1m: 1.00}                      # TODO-VERIFY

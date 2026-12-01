@@ -1,0 +1,241 @@
+"""Load configuration from .env (models, keys, mock flag) and config/settings.yaml (tunables).
+
+Design rules:
+- Mock mode is explicit (NEUROROUTE_MOCK=true). It is never switched on automatically.
+- With mock off, using a role whose key/model/base URL is missing raises ConfigError that names
+  the exact env var to fix.
+- Keys are stored as SecretStr and registered for redaction, so they never print.
+"""
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
+import yaml
+from dotenv import load_dotenv
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from neuroroute.core.redact import register_secret
+from neuroroute.core.schemas import ComplexityCategory, ModelRole, NodeType
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_SETTINGS_PATH = ROOT / "config" / "settings.yaml"
+DEFAULT_PRICING_PATH = ROOT / "config" / "pricing.yaml"
+UNSET_MODEL = "CHOOSE_AFTER_SMOKE_TEST"
+
+
+class ConfigError(RuntimeError):
+    """A clear, user-fixable configuration problem."""
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# ---------------------------------------------------------------- providers / roles
+
+class ProviderSpec(_Strict):
+    name: str
+    base_url: str | None
+    base_url_env: str | None = None
+    key_env: str
+    rpm_env: str
+    default_rpm: int
+
+
+PROVIDER_SPECS: dict[str, ProviderSpec] = {
+    "groq": ProviderSpec(name="groq", base_url="https://api.groq.com/openai/v1",
+                         key_env="GROQ_API_KEY", rpm_env="GROQ_RPM", default_rpm=25),
+    "gemini": ProviderSpec(name="gemini", base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+                           key_env="GEMINI_API_KEY", rpm_env="GEMINI_RPM", default_rpm=10),
+    "openai_compatible": ProviderSpec(name="openai_compatible", base_url=None,
+                                      base_url_env="OPENAI_COMPATIBLE_BASE_URL",
+                                      key_env="OPENAI_COMPATIBLE_API_KEY",
+                                      rpm_env="OPENAI_COMPATIBLE_RPM", default_rpm=30),
+}
+
+ROLE_ENV_PREFIX: dict[ModelRole, str] = {
+    ModelRole.small: "SMALL_LLM",
+    ModelRole.medium: "MEDIUM_LLM",
+    ModelRole.strong: "STRONG_LLM",
+    ModelRole.vision: "VISION_LLM",
+    ModelRole.verifier: "VERIFIER_LLM",
+}
+
+
+class ProviderConfig(_Strict):
+    name: str
+    base_url: str | None
+    key_env: str
+    base_url_env: str | None = None
+    rpm: int
+    api_key: SecretStr | None = None
+
+
+class RoleConfig(_Strict):
+    role: ModelRole
+    provider: str
+    model: str
+
+    @property
+    def env_prefix(self) -> str:
+        return ROLE_ENV_PREFIX[self.role]
+
+
+# ---------------------------------------------------------------- settings.yaml sections
+
+class AdapterSettings(_Strict):
+    timeout_s: float = 30
+    max_retries: int = Field(default=2, ge=0, le=2)
+    backoff_base_s: float = 1.0
+    backoff_max_s: float = 20
+    default_max_tokens: int = 512
+    temperature: float = 0.2
+
+
+class AnalyzerSettings(_Strict):
+    max_image_bytes: int = 3_000_000
+    max_text_chars: int = 8000
+
+
+class EstimatorSettings(_Strict):
+    weights: dict[str, float]
+    length_long_words: int
+    length_very_long_words: int
+    many_numbers_count: int
+    category_bounds: dict[str, float]
+    retrieval_probe_gate: float
+
+
+class TokenEstimate(_Strict):
+    input: int
+    output: int
+
+
+class PlannerSettings(_Strict):
+    tiers: dict[ComplexityCategory, NodeType]
+    code_min_tier: NodeType
+    retrieval_top_k: dict[str, int]
+    confidence_threshold: dict[str, float]
+    token_estimates: dict[str, TokenEstimate]
+    context_tokens_per_chunk: int
+
+
+class BudgetPresetSettings(_Strict):
+    max_model_calls: int
+    max_escalations: int
+    max_total_tokens: int
+    max_cost_usd: float
+    latency_deadline_ms: int
+
+
+class AppSettings(_Strict):
+    adapter: AdapterSettings
+    analyzer: AnalyzerSettings
+    estimator: EstimatorSettings
+    planner: PlannerSettings
+    budgets: dict[str, BudgetPresetSettings]
+
+
+# ---------------------------------------------------------------- top-level
+
+class Settings(_Strict):
+    mock: bool
+    roles: dict[ModelRole, RoleConfig]
+    providers: dict[str, ProviderConfig]
+    app: AppSettings
+    default_budget_preset: str
+    pricing_path: Path
+
+    def role_problems(self, role: ModelRole) -> list[str]:
+        """Everything that would stop a REAL call for this role (empty list = ready)."""
+        rc = self.roles[role]
+        problems: list[str] = []
+        if rc.provider not in self.providers:
+            return [f"{rc.env_prefix}_PROVIDER={rc.provider!r} is not a known provider "
+                    f"(use one of: {', '.join(PROVIDER_SPECS)})"]
+        if not rc.model or rc.model == UNSET_MODEL:
+            problems.append(f"{rc.env_prefix}_MODEL is not set (still {UNSET_MODEL!r}). "
+                            f"Run scripts/smoke_test_models.py, pick a model and set it in .env")
+        pc = self.providers[rc.provider]
+        if pc.api_key is None:
+            problems.append(f"Missing {pc.key_env} (needed because {rc.env_prefix}_PROVIDER={rc.provider}). "
+                            f"Add it to .env, or set NEUROROUTE_MOCK=true to run without real calls")
+        if not pc.base_url:
+            problems.append(f"Missing {pc.base_url_env} (needed because {rc.env_prefix}_PROVIDER={rc.provider})")
+        return problems
+
+    def require_role(self, role: ModelRole) -> tuple[RoleConfig, ProviderConfig]:
+        """Return the role's config for a real call, or raise ConfigError naming the env var to fix."""
+        problems = self.role_problems(role)
+        if problems:
+            raise ConfigError("; ".join(problems))
+        rc = self.roles[role]
+        return rc, self.providers[rc.provider]
+
+    def real_mode_problems(self) -> dict[str, list[str]]:
+        return {r.value: p for r in ModelRole if (p := self.role_problems(r))}
+
+    def model_for(self, role: ModelRole) -> str:
+        return self.roles[role].model
+
+
+def _truthy(value: str | None) -> bool:
+    return (value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def load_app_settings(path: Path = DEFAULT_SETTINGS_PATH) -> AppSettings:
+    with open(path, encoding="utf-8") as fh:
+        return AppSettings.model_validate(yaml.safe_load(fh))
+
+
+def load_settings(env: Mapping[str, str] | None = None, *,
+                  settings_path: Path = DEFAULT_SETTINGS_PATH,
+                  pricing_path: Path = DEFAULT_PRICING_PATH) -> Settings:
+    """Build Settings. With env=None, reads .env (unless NEUROROUTE_SKIP_DOTENV=1) + os.environ."""
+    if env is None:
+        if not _truthy(os.environ.get("NEUROROUTE_SKIP_DOTENV")):
+            load_dotenv(ROOT / ".env", override=False)
+        env = os.environ
+
+    def get(name: str) -> str | None:
+        v = env.get(name)
+        v = v.strip() if v is not None else None
+        return v or None
+
+    providers: dict[str, ProviderConfig] = {}
+    for spec in PROVIDER_SPECS.values():
+        key = get(spec.key_env)
+        register_secret(key)
+        rpm_raw = get(spec.rpm_env)
+        try:
+            rpm = int(rpm_raw) if rpm_raw else spec.default_rpm
+        except ValueError:
+            raise ConfigError(f"{spec.rpm_env} must be a whole number, got {rpm_raw!r}") from None
+        if rpm <= 0:
+            raise ConfigError(f"{spec.rpm_env} must be > 0")
+        providers[spec.name] = ProviderConfig(
+            name=spec.name,
+            base_url=get(spec.base_url_env) if spec.base_url_env else spec.base_url,
+            base_url_env=spec.base_url_env,
+            key_env=spec.key_env,
+            rpm=rpm,
+            api_key=SecretStr(key) if key else None,
+        )
+
+    roles: dict[ModelRole, RoleConfig] = {}
+    for role, prefix in ROLE_ENV_PREFIX.items():
+        roles[role] = RoleConfig(
+            role=role,
+            provider=(get(f"{prefix}_PROVIDER") or "groq").lower(),
+            model=get(f"{prefix}_MODEL") or UNSET_MODEL,
+        )
+
+    app = load_app_settings(settings_path)
+    preset = get("NEUROROUTE_BUDGET_PRESET") or "normal"
+    if preset not in app.budgets:
+        raise ConfigError(f"NEUROROUTE_BUDGET_PRESET={preset!r} is not one of {sorted(app.budgets)}")
+
+    return Settings(mock=_truthy(get("NEUROROUTE_MOCK")), roles=roles, providers=providers, app=app,
+                    default_budget_preset=preset, pricing_path=pricing_path)

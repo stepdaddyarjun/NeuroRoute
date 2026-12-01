@@ -1,0 +1,118 @@
+"""One adapter for every OpenAI-compatible endpoint (Groq, Gemini, custom), on the official SDK.
+
+- 30 s timeout per call
+- at most 2 retries, ONLY on 429 / 5xx, exponential backoff that honours Retry-After
+- a Retry-After longer than backoff_max_s (e.g. a free-tier daily limit) is reported, not waited for
+- tokens come from the API's `usage` field; latency is measured here
+- errors are returned as status="error" with text=None (never an invented answer), redacted
+"""
+from __future__ import annotations
+
+import email.utils
+import time
+from collections.abc import Callable
+from datetime import datetime, timezone
+from typing import Any
+
+import openai
+
+from neuroroute.adapters.base import Message, clean_output, guard_image
+from neuroroute.adapters.throttle import Throttle
+from neuroroute.core.config import AdapterSettings
+from neuroroute.core.redact import redact
+from neuroroute.core.schemas import CallStatus, LLMCallResult, ModelRole
+
+
+def _status_code(exc: Exception) -> int | None:
+    code = getattr(exc, "status_code", None)
+    return code if isinstance(code, int) else None
+
+
+def _retry_after_seconds(exc: Exception) -> float | None:
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    raw = headers.get("retry-after") or headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        pass
+    try:
+        when = email.utils.parsedate_to_datetime(raw)
+        return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_retryable(exc: Exception) -> bool:
+    code = _status_code(exc)
+    return code is not None and (code == 429 or 500 <= code < 600)
+
+
+class OpenAICompatAdapter:
+    mock = False
+
+    def __init__(self, *, role: ModelRole, provider: str, model: str, base_url: str, api_key: str,
+                 settings: AdapterSettings, throttle: Throttle, client: Any | None = None,
+                 sleep: Callable[[float], None] = time.sleep,
+                 clock: Callable[[], float] = time.perf_counter) -> None:
+        self.role = role
+        self.provider = provider
+        self.model = model
+        self.settings = settings
+        self.throttle = throttle
+        self._sleep = sleep
+        self._clock = clock
+        # SDK retries are disabled: we do our own, so attempts are counted and Retry-After is honoured.
+        self.client = client or openai.OpenAI(base_url=base_url, api_key=api_key,
+                                              timeout=settings.timeout_s, max_retries=0)
+
+    def _result(self, status: CallStatus, start: float, attempts: int, **kw: Any) -> LLMCallResult:
+        return LLMCallResult(role=self.role, provider=self.provider, model=self.model, status=status,
+                             latency_ms=round((self._clock() - start) * 1000, 1), attempts=attempts, **kw)
+
+    def complete(self, messages: list[Message], *, max_tokens: int | None = None,
+                 temperature: float | None = None, json_mode: bool = False) -> LLMCallResult:
+        guard_image(self.role, messages)
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": max_tokens or self.settings.default_max_tokens,
+            "temperature": self.settings.temperature if temperature is None else temperature,
+        }
+        if json_mode:
+            kwargs["response_format"] = {"type": "json_object"}
+
+        start = self._clock()
+        attempts = 0
+        while True:
+            attempts += 1
+            self.throttle.wait()
+            try:
+                resp = self.client.chat.completions.create(**kwargs)
+            except Exception as exc:  # noqa: BLE001 - every failure becomes a recorded error result
+                retry_after = _retry_after_seconds(exc)
+                code = _status_code(exc)
+                label = f"HTTP {code}" if code else type(exc).__name__
+                message = redact(f"{label}: {exc}")[:500]
+                if _is_retryable(exc) and attempts <= self.settings.max_retries:
+                    delay = retry_after if retry_after is not None \
+                        else self.settings.backoff_base_s * (2 ** (attempts - 1))
+                    if delay <= self.settings.backoff_max_s:
+                        self._sleep(delay)
+                        continue
+                    message += f" (server asked to wait {delay:.0f}s - likely a free-tier limit; not waiting)"
+                return self._result(CallStatus.error, start, attempts, error=message)
+
+            usage = getattr(resp, "usage", None)
+            choice = resp.choices[0] if getattr(resp, "choices", None) else None
+            text = clean_output(choice.message.content if choice and choice.message else None)
+            return self._result(
+                CallStatus.ok, start, attempts, text=text,
+                input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
+                output_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+                usage_reported=usage is not None,
+            )

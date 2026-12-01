@@ -1,0 +1,81 @@
+# NeuroRoute tunable settings. Model names/keys live in .env, prices in pricing.yaml.
+# Later phases add sections here (retrieval in P3, confidence/escalation in P4).
+
+adapter:
+  timeout_s: 30            # per API call
+  max_retries: 2           # only on 429 / 5xx
+  backoff_base_s: 1.0      # 1s, 2s, ... unless the server sends Retry-After
+  backoff_max_s: 20        # a Retry-After longer than this (e.g. a daily limit) is NOT waited for
+  default_max_tokens: 512
+  temperature: 0.2
+
+analyzer:
+  max_image_bytes: 3000000 # Groq's base64 image limit is ~4 MB; stay under it
+  max_text_chars: 8000
+
+estimator:
+  # Each feature that fires adds its weight; the total is clipped to [0, 1].
+  weights:
+    image: 0.25
+    math: 0.15
+    many_numbers: 0.05
+    multi_step: 0.20
+    multi_step_extra: 0.10    # bonus when 2+ DIFFERENT multi-step markers appear
+    extra_question: 0.10      # per extra sub-question ...
+    extra_question_cap: 0.20  # ... up to this much
+    high_stakes_domain: 0.20
+    high_stakes_intent: 0.20
+    code: 0.15
+    ambiguity: 0.10
+    retrieval: 0.10
+    length_long: 0.05         # length is only a WEAK feature
+    length_very_long: 0.10
+  length_long_words: 60
+  length_very_long_words: 150
+  many_numbers_count: 3
+  # Category upper bounds: score < trivial -> trivial, < simple -> simple, < moderate -> moderate,
+  # otherwise complex. high_risk is decided by high-stakes rules, not by score alone.
+  category_bounds:
+    trivial: 0.15
+    simple: 0.35
+    moderate: 0.50
+  retrieval_probe_gate: 0.35  # normalised BM25 probe score needed to plan retrieval
+
+planner:
+  tiers:                      # brief: easy -> small, moderate -> RAG + medium, high-risk -> multiple models + verification
+    trivial: llm_small
+    simple: llm_small
+    moderate: llm_medium
+    complex: llm_strong
+    high_risk: llm_strong
+  code_min_tier: llm_medium
+  retrieval_top_k:
+    default: 3
+    complex: 5
+    high_risk: 5
+  confidence_threshold:
+    default: 0.6
+    high_risk: 0.7
+  # Rough token estimates used ONLY to price a plan before running it.
+  token_estimates:
+    llm_small:  {input: 400,  output: 150}
+    llm_medium: {input: 700,  output: 250}
+    llm_strong: {input: 1000, output: 400}
+    vision:     {input: 1200, output: 250}
+    verify:     {input: 1200, output: 150}
+    extract_expression: {input: 250, output: 40}
+  context_tokens_per_chunk: 200
+
+budgets:
+  normal:
+    max_model_calls: 6
+    max_escalations: 1
+    max_total_tokens: 12000
+    max_cost_usd: 0.01
+    latency_deadline_ms: 60000
+  tight:
+    max_model_calls: 3
+    max_escalations: 1
+    max_total_tokens: 4000
+    max_cost_usd: 0.0015
+    latency_deadline_ms: 20000
