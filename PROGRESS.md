@@ -57,4 +57,7 @@ as backup is recommended. (2) The gpt-oss models spend hidden reasoning tokens: 
 That adds latency and tokens; P2 may set Groq's `reasoning_effort=low` for the small model.
 (3) The medium model is slower than the small one, so the brief's latency ordering only partly holds.
 
+**Gemini backup (2026-12-02, 5 tiny calls, $0):** the key works. `gemini-3-flash-preview` passes text and image
+checks. `gemini-2.5-flash` is listed but returns 404 for chat. Groq stays primary; Gemini is used only by editing `.env`.
+
 **Next:** P2 (executor, LangGraph loop, tracing, FastAPI, first real end-to-end calls).

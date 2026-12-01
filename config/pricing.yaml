@@ -20,7 +20,7 @@ models:
   # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
   allam-2-7b: {input_per_1m: 0.10, output_per_1m: 0.10}                 # TODO-VERIFY (not used by default)
   # source: https://ai.google.dev/gemini-api/docs/pricing, checked: never (TODO-VERIFY)
-  gemini-2.5-flash: {input_per_1m: 0.30, output_per_1m: 2.50}           # TODO-VERIFY
+  gemini-3-flash-preview: {input_per_1m: 0.30, output_per_1m: 2.50}     # TODO-VERIFY (backup model; price not known yet)
 
 # Used for any model not listed above (reported as price_known=false).
 default: {input_per_1m: 0.50, output_per_1m: 1.00}                      # TODO-VERIFY
