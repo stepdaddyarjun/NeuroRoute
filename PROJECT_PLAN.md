@@ -1,0 +1,97 @@
+# NeuroRoute — Project Plan
+
+A 4-day hackathon MVP built in 7 phases, one session per phase. Each phase ends with: run the tests,
+update `PROGRESS.md`, report, and suggest a commit. **Stop and wait for approval before starting
+the next phase.**
+
+Rough mapping to the 4 days: Day 1 = P0–P2, Day 2 = P3–P4, Day 3 = P5–P6, Day 4 = P7.
+
+All commands are for Windows 11 PowerShell, run from the repo root, using `.venv`.
+
+**Budget: $0.** Free API tiers only (Groq, with Gemini as backup). Development and tests use mock mode.
+Real calls are made only for smoke tests, demos and the benchmark.
+
+---
+
+## P0 — Setup (done in the planning session)
+- `.gitignore`, planning documents, `.env.example`, `requirements.txt`, folder structure, `.venv`.
+
+**Acceptance**
+- [ ] `.\.venv\Scripts\python.exe -c "import fastapi, langgraph, openai, rank_bm25"` prints no error
+- [ ] `git status` does not list `.env` or `.venv`
+
+## P1 — Core
+Config loader (`.env` + `config/settings.yaml` + `config/pricing.yaml`), Pydantic schemas, redaction,
+`OpenAICompatAdapter` + `MockAdapter` + role factory, `scripts/smoke_test_models.py`, input analyzer,
+complexity estimator, budget manager, registry, planner (+ dry run), unit tests.
+
+**Acceptance**
+- [ ] `pytest` passes in mock mode with no network
+- [ ] With mock off and `GROQ_API_KEY` removed, startup fails with a message naming `GROQ_API_KEY`
+- [ ] Smoke test reports OK/FAIL, latency and tokens for each of the 5 roles (1 tiny call each, free tier). MEDIUM/VISION/VERIFIER model names are chosen and written to `.env`
+- [ ] Greeting, handbook and high-risk example inputs produce 3 different valid plans, using `llm_small`, `llm_medium` and `llm_strong`+`verify` respectively (brief's easy/moderate/high-risk tiers)
+- [ ] The planner rejects plans with an unknown node type, a cycle or a missing dependency (tests)
+- [ ] Estimator reasons are readable, and a long-but-easy question does not score as complex (test)
+- [ ] Redaction test: a fake key string never appears in log output
+
+## P2 — Execution
+DAG executor (topological order, conditions, per-node results), LangGraph outer loop (escalate is a
+stub here), JSONL tracing, FastAPI (`/health`, `/plan`, `/route`, `/baseline`, `/traces`), first real
+end-to-end calls.
+
+**Acceptance**
+- [ ] Executor tests: correct order, false-condition nodes are `skipped`, a failed node is recorded as `failed`
+- [ ] `uvicorn neuroroute.api.main:app` starts. `/health` returns the roles with no keys in the output
+- [ ] `/plan` returns a plan without any model call
+- [ ] `/route` works in mock mode and with real Groq calls. The trace line has every section 4L field
+- [ ] A failed real call gives an error result, not an invented answer
+
+## P3 — Retrieval, calculator, vision
+8–10 short fictional company documents in `data/docs/`, BM25 index with overlapping paragraph chunks,
+relevance gate, safe ast calculator + word-problem flow, vision node, `scripts/make_test_images.py`.
+
+**Acceptance**
+- [ ] Handbook questions retrieve the right document. Off-topic questions fail the gate (tests)
+- [ ] Calculator tests: correct results, rejects `__import__`, attribute access, huge exponents, long input
+- [ ] Generated images have known answers. A real vision call answers at least one correctly
+- [ ] Images never reach a text-only node (test)
+
+## P4 — Confidence, verifier, escalation, budget stop
+Heuristic confidence with weighted signals, verifier node, escalation controller, amended plans,
+budget presets `normal`/`tight`, per-request overrides, demo scenarios.
+
+**Acceptance**
+- [ ] Confidence output lists every signal, its value and its weight, labelled "heuristic confidence (not a calibrated probability)"
+- [ ] Escalation tests: small → strong, widen retrieval, add verifier. At most 1 escalation
+- [ ] `tight` budget scenario ends with `termination_reason="budget_exhausted"` and `low_confidence=true`
+- [ ] The trace holds both the original and the amended plan, plus any overrides
+- [ ] At least 4 scripted demo scenarios work in mock mode and in real mode
+
+## P5 — Benchmark
+`baseline_strong` and `baseline_small` pipelines, a 44-case dataset (simple, reasoning, retrieval,
+math/tool, multimodal, complex/verification), deterministic graders (exact, number, keyword), a
+runner that exports CSV/JSON, and charts.
+
+**Acceptance**
+- [ ] The runner runs the 3 modes on the same cases and writes `results/<run_id>/` (CSV + JSON + charts)
+- [ ] Free-tier friendly: `--limit`, `--modes`, resume after a rate-limit stop, and a call-count estimate printed before the run starts
+- [ ] Metrics: accuracy, avg/P50/P95 latency, tokens, estimated cost, cost reduction %, escalation rate, unnecessary escalation rate, verification outcomes
+- [ ] Mock runs are labelled mock and are never mixed into real results
+- [ ] Any LLM-judge use is labelled, and a sample is audited by hand
+
+## P6 — Dashboard
+Streamlit app calling the API over HTTP.
+
+**Acceptance**
+- [ ] Shows the request input, complexity with reasons, planned graph vs executed graph (visually different), per-node model/tool details, confidence signals, escalation history, latency and cost, and a baseline comparison
+- [ ] Works while the API runs in mock mode and in real mode
+
+## P7 — Hardening and demo
+Bug fixes, error paths, README (setup, commands, free-tier = $0 note, limitations), demo script,
+final real benchmark.
+
+**Acceptance**
+- [ ] Fresh-clone setup works from the README commands alone
+- [ ] Full `pytest` run passes
+- [ ] Final benchmark is run with real calls, and its numbers are copied into the README unchanged
+- [ ] Every MASTER_PROMPT section 10 "Definition of Done" item is checked off

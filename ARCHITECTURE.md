@@ -1,0 +1,384 @@
+# NeuroRoute — Architecture
+
+NeuroRoute decides **per request** how much computation to spend. A fixed pipeline does
+`Input → Model → Output` every time. NeuroRoute does:
+
+```
+Input → Analyze → Estimate complexity → Plan a graph → Execute graph → Check confidence → Escalate or finish
+```
+
+Spec sources: `docs/MASTER_PROMPT.md` (sections 4, 6, 7, 8 and 10) and the fixed technical decisions in
+`CLAUDE.md`. Where they disagree, the fixed decisions win (for example: no LiteLLM, no ChromaDB).
+
+---
+
+## 1. Components
+
+| # | Component | Module | What it does |
+|---|-----------|--------|--------------|
+| 1 | Config | `neuroroute/core/config.py` | Loads `.env` (roles, keys, mock flag) and `config/settings.yaml` (thresholds, weights, budgets) and `config/pricing.yaml`. |
+| 2 | Schemas | `neuroroute/core/schemas.py` | All Pydantic v2 models (`extra="forbid"`): request, analysis, complexity, plan, node result, trace. |
+| 3 | Model adapter | `neuroroute/adapters/` | One `OpenAICompatAdapter` (official `openai` SDK, any base URL) plus a `MockAdapter`. Handles timeout, retries, throttling, usage capture and key redaction. |
+| 4 | Input analyzer | `neuroroute/analysis/analyzer.py` | Detects modality (text / image) and task type (conversation, factual, math, knowledge, document, image, code/tool, multi-step). |
+| 5 | Complexity estimator | `neuroroute/analysis/estimator.py` | Rule-based features → score 0–1, category, flags and human-readable reasons. **No LLM call.** |
+| 6 | Budget manager | `neuroroute/planning/budget.py` | Tracks max/used model calls, escalations, tokens, estimated and actual cost and the latency deadline. Answers "can I afford X?". |
+| 7 | Component registry | `neuroroute/planning/registry.py` | Enum of allowed node types and their runner functions. Nothing outside it can run. |
+| 8 | Planner | `neuroroute/planning/planner.py` | Deterministic policy: (estimate + budget) → validated `ExecutionPlan`. Also offers a dry run. |
+| 9 | DAG executor | `neuroroute/execution/executor.py` | Plain Python. Runs plan nodes in topological order, evaluates conditions and records every node result. |
+| 10 | Outer loop | `neuroroute/execution/graph.py` | LangGraph `StateGraph`: analyze → plan → execute → evaluate → escalate / finalize. |
+| 11 | Retrieval | `neuroroute/components/retrieval.py` | rank-bm25 over `data/docs/` with paragraph chunks (overlapping) and a relevance gate. |
+| 12 | Calculator | `neuroroute/components/calculator.py` | Safe `ast` evaluator with a whitelist. Never `eval`/`exec`/`subprocess`. |
+| 13 | Vision | `neuroroute/components/vision.py` | Sends image + question to `VISION_LLM` only, as a base64 data URL. |
+| 14 | Confidence evaluator | `neuroroute/evaluation/confidence.py` | Weighted heuristic score from several signals, with each signal shown. |
+| 15 | Verifier | `neuroroute/evaluation/verifier.py` | `VERIFIER_LLM` (different model family) returns a SUPPORTED / UNSUPPORTED verdict. |
+| 16 | Escalation controller | `neuroroute/evaluation/escalation.py` | Failed signals → fix → budget check → amended plan (original kept). |
+| 17 | Tracing | `neuroroute/observability/tracing.py` | One JSON line per request in `data/traces/YYYY-MM-DD.jsonl`. |
+| 18 | API | `neuroroute/api/main.py` | FastAPI: `/health`, `/plan`, `/route`, `/baseline`, `/traces`. |
+| 19 | Benchmark | `neuroroute/benchmark/` | Baselines, a 44-case dataset, graders, the runner and charts. |
+| 20 | Dashboard | `dashboard/app.py` | Streamlit, talks to the API over HTTP only. |
+
+### The seven registered components (MASTER_PROMPT 4E + the brief's medium tier)
+
+| Node type | Backed by | Configured by |
+|-----------|-----------|---------------|
+| `llm_small` | SMALL_LLM | `SMALL_LLM_PROVIDER`, `SMALL_LLM_MODEL` |
+| `llm_medium` | MEDIUM_LLM | `MEDIUM_LLM_PROVIDER`, `MEDIUM_LLM_MODEL` |
+| `llm_strong` | STRONG_LLM | `STRONG_LLM_PROVIDER`, `STRONG_LLM_MODEL` |
+| `vision` | VISION_LLM | `VISION_LLM_PROVIDER`, `VISION_LLM_MODEL` |
+| `retrieve` | BM25 index | `config/settings.yaml` → `retrieval.*` |
+| `calculator` | safe ast evaluator | `config/settings.yaml` → `calculator.*` |
+| `verify` | VERIFIER_LLM | `VERIFIER_LLM_PROVIDER`, `VERIFIER_LLM_MODEL` |
+
+A `synthesize` node type is added only if a later phase genuinely needs one.
+
+### Text model tiers (from the brief's example)
+
+| Complexity category | Default text model | Brief example |
+|---------------------|--------------------|---------------|
+| `trivial`, `simple` | `llm_small` (8B) | Easy → small model |
+| `moderate` | `llm_medium` (≈20–32B), with RAG when the probe says the documents are relevant | Moderate → RAG + medium model |
+| `complex` | `llm_strong` (70B) | — |
+| `high_risk` | `llm_strong` + `verify` (a second model from a different family) | High-risk → multiple models + verification |
+
+The escalation ladder goes one step up: small → medium → strong. One exception: if the failed
+signals are serious (verifier said UNSUPPORTED, or a high-stakes request), a small or medium answer
+jumps straight to strong. That matters because only 1 escalation is allowed.
+
+---
+
+## 2. Data flow
+
+```
+                 POST /route {text, image_b64?, budget_preset?, confidence_threshold?}
+                                     │
+                    ┌────────────────▼────────────────┐   LangGraph StateGraph (outer loop)
+                    │ analyze   InputAnalyzer          │   modality, task type
+                    │           ComplexityEstimator    │   score, category, flags, reasons
+                    ├──────────────────────────────────┤
+                    │ plan      Planner + Budget       │   ExecutionPlan (validated)
+                    ├──────────────────────────────────┤
+                    │ execute   DAG executor           │   runs nodes in topological order
+                    │             retrieve / calculator / vision / llm_* / verify
+                    ├──────────────────────────────────┤
+                    │ evaluate  ConfidenceEvaluator    │   heuristic score + signals
+                    └───────┬───────────────┬──────────┘
+          confidence ≥ threshold         confidence < threshold
+          OR escalations used up                 │
+                    │                ┌───────────▼───────────┐
+                    │                │ escalate              │  failed signals → fix
+                    │                │  budget check         │  can't afford → stop:
+                    │                │  amended plan         │  low_confidence,
+                    │                └───────────┬───────────┘  budget_exhausted
+                    │                            │ → execute → evaluate (max 1 time)
+                    ▼
+                finalize → trace line (JSONL) → response
+```
+
+Baseline modes skip analyze/plan/escalate and run a fixed pipeline
+(`retrieve top-k → STRONG_LLM`, or `VISION_LLM` for images). They write traces in the same format, so
+the benchmark compares like with like.
+
+---
+
+## 3. The ExecutionPlan schema (in plain words)
+
+An `ExecutionPlan` is a small JSON document that says **what will run, in what order, under what
+condition, and why**. It is a strict Pydantic v2 model with `extra="forbid"`, so any unexpected field
+is rejected.
+
+**Top-level fields**
+
+- `plan_id`: unique ID of this plan. An amended plan gets a new ID.
+- `request_id`: the request this plan belongs to.
+- `amends_plan_id`: `null` for the first plan. For an escalation plan, the ID of the plan it replaces
+  (the original plan is kept in the trace).
+- `mode`: `adaptive`, `baseline_strong` or `baseline_small`.
+- `complexity`: `{score, category, task_type}`, copied from the estimator.
+- `routing_decisions`: a list of `{decision, choice, reason}`, one for each choice the planner made
+  (which model, retrieval yes/no, tool yes/no, verifier yes/no, which budget).
+- `nodes`: a list of `PlanNode` (described below).
+- `answer_node`: the ID of the node whose output becomes the answer. If that node is skipped, the
+  executor uses the last executed node that produced text.
+- `budget`: `{preset, max_model_calls, max_escalations, max_total_tokens, max_cost_usd, latency_deadline_ms}`.
+- `estimate`: `{model_calls, input_tokens, output_tokens, cost_usd, prices_known}` for the primary path (fallback branches excluded), at reference prices. The planner uses it to fit the plan to the budget.
+- `verification_required`: whether a `verify` node is part of the plan.
+- `confidence_threshold`: the minimum heuristic confidence needed to accept the answer.
+- `overrides`: any per-request override of the preset or the threshold (also written to the trace).
+- `stopping_conditions`: values from a fixed enum: `confidence_met`, `max_escalations_reached`,
+  `budget_exhausted`, `deadline_exceeded`, `unrecoverable_error`.
+
+**PlanNode**
+
+- `id`: short unique string (`n1`, `n2`, …).
+- `type`: **only** a value from the registry enum: `retrieve | calculator | vision | llm_small | llm_medium | llm_strong | verify`.
+- `depends_on`: list of node IDs that must finish first.
+- `condition`: one value from a fixed enum: `always`, `if_retrieval_relevant`, `if_retrieval_not_relevant`,
+  `if_tool_succeeded`, `if_tool_failed`.
+- `params`: a small dictionary of options (for example `top_k`, `task`, `use_context_from`). It is
+  validated per node type and never contains code.
+
+**Validation rules (a plan is rejected if any rule fails)**
+
+1. Every `type` is a registered type.
+2. Node IDs are unique.
+3. Every `depends_on` entry refers to a node in the same plan.
+4. The graph has no cycles (checked with a topological sort).
+5. `answer_node` exists.
+6. Conditions make sense: `if_retrieval_*` needs a `retrieve` node among the node's ancestors, and
+   `if_tool_*` needs a `calculator` node among them.
+7. Budget numbers are positive and `max_escalations ≤ 1`.
+
+**Dependency semantics:** a dependency that was *skipped* counts as finished. So a `verify` node that depends on both branches of a conditional (e.g. `n2` and `n3`) runs after whichever branch executed, and checks the resolved answer.
+
+**Node results** (recorded by the executor for every node, including skipped ones):
+`{node_id, type, status: executed|skipped|failed, reason, output_summary, model, input_tokens,
+output_tokens, latency_ms, cost_usd, error}`.
+
+---
+
+## 4. Example plans
+
+These examples show the target shape. Exact numbers come from `config/settings.yaml`.
+
+### 4.1 Greeting: `"Hi there! How are you?"`
+
+Estimator: score 0.05, `trivial`, task `general_conversation`, no retrieval (BM25 probe score near 0),
+no tool, no verification.
+
+```json
+{
+  "plan_id": "pl_7f2a",
+  "request_id": "req_01",
+  "amends_plan_id": null,
+  "mode": "adaptive",
+  "complexity": {"score": 0.05, "category": "trivial", "task_type": "general_conversation"},
+  "routing_decisions": [
+    {"decision": "model", "choice": "llm_small", "reason": "trivial conversational input; no reasoning markers"},
+    {"decision": "retrieval", "choice": "skip", "reason": "BM25 probe 0.02 < gate 0.35"},
+    {"decision": "tool", "choice": "skip", "reason": "no math or code markers"},
+    {"decision": "verification", "choice": "skip", "reason": "not high-stakes, complexity < 0.6"}
+  ],
+  "nodes": [
+    {"id": "n1", "type": "llm_small", "depends_on": [], "condition": "always", "params": {"task": "answer"}}
+  ],
+  "answer_node": "n1",
+  "budget": {"preset": "normal", "max_model_calls": 6, "max_escalations": 1,
+             "max_total_tokens": 12000, "max_cost_usd": 0.01, "latency_deadline_ms": 60000},
+  "verification_required": false,
+  "confidence_threshold": 0.6,
+  "overrides": {},
+  "stopping_conditions": ["confidence_met", "max_escalations_reached", "budget_exhausted", "deadline_exceeded"]
+}
+```
+
+### 4.2 Handbook question: `"Explain who is eligible for Acme's parental leave and how long it lasts."`
+
+Estimator: score 0.40, `moderate`, task `document_query`, retrieval needed (BM25 probe is high),
+"explain" counts as a multi-step marker. This is the brief's "moderate → RAG + medium model" path.
+
+```json
+{
+  "plan_id": "pl_91c0",
+  "request_id": "req_02",
+  "amends_plan_id": null,
+  "mode": "adaptive",
+  "complexity": {"score": 0.40, "category": "moderate", "task_type": "document_query"},
+  "routing_decisions": [
+    {"decision": "retrieval", "choice": "retrieve", "reason": "BM25 probe 0.71 ≥ gate 0.35; mentions company policy"},
+    {"decision": "model", "choice": "llm_medium", "reason": "moderate: needs to combine 2 facts from context; small model risks missing one"},
+    {"decision": "fallback", "choice": "llm_strong if retrieval not relevant", "reason": "without context the answer must come from general knowledge"},
+    {"decision": "verification", "choice": "skip", "reason": "low stakes, not high_risk"}
+  ],
+  "nodes": [
+    {"id": "n1", "type": "retrieve",   "depends_on": [],     "condition": "always",                    "params": {"top_k": 3}},
+    {"id": "n2", "type": "llm_medium", "depends_on": ["n1"], "condition": "if_retrieval_relevant",     "params": {"task": "answer", "use_context_from": "n1"}},
+    {"id": "n3", "type": "llm_strong", "depends_on": ["n1"], "condition": "if_retrieval_not_relevant", "params": {"task": "answer"}}
+  ],
+  "answer_node": "n2",
+  "budget": {"preset": "normal", "max_model_calls": 6, "max_escalations": 1,
+             "max_total_tokens": 12000, "max_cost_usd": 0.01, "latency_deadline_ms": 60000},
+  "verification_required": false,
+  "confidence_threshold": 0.6,
+  "overrides": {},
+  "stopping_conditions": ["confidence_met", "max_escalations_reached", "budget_exhausted", "deadline_exceeded"]
+}
+```
+
+Exactly one of `n2` / `n3` runs. The other is recorded as `skipped`, with the reason. If `n2` is
+skipped, the answer comes from `n3`.
+
+### 4.3 High-risk question: `"An employee on medical leave was fired. Does Acme's policy and the law allow this, and what should HR do?"`
+
+Estimator: score 0.60, `high_risk`, task `document_query`. It has high-stakes words (medical,
+legal) and several questions in one, so retrieval and verification are both needed.
+
+```json
+{
+  "plan_id": "pl_c3d8",
+  "request_id": "req_03",
+  "amends_plan_id": null,
+  "mode": "adaptive",
+  "complexity": {"score": 0.60, "category": "high_risk", "task_type": "document_query"},
+  "routing_decisions": [
+    {"decision": "retrieval", "choice": "retrieve", "reason": "BM25 probe 0.58; refers to company policy"},
+    {"decision": "model", "choice": "llm_strong", "reason": "high-stakes domain (medical, legal); 2 questions in one"},
+    {"decision": "verification", "choice": "verify", "reason": "high_risk category always requires an independent verifier"},
+    {"decision": "budget", "choice": "normal", "reason": "default preset; enough for strong model + verifier + 1 escalation"}
+  ],
+  "nodes": [
+    {"id": "n1", "type": "retrieve",   "depends_on": [],     "condition": "always", "params": {"top_k": 5}},
+    {"id": "n2", "type": "llm_strong", "depends_on": ["n1"], "condition": "always", "params": {"task": "answer", "use_context_from": "n1"}},
+    {"id": "n3", "type": "verify",     "depends_on": ["n2"], "condition": "always", "params": {"evidence_from": "n1"}}
+  ],
+  "answer_node": "n2",
+  "budget": {"preset": "normal", "max_model_calls": 6, "max_escalations": 1,
+             "max_total_tokens": 12000, "max_cost_usd": 0.01, "latency_deadline_ms": 60000},
+  "verification_required": true,
+  "confidence_threshold": 0.7,
+  "overrides": {},
+  "stopping_conditions": ["confidence_met", "max_escalations_reached", "budget_exhausted", "deadline_exceeded"]
+}
+```
+
+These three plans have different nodes, different edges and different conditions. That is the
+"graph genuinely differs" requirement (MASTER_PROMPT 4D).
+
+---
+
+## 5. Key mechanisms in simple words
+
+- **Complexity score.** Each feature adds a weight (image +, math +, multi-step +, high-stakes ++,
+  code +, ambiguity +, length a little). The total is clipped to the range 0–1 and mapped to a category
+  using thresholds from config. Every feature that fired becomes a reason string, so a judge can read
+  *why*.
+- **Retrieval probe.** Before planning, the query is scored against the BM25 index (cheap, no LLM).
+  A high score means "our documents probably know about this".
+- **Relevance gate.** After the retrieve node runs, `normalised_top_score` and `query_term_coverage`
+  are combined. Below the threshold, the context is marked not relevant and conditional nodes react
+  to that.
+- **Heuristic confidence.** A weighted average of signals (retrieval relevance, tool success, tool
+  result in answer, output validity, hedging, answer–question overlap, verifier verdict). The weights
+  come from config. Signals that don't apply (for example, no tool used) are left out and the
+  remaining weights are re-normalised. **It is a heuristic, not a calibrated probability.**
+- **Escalation.** Failed signal → fix: `low relevance` → widen retrieval (bigger `top_k`) or switch to
+  the strong model without context; `small/medium model + weak answer` → one tier up (see the ladder
+  in section 1); `high-stakes, no
+  verifier` → add `verify`; `verifier said UNSUPPORTED` → `llm_strong` with the evidence. Before
+  running, the budget manager prices the amended plan. If it can't pay, the system stops with
+  `low_confidence=true` and `termination_reason="budget_exhausted"`.
+- **Cost.** Tokens come from the API `usage` field. Cost = tokens × reference prices in
+  `config/pricing.yaml` ("estimated cost at reference prices"). Free-tier calls really cost $0. The
+  estimate shows what the same traffic would cost on a paid plan.
+- **Mock mode.** `NEUROROUTE_MOCK=true` → `MockAdapter` gives deterministic `[MOCK] ...` outputs,
+  and every trace and benchmark row has `mock=true`. With mock off, a missing key is a hard error.
+  Mock is never used as a silent fallback.
+
+---
+
+## 6. Folder layout
+
+```
+NeuroRoute/
+├─ neuroroute/
+│  ├─ core/           config, schemas, redaction
+│  ├─ adapters/       OpenAI-compatible adapter, mock adapter, role factory
+│  ├─ analysis/       input analyzer, complexity estimator
+│  ├─ planning/       registry, planner, budget manager
+│  ├─ execution/      DAG executor, LangGraph outer loop
+│  ├─ components/     retrieval, calculator, vision
+│  ├─ evaluation/     confidence, verifier, escalation
+│  ├─ observability/  JSONL tracing
+│  ├─ api/            FastAPI app
+│  └─ benchmark/      baselines, dataset loader, graders, runner, charts
+├─ dashboard/         Streamlit app (P6)
+├─ scripts/           smoke test, image generator, demo
+├─ config/            settings.yaml, pricing.yaml
+├─ data/
+│  ├─ docs/           8–10 fictional company documents (P3)
+│  ├─ images/         generated test images (P3)
+│  ├─ eval/           44-case dataset (P5)
+│  └─ traces/         JSONL traces (git-ignored)
+├─ results/           benchmark CSV/JSON + charts (raw/ git-ignored)
+├─ tests/             pytest, mock mode, no network
+└─ docs/              PROBLEM_STATEMENT.md, MASTER_PROMPT.md
+```
+
+---
+
+## 7. Official brief (`docs/PROBLEM_STATEMENT.md`) → where it is handled
+
+| Brief item | NeuroRoute |
+|------------|------------|
+| Which model should run | Planner `model` decision: `llm_small` / `llm_strong` / `vision` |
+| Whether retrieval is necessary | BM25 probe in the estimator + relevance gate after `retrieve` |
+| Whether vision/audio processing is required | Vision: yes (`vision` node). **Audio: out of scope for the MVP** (an explicit, documented limitation) |
+| Whether an external tool should be invoked | `calculator` node |
+| Whether another model should verify | `verify` node with VERIFIER_LLM (different model family) |
+| How much computational budget | Budget presets `normal` / `tight` + per-request override |
+| When the system should stop reasoning | `stopping_conditions` + escalation controller (confidence met, max 1 escalation, budget exhausted, deadline) |
+| Easy → small model (~120 ms) | `trivial`/`simple` → `llm_small` (greeting plan 4.1) |
+| Moderate → RAG + medium model (~600 ms) | `retrieve` → `llm_medium` (MEDIUM_LLM, ≈20–32B), with `llm_strong` as fallback (plan 4.2) |
+| High-risk → multiple models + verification (~2.5 s) | `retrieve` → `llm_strong` → `verify` (plan 4.3) |
+| ≥3 components/models, dynamic routing, confidence, cost/latency tracking, automatic escalation, measurable improvement over a fixed pipeline | 6 registered components; planner; heuristic confidence; per-node tokens/latency/cost in traces; escalation controller; P5 benchmark vs `baseline_strong` |
+
+The latency figures in the brief are illustrative. We report the **measured** latencies, whatever
+they turn out to be.
+
+### $0 budget strategy (the team is a student with no paid API budget)
+
+- **Only free tiers.** Groq (primary) and Gemini (backup) offer free API keys. No role ever needs a
+  paid key. Real spend is $0. "Estimated cost at reference prices" shows what the same traffic
+  *would* cost on paid plans, which is how the cost-reduction claim is still measurable.
+- **Mock mode for everyday work.** All tests and most development run with `NEUROROUTE_MOCK=true`
+  (no network, no quota used). Real calls are only for smoke tests, demos and the benchmark.
+- **Respect the free-tier limits.** A per-provider RPM throttle, at most 2 retries that honour
+  `Retry-After`, and a clear error (not a silent mock) when a daily limit is hit.
+- **Spread the load.** The biggest free-tier risk is the daily token limit of the 70B model. Mixing
+  tiers (small/medium for easy requests) is itself what NeuroRoute is for, and keeps us under the limit.
+- **Benchmark in small batches.** The P5 runner takes `--limit` and `--modes` and appends to the
+  same run (it can resume after a rate-limit stop), so 44 cases × 3 modes can be spread over the day
+  or two days. It also prints an estimated call count before it starts.
+- **Backup switch.** If one Groq model's daily quota runs out, edit `.env` to point that role at
+  Gemini. No code change is needed.
+
+## 8. How each fixed decision maps to the brief
+
+| # | Decision | Brief requirement satisfied (MASTER_PROMPT) |
+|---|----------|----------------------------------------------|
+| 1 | One `openai`-SDK adapter, 3 providers, 5 env-configured roles (SMALL, MEDIUM, STRONG, VISION, VERIFIER), usage/latency capture, timeout, retry, throttle, redaction | 4E common adapter interface, independent env config, no hard-coded provider; 8 timeouts/errors, never expose keys; 4L tokens & latency |
+| 2 | Mock mode, `[MOCK]` prefix, `mock=true`, hard error on missing key | 8 mock mode clearly marked, handle missing keys cleanly, no silent fabricated output |
+| 3 | `pricing.yaml` with sources, "estimated cost at reference prices", free tier = $0 | 8 configurable prices, explicit pricing assumptions; 6 cost reduction % |
+| 4 | Rule-based estimator with reasons; length is a weak feature; BM25 probe | 4B hybrid rules, no LLM per request, "longer ≠ harder", likely retrieval/tool |
+| 5 | Deterministic planner, strict Pydantic plan, registry enum, cycle/dependency checks, dry run | 4D (all plan fields, strict schema, only registered types, graphs differ), 4E registry |
+| 6 | LangGraph outer loop + plain DAG executor, max 1 escalation, node results recorded | 4F lifecycle, dependencies, conditions, error handling, only selected nodes run |
+| 7 | rank-bm25, overlapping chunks, relevance gate | 4G ingestion, chunking, retrieval, relevance check, no unnecessary retrieval |
+| 8 | Images only to VISION_LLM; generated test images | 4H; 6 multimodal test cases with known answers |
+| 9 | Safe ast calculator; LLM → JSON expression → tool → LLM sentence | 4I controlled calculation, structured output, no unrestricted Python |
+| 10 | Weighted multi-signal heuristic confidence, labelled as such | 4J multiple signals, not self-reported only, heuristic vs calibrated |
+| 11 | Escalation: signals → fix → budget → amended plan → re-evaluate; budget_exhausted stop | 4K steps 1–7, no infinite loops; 4C stop when budget exhausted |
+| 12 | JSONL trace with all 4L fields + plans, mode and mock flag | 4L observability, benchmarkable traces |
+| 13 | baseline_strong (fixed strong pipeline), baseline_small | 6 baseline vs adaptive on the same cases |
+| 14 | FastAPI endpoints incl. dry-run `/plan` | 5 stack; 10 startable with documented commands |
+| 15 | Streamlit dashboard via HTTP | 7 dashboard (planned vs executed graph, reasons, comparison) |
+| 16 | pytest in mock mode, no network | 8 unit tests for estimator, planner, budget, executor, escalation |
+| 17 | Minimal dependencies | 3/5 avoid unnecessary dependencies and duplicated frameworks |

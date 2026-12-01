@@ -1,0 +1,16 @@
+# Exact pins (installed and verified 2026-12-02 on Python 3.12, Windows 11).
+# Ask before adding any package.
+fastapi==0.165.0
+uvicorn==0.55.0
+pydantic==2.14.4
+python-dotenv==1.2.4
+openai==3.61.0
+langgraph==1.2.25
+rank-bm25==0.2.2
+httpx==0.29.0
+streamlit==1.67.0
+pandas==3.1.2
+matplotlib==3.11.2
+pillow==13.0.0
+PyYAML==6.0.4
+pytest==9.2.0
