@@ -163,3 +163,49 @@ def test_unknown_preset_rejected(plan):
 def test_dry_run_reports_zero_calls(settings, prices):
     r = dry_run(GREETING, settings=settings, prices=prices)
     assert r.model_calls_made == 0 and r.plan.request_id.startswith("req_")
+
+
+# ------------------------------------------------------------------ P1 prompt item 9: 8 inputs -> >= 4 graphs
+
+def test_eight_samples_give_at_least_four_graphs(settings, prices):
+    from neuroroute.planning.demo_samples import samples
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "plan_demo", Path(__file__).resolve().parents[1] / "scripts" / "plan_demo.py")
+    demo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo)
+
+    items = samples()
+    assert len(items) == 8
+    sigs = {demo.graph_signature(dry_run(s.text, s.image_b64, settings=settings, prices=prices).plan) for s in items}
+    assert len(sigs) >= 4, sigs
+
+
+def test_validate_plan_accepts_good_and_rejects_bad(plan):
+    from neuroroute.planning.planner import PlanValidationError, validate_plan
+    good = plan(HIGH_RISK)
+    assert validate_plan(good.model_dump()).plan_id == good.plan_id
+
+    bad_type = good.model_dump()
+    bad_type["nodes"][0]["type"] = "shell"
+    cycle = good.model_dump()
+    cycle["nodes"][0]["depends_on"] = ["n3"]
+    missing = good.model_dump()
+    missing["nodes"][1]["depends_on"] = ["n99"]
+    for bad, needle in [(bad_type, "nodes.0.type"), (cycle, "cycle"), (missing, "missing")]:
+        with pytest.raises(PlanValidationError) as info:
+            validate_plan(bad)
+        assert any(needle in p for p in info.value.problems), info.value.problems
+
+
+def test_plan_demo_script_runs(capsys):
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "plan_demo", Path(__file__).resolve().parents[1] / "scripts" / "plan_demo.py")
+    demo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo)
+    assert demo.main([]) == 0
+    out = capsys.readouterr().out
+    assert "different graphs for 8 requests" in out and "DRY RUN" in out

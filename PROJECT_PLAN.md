@@ -33,6 +33,13 @@ complexity estimator, budget manager, registry, planner (+ dry run), unit tests.
 - [x] The planner rejects plans with an unknown node type, a cycle or a missing dependency (tests)
 - [x] Estimator reasons are readable, and a long-but-easy question does not score as complex (test)
 - [x] Redaction test: a fake key string never appears in log output
+- [x] (P1 prompt) Schemas include Request and Trace (with initial/amended plan, mode, mock flag)
+- [x] (P1 prompt) Smoke test lists model ids for every provider with a key, then 1 call per role + 1 image to VISION
+- [x] (P1 prompt) Retrieval probe is a pluggable function returning 0 until P3
+- [x] (P1 prompt) Budget API: can_afford(estimate), charge(actual), remaining(), exhausted()
+- [x] (P1 prompt) Registry gives node type, model role and estimated cost per call
+- [x] (P1 prompt) `scripts/plan_demo.py` runs; 8 sample requests give >= 4 different graphs (got 7)
+- [x] (P1 prompt) Estimator tested on >= 12 inputs incl. short-but-hard and long-but-easy (14 in the table)
 
 ## P2 — Execution
 DAG executor (topological order, conditions, per-node results), LangGraph outer loop (escalate is a

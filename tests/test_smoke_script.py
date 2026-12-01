@@ -17,6 +17,7 @@ def test_smoke_script_mock_mode(capsys):
     code = mod.main(["--try", "vision=gemini:gemini-2.5-flash"])
     out = capsys.readouterr().out
     assert code == 0 and "MOCK" in out and "5/5 roles OK" in out
+    assert "skipped in MOCK mode" in out   # step 1 (model listing) needs the network
 
 
 def test_model_family():

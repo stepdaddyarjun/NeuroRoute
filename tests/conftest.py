@@ -58,5 +58,5 @@ class FakeProbe:
     def __init__(self, score: float = 0.8, words: tuple[str, ...] = ("leave", "policy", "vacation", "acme")):
         self.score, self.words = score, words
 
-    def probe(self, query: str) -> float:
+    def __call__(self, query: str) -> float:
         return self.score if any(w in query.lower() for w in self.words) else 0.05

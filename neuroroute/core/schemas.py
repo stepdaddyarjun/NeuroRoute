@@ -354,6 +354,50 @@ class ExecutionPlan(Strict):
         return topological_order(self.nodes)
 
 
+class TerminationReason(StrEnum):
+    confidence_met = "confidence_met"
+    max_escalations_reached = "max_escalations_reached"
+    budget_exhausted = "budget_exhausted"
+    deadline_exceeded = "deadline_exceeded"
+    unrecoverable_error = "unrecoverable_error"
+    baseline_complete = "baseline_complete"   # fixed pipelines have no confidence loop
+
+
+# ---------------------------------------------------------------- request
+
+class RouteRequest(Strict):
+    """What a client sends to /plan, /route and /baseline. Images are base64 (or a data URL) in JSON."""
+    text: str = Field(default="", max_length=8000)
+    image_b64: str | None = Field(default=None, repr=False)
+    budget_preset: str | None = None
+    confidence_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    request_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> "RouteRequest":
+        if not self.text.strip() and not self.image_b64:
+            raise ValueError("request needs text, an image, or both")
+        return self
+
+
+# ---------------------------------------------------------------- budget snapshot
+
+class BudgetSnapshot(Strict):
+    allocation: BudgetAllocation
+    model_calls_used: int
+    escalations_used: int
+    input_tokens_used: int
+    output_tokens_used: int
+    estimated_cost_usd: float      # at reference prices
+    billed_cost_usd: float         # 0 on free tiers
+    elapsed_ms: float
+    remaining_model_calls: int
+    remaining_tokens: int
+    remaining_cost_usd: float
+    remaining_ms: float
+    exhausted_reasons: list[str]
+
+
 class NodeResult(Strict):
     """Recorded by the executor (P2) for every node, including skipped ones."""
     node_id: str
@@ -366,4 +410,45 @@ class NodeResult(Strict):
     output_tokens: int = 0
     latency_ms: float = 0.0
     cost_usd: float = 0.0
+    error: str | None = None
+
+
+class EscalationRecord(Strict):
+    """One escalation attempt (P4 fills these in)."""
+    failed_signals: list[str]
+    action: str
+    affordable: bool
+    reason: str
+    amended_plan_id: str | None = None
+
+
+class Trace(Strict):
+    """One JSON line per request in data/traces/YYYY-MM-DD.jsonl (MASTER_PROMPT 4L + plans, mode, mock)."""
+    request_id: str
+    timestamp: str                         # ISO 8601, UTC
+    mode: Mode
+    mock: bool
+    input_text: str
+    has_image: bool
+    overrides: dict[str, str | float] = Field(default_factory=dict)
+    complexity: ComplexityEstimate | None = None   # None for baseline modes
+    initial_plan: ExecutionPlan | None = None
+    amended_plan: ExecutionPlan | None = None
+    nodes_selected: list[str] = Field(default_factory=list)
+    nodes_executed: list[str] = Field(default_factory=list)
+    node_results: list[NodeResult] = Field(default_factory=list)
+    models_invoked: list[str] = Field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_latency_ms: float = 0.0
+    estimated_cost_usd: float = 0.0        # at reference prices
+    billed_cost_usd: float = 0.0           # 0 on free tiers
+    confidence: float | None = None        # heuristic, not a calibrated probability (P4)
+    confidence_signals: dict[str, Any] = Field(default_factory=dict)
+    escalation_count: int = Field(default=0, ge=0, le=1)
+    escalations: list[EscalationRecord] = Field(default_factory=list)
+    final_answer: str | None = None
+    low_confidence: bool = False
+    termination_reason: TerminationReason
+    budget: BudgetSnapshot | None = None
     error: str | None = None

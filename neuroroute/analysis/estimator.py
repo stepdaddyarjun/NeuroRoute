@@ -10,25 +10,23 @@ Length is only a weak feature: a long but easy question stays easy.
 """
 from __future__ import annotations
 
-from typing import Protocol
+from collections.abc import Callable
 
 from neuroroute.core.config import EstimatorSettings
 from neuroroute.core.schemas import (ComplexityCategory, ComplexityEstimate, FeatureHit, InputAnalysis,
                                      Modality, TaskType)
 
-
-class RetrievalProbe(Protocol):
-    """Returns a cheap, normalised [0, 1] score of how well the local corpus matches the query."""
-
-    def probe(self, query: str) -> float: ...
+# A retrieval probe is any function: query -> normalised [0, 1] score of how well the local
+# corpus matches it (cheap, no LLM). P3 plugs in the BM25 version.
+RetrievalProbe = Callable[[str], float]
 
 
-class NullProbe:
-    """Used until the BM25 index exists (P3). Always 0: retrieval then relies on document markers."""
-    available = False
+def null_probe(query: str) -> float:
+    """Used until the BM25 index exists (P3). Always 0: retrieval then relies on document wording."""
+    return 0.0
 
-    def probe(self, query: str) -> float:
-        return 0.0
+
+null_probe.available = False  # type: ignore[attr-defined]  # lets the estimator know there is no corpus yet
 
 
 def _ev(hits: list[str], limit: int = 4) -> str:
@@ -44,7 +42,7 @@ def _is_math(a: InputAnalysis) -> bool:
 
 def estimate(analysis: InputAnalysis, settings: EstimatorSettings,
              probe: RetrievalProbe | None = None) -> ComplexityEstimate:
-    probe = probe or NullProbe()
+    probe = probe or null_probe
     w = settings.weights
     m = analysis.markers
     feats: list[FeatureHit] = []
@@ -84,7 +82,7 @@ def estimate(analysis: InputAnalysis, settings: EstimatorSettings,
         flags.append(f"vague wording: {_ev(m['ambiguity'])}")
 
     # Retrieval: cheap BM25 probe against the local corpus, plus document-style wording.
-    probe_score = max(0.0, min(1.0, float(probe.probe(analysis.text)) if analysis.text else 0.0))
+    probe_score = max(0.0, min(1.0, float(probe(analysis.text)) if analysis.text else 0.0))
     doc_words = m.get("document", [])
     needs_retrieval = bool(analysis.text) and (probe_score >= settings.retrieval_probe_gate or bool(doc_words))
     if needs_retrieval:

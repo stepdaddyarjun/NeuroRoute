@@ -53,7 +53,8 @@ MARKERS: dict[str, re.Pattern[str]] = {
 }
 
 _NUMBER = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)?")
-_SUBQ_JOINER = re.compile(r"\b(and|also|plus)\s+(what|why|how|who|when|where|which|should|does|is|can)\b", re.I)
+_SUBQ_JOINER = re.compile(r"\b(and|also|plus)\s+(what|why|how|who|when|where|which|should|does|is|can|"
+                          r"explain|describe|compare|list|show)\b", re.I)
 
 _MAGIC = {
     b"\x89PNG\r\n\x1a\n": "image/png",

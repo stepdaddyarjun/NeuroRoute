@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import uuid
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from neuroroute.analysis.analyzer import analyze
 from neuroroute.analysis.estimator import RetrievalProbe, estimate
@@ -28,11 +28,31 @@ from neuroroute.core.schemas import (FALLBACK_CONDITIONS, BudgetAllocation, Comp
                                      Condition, ExecutionPlan, InputAnalysis, LLMTask, Modality, NodeType,
                                      PlanComplexity, PlanEstimate, PlanNode, RoutingDecision, StoppingCondition,
                                      TaskType)
-from neuroroute.planning.registry import TEXT_TIERS, max_tier, spec, tier_down, tier_up
+from neuroroute.planning.registry import TEXT_TIERS, estimate_call, max_tier, spec, tier_down, tier_up
 
 STOPPING_CONDITIONS = [StoppingCondition.confidence_met, StoppingCondition.max_escalations_reached,
                        StoppingCondition.budget_exhausted, StoppingCondition.deadline_exceeded,
                        StoppingCondition.unrecoverable_error]
+
+
+class PlanValidationError(ValueError):
+    """A plan broke a rule (unknown type, cycle, missing dependency, ...). Holds readable messages."""
+
+    def __init__(self, problems: list[str]) -> None:
+        self.problems = problems
+        super().__init__("invalid plan: " + "; ".join(problems))
+
+
+def validate_plan(data: dict | ExecutionPlan) -> ExecutionPlan:
+    """Validate a plan (e.g. an amended plan or one loaded from JSON). Raises PlanValidationError."""
+    try:
+        return ExecutionPlan.model_validate(data if isinstance(data, dict) else data.model_dump())
+    except ValidationError as exc:
+        problems = []
+        for err in exc.errors():
+            where = ".".join(str(p) for p in err["loc"]) or "plan"
+            problems.append(f"{where}: {err['msg'].removeprefix('Value error, ')}")
+        raise PlanValidationError(problems) from None
 
 
 class _Builder:
@@ -61,20 +81,16 @@ class Planner:
         known = True
         top_k = {n.id: n.params.get("top_k", 0) for n in nodes if n.type == NodeType.retrieve}
         for n in nodes:
-            role = spec(n.type).role
-            if role is None or n.condition in FALLBACK_CONDITIONS:
+            if spec(n.type).role is None or n.condition in FALLBACK_CONDITIONS:
                 continue
-            key = "extract_expression" if n.params.get("task") == LLMTask.extract_expression else n.type.value
-            est = self.cfg.token_estimates[key]
             ctx_ref = n.params.get("use_context_from") or n.params.get("evidence_from")
             ctx = top_k.get(ctx_ref, 0) * self.cfg.context_tokens_per_chunk if ctx_ref else 0
-            node_cost, node_known = self.prices.reference_cost(self.settings.model_for(role),
-                                                               est.input + ctx, est.output)
+            call = estimate_call(n.type, self.settings, self.prices, task=n.params.get("task"), context_tokens=ctx)
             calls += 1
-            tin += est.input + ctx
-            tout += est.output
-            cost += node_cost
-            known = known and node_known
+            tin += call.input_tokens
+            tout += call.output_tokens
+            cost += call.cost_usd
+            known = known and call.price_known
         return PlanEstimate(model_calls=calls, input_tokens=tin, output_tokens=tout,
                             cost_usd=round(cost, 8), prices_known=known)
 

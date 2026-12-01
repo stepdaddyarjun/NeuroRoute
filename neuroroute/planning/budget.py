@@ -1,7 +1,12 @@
 """Per-request budget: model calls, escalations, tokens, cost and a latency deadline.
 
-The escalation controller (P4) asks `can_afford(...)` before running an amended plan. If the answer
-is no, the request stops with termination_reason="budget_exhausted".
+API:
+  can_afford(estimate)  -> Affordability   before running (part of) a plan / an escalation
+  charge(actual)        -> float           after every model call (failed calls count too)
+  remaining()           -> Remaining       what is left
+  exhausted()           -> bool            any limit reached?  (exhausted_reasons() says which)
+The escalation controller (P4) refuses to escalate when can_afford(...) is not ok, and the request
+then stops with termination_reason="budget_exhausted".
 """
 from __future__ import annotations
 
@@ -11,7 +16,7 @@ from collections.abc import Callable
 from pydantic import BaseModel, ConfigDict
 
 from neuroroute.core.pricing import PriceTable
-from neuroroute.core.schemas import BudgetAllocation, LLMCallResult
+from neuroroute.core.schemas import BudgetAllocation, BudgetSnapshot, LLMCallResult, PlanEstimate
 
 
 class BudgetError(RuntimeError):
@@ -24,21 +29,13 @@ class Affordability(BaseModel):
     reasons: list[str]
 
 
-class BudgetSnapshot(BaseModel):
+class Remaining(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    allocation: BudgetAllocation
-    model_calls_used: int
-    escalations_used: int
-    input_tokens_used: int
-    output_tokens_used: int
-    estimated_cost_usd: float      # at reference prices
-    billed_cost_usd: float         # 0 on free tiers
-    elapsed_ms: float
-    remaining_model_calls: int
-    remaining_tokens: int
-    remaining_cost_usd: float
-    remaining_ms: float
-    exhausted_reasons: list[str]
+    model_calls: int
+    escalations: int
+    tokens: int
+    cost_usd: float
+    ms: float
 
 
 class BudgetManager:
@@ -56,15 +53,15 @@ class BudgetManager:
         self.billed_cost_usd = 0.0
 
     # ------------------------------------------------------------ recording
-    def record_call(self, result: LLMCallResult) -> float:
-        """Count a model call (failed calls count too: they used a request). Returns its reference cost."""
+    def charge(self, actual: LLMCallResult) -> float:
+        """Record a finished model call (failed calls count: they used a request). Returns its reference cost."""
         self.model_calls += 1
-        self.input_tokens += result.input_tokens
-        self.output_tokens += result.output_tokens
-        cost, _ = self.prices.reference_cost(result.model, result.input_tokens, result.output_tokens)
+        self.input_tokens += actual.input_tokens
+        self.output_tokens += actual.output_tokens
+        cost, _ = self.prices.reference_cost(actual.model, actual.input_tokens, actual.output_tokens)
         self.estimated_cost_usd += cost
-        self.billed_cost_usd += self.prices.billed_cost(result.provider, result.model,
-                                                        result.input_tokens, result.output_tokens)
+        self.billed_cost_usd += self.prices.billed_cost(actual.provider, actual.model,
+                                                        actual.input_tokens, actual.output_tokens)
         return cost
 
     def record_escalation(self) -> None:
@@ -83,6 +80,16 @@ class BudgetManager:
     def deadline_exceeded(self) -> bool:
         return self.elapsed_ms() >= self.allocation.latency_deadline_ms
 
+    def remaining(self) -> Remaining:
+        a = self.allocation
+        return Remaining(
+            model_calls=max(0, a.max_model_calls - self.model_calls),
+            escalations=max(0, a.max_escalations - self.escalations),
+            tokens=max(0, a.max_total_tokens - self.tokens_used),
+            cost_usd=round(max(0.0, a.max_cost_usd - self.estimated_cost_usd), 8),
+            ms=round(max(0.0, a.latency_deadline_ms - self.elapsed_ms()), 1),
+        )
+
     def exhausted_reasons(self) -> list[str]:
         a = self.allocation
         reasons = []
@@ -96,16 +103,20 @@ class BudgetManager:
             reasons.append(f"latency {self.elapsed_ms():.0f}ms/{a.latency_deadline_ms}ms")
         return reasons
 
-    def can_afford(self, *, model_calls: int, tokens: int, cost_usd: float) -> Affordability:
-        a = self.allocation
+    def exhausted(self) -> bool:
+        return bool(self.exhausted_reasons())
+
+    def can_afford(self, estimate: PlanEstimate) -> Affordability:
+        """Would running something with this estimate stay within every remaining limit?"""
+        left = self.remaining()
+        tokens = estimate.input_tokens + estimate.output_tokens
         reasons = []
-        if self.model_calls + model_calls > a.max_model_calls:
-            reasons.append(f"needs {model_calls} more calls, only {a.max_model_calls - self.model_calls} left")
-        if self.tokens_used + tokens > a.max_total_tokens:
-            reasons.append(f"needs ~{tokens} more tokens, only {a.max_total_tokens - self.tokens_used} left")
-        if self.estimated_cost_usd + cost_usd > a.max_cost_usd:
-            left = a.max_cost_usd - self.estimated_cost_usd
-            reasons.append(f"needs ~${cost_usd:.6f} more, only ${max(left, 0):.6f} left")
+        if estimate.model_calls > left.model_calls:
+            reasons.append(f"needs {estimate.model_calls} more calls, only {left.model_calls} left")
+        if tokens > left.tokens:
+            reasons.append(f"needs ~{tokens} more tokens, only {left.tokens} left")
+        if estimate.cost_usd > left.cost_usd:
+            reasons.append(f"needs ~${estimate.cost_usd:.6f} more, only ${left.cost_usd:.6f} left")
         if self.deadline_exceeded():
             reasons.append("latency deadline already passed")
         return Affordability(ok=not reasons, reasons=reasons)
@@ -116,15 +127,13 @@ class BudgetManager:
         return Affordability(ok=True, reasons=[])
 
     def snapshot(self) -> BudgetSnapshot:
-        a = self.allocation
+        """Everything, for the trace."""
+        left = self.remaining()
         return BudgetSnapshot(
-            allocation=a, model_calls_used=self.model_calls, escalations_used=self.escalations,
+            allocation=self.allocation, model_calls_used=self.model_calls, escalations_used=self.escalations,
             input_tokens_used=self.input_tokens, output_tokens_used=self.output_tokens,
             estimated_cost_usd=round(self.estimated_cost_usd, 8), billed_cost_usd=round(self.billed_cost_usd, 8),
-            elapsed_ms=round(self.elapsed_ms(), 1),
-            remaining_model_calls=max(0, a.max_model_calls - self.model_calls),
-            remaining_tokens=max(0, a.max_total_tokens - self.tokens_used),
-            remaining_cost_usd=round(max(0.0, a.max_cost_usd - self.estimated_cost_usd), 8),
-            remaining_ms=round(max(0.0, a.latency_deadline_ms - self.elapsed_ms()), 1),
+            elapsed_ms=round(self.elapsed_ms(), 1), remaining_model_calls=left.model_calls,
+            remaining_tokens=left.tokens, remaining_cost_usd=left.cost_usd, remaining_ms=left.ms,
             exhausted_reasons=self.exhausted_reasons(),
         )

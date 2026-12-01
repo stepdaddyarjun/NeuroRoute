@@ -60,4 +60,17 @@ That adds latency and tokens; P2 may set Groq's `reasoning_effort=low` for the s
 **Gemini backup (2026-12-02, 5 tiny calls, $0):** the key works. `gemini-3-flash-preview` passes text and image
 checks. `gemini-2.5-flash` is listed but returns 404 for chat. Groq stays primary; Gemini is used only by editing `.env`.
 
+**P1 prompt reconciliation (2026-12-02):** P1 was first built from PROJECT_PLAN.md before the user's P1 prompt
+arrived. Comparing against it found 8 gaps, all fixed:
+- added `RouteRequest`, `Trace` (+ `TerminationReason`, `EscalationRecord`) schemas; `BudgetSnapshot` moved into schemas
+- smoke test now lists model ids for every provider with a key (step 1) before the role calls (step 2)
+- retrieval probe is now a plain pluggable function (`null_probe` returns 0)
+- budget API renamed to `can_afford(estimate)`, `charge(actual)`, `remaining()`, `exhausted()`
+- registry has `estimate_call()` / `cost_table()` (cost per call). The planner now uses it (single source)
+- planner has `validate_plan()` with readable `PlanValidationError` messages
+- new `scripts/plan_demo.py` + `neuroroute/planning/demo_samples.py` (8 requests -> 7 different graphs)
+- tests: a 14-input estimator table, 8-inputs->>=4-graphs, validate_plan rejection, request/trace, plan_demo run
+Estimator fix found by the new table: "... and explain/describe/compare ..." now counts as a 2nd sub-question.
+Verified: 108 tests pass; plan_demo runs; real smoke test 5/5 OK (Groq), and models are listed for Groq and Gemini.
+
 **Next:** P2 (executor, LangGraph loop, tracing, FastAPI, first real end-to-end calls).

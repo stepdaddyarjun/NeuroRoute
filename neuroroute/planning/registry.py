@@ -1,21 +1,35 @@
 """Component registry: the ONLY things a plan may run.
 
-Each node type maps to a fixed component. Runner functions are attached in later phases
-(P2 executor, P3 retrieval/calculator/vision, P4 verifier); nothing outside this table can execute.
+For each node type: what it is, which model role it uses (if any), and its estimated cost per call
+(token estimates from settings.yaml x reference prices from pricing.yaml).
+Runner functions are attached in later phases (P2 executor, P3 retrieval/calculator/vision,
+P4 verifier); nothing outside this table can execute.
 """
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-from neuroroute.core.schemas import ModelRole, NodeType
+from neuroroute.core.config import Settings
+from neuroroute.core.pricing import PriceTable
+from neuroroute.core.schemas import LLMTask, ModelRole, NodeType
 
 
 class ComponentSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     node_type: NodeType
     description: str
-    role: ModelRole | None          # which model role it calls (None = no model call)
+    role: ModelRole | None          # which model role it calls (None = no model call, $0)
     accepts_image: bool = False
+
+
+class CallEstimate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    node_type: NodeType
+    model: str | None
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float                 # at reference prices
+    price_known: bool
 
 
 REGISTRY: dict[NodeType, ComponentSpec] = {
@@ -40,6 +54,26 @@ TEXT_TIERS: list[NodeType] = [NodeType.llm_small, NodeType.llm_medium, NodeType.
 
 def spec(node_type: NodeType) -> ComponentSpec:
     return REGISTRY[node_type]  # KeyError is impossible for a validated NodeType
+
+
+def estimate_call(node_type: NodeType, settings: Settings, prices: PriceTable, *,
+                  task: LLMTask | str | None = None, context_tokens: int = 0) -> CallEstimate:
+    """Estimated tokens and reference cost of ONE call of this component."""
+    role = spec(node_type).role
+    if role is None:
+        return CallEstimate(node_type=node_type, model=None, input_tokens=0, output_tokens=0,
+                            cost_usd=0.0, price_known=True)
+    key = "extract_expression" if task == LLMTask.extract_expression else node_type.value
+    est = settings.app.planner.token_estimates[key]
+    model = settings.model_for(role)
+    tin = est.input + context_tokens
+    cost, known = prices.reference_cost(model, tin, est.output)
+    return CallEstimate(node_type=node_type, model=model, input_tokens=tin, output_tokens=est.output,
+                        cost_usd=round(cost, 8), price_known=known)
+
+
+def cost_table(settings: Settings, prices: PriceTable) -> list[CallEstimate]:
+    return [estimate_call(nt, settings, prices) for nt in REGISTRY]
 
 
 def tier_up(node_type: NodeType) -> NodeType:

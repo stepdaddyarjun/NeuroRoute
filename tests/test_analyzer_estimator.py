@@ -140,3 +140,61 @@ def test_score_bounds_and_reasons_readable(run):
                "security stocks? And what are the legal risks? And should I sue? " * 3)
     assert 0.0 <= e.score <= 1.0
     assert all(isinstance(r, str) and r for r in e.reasons)
+
+
+# ------------------------------------------------------------------ 12+ input table (P1 prompt, item 9)
+
+LONG_EASY = ("So yesterday I was having a long and relaxed conversation with a group of friends over dinner "
+             "about travel, food and the places we would like to visit one day, and one of them mentioned "
+             "a lovely trip they had taken around Europe last summer with their family, which made me curious "
+             "about one small detail: what is the capital city of Italy?")
+
+ESTIMATOR_CASES = [
+    # (label, text, expected categories, expected task type, retrieval, tool, verification)
+    ("greeting", "Hello!", {C.trivial}, TaskType.general_conversation, False, False, False),
+    ("thanks", "Thanks a lot for your help", {C.trivial}, TaskType.general_conversation, False, False, False),
+    ("simple fact", "What is the capital of Australia?", {C.trivial, C.simple}, TaskType.factual_query, False, False, False),
+    ("long but easy", LONG_EASY, {C.trivial, C.simple}, TaskType.factual_query, False, False, False),
+    ("short but hard (medical)", "Should I double my insulin dose?", {C.high_risk}, None, False, False, True),
+    ("short but hard (legal)", "Can I legally break my lease contract?", {C.high_risk}, None, False, False, True),
+    ("arithmetic", "Calculate 17 * 23 + 5", {C.trivial, C.simple}, TaskType.mathematical_reasoning, False, True, False),
+    ("word problem", "If 4 pens cost 6 dollars, how much do 10 pens cost?", {C.simple, C.moderate},
+     TaskType.mathematical_reasoning, False, True, False),
+    ("handbook", "How many vacation days do new employees get under the leave policy?", {C.trivial, C.simple},
+     TaskType.document_query, True, False, False),
+    ("knowledge", "Why is the sky blue?", {C.trivial, C.simple}, TaskType.knowledge_intensive, False, False, False),
+    ("multi-step", "Compare TCP and UDP step by step and explain when to use each?", {C.moderate, C.complex},
+     TaskType.complex_multi_step, False, False, None),
+    ("code", "Why does my python script raise a KeyError?", {C.simple, C.moderate}, TaskType.code_tool, False, False, False),
+    ("ambiguous", "Is it the best one?", {C.trivial, C.simple}, None, False, False, False),
+    ("high-stakes word, no advice", "What is a medical degree called in the UK?", {C.trivial, C.simple},
+     None, False, False, False),
+]
+
+
+@pytest.mark.parametrize("label,text,cats,task,retr,tool,verify", ESTIMATOR_CASES, ids=[c[0] for c in ESTIMATOR_CASES])
+def test_estimator_table(run, label, text, cats, task, retr, tool, verify):
+    _, e = run(text)
+    assert e.category in cats, (label, e.score, e.reasons)
+    if task is not None:
+        assert e.task_type == task, (label, e.task_type)
+    assert e.needs_retrieval is retr and e.needs_tool is tool
+    if verify is not None:
+        assert e.needs_verification is verify
+    assert e.reasons
+
+
+def test_table_has_at_least_12_inputs():
+    assert len(ESTIMATOR_CASES) >= 12
+
+
+def test_default_probe_is_a_function_returning_zero(run):
+    from neuroroute.analysis.estimator import null_probe
+    assert callable(null_probe) and null_probe("anything") == 0.0
+    _, e = run("Tell me about the Roman empire")
+    assert e.retrieval_probe == 0.0
+
+
+def test_probe_is_pluggable_as_plain_function(run):
+    _, e = run("Tell me about the Roman empire", probe=lambda q: 0.9)
+    assert e.needs_retrieval and e.retrieval_probe == 0.9

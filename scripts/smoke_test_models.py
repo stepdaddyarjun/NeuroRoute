@@ -7,7 +7,9 @@ Examples (PowerShell, repo root):
   .\\.venv\\Scripts\\python.exe scripts\\smoke_test_models.py --try vision=gemini:gemini-2.5-flash
   .\\.venv\\Scripts\\python.exe scripts\\smoke_test_models.py --list-models groq
 
-Cost: each call uses roughly 20-200 tokens. On free tiers that is $0.
+Step 1 lists the model ids of every provider that has a key (GET /models, free).
+Step 2 sends one tiny chat call per role; VISION also gets a generated red-square image.
+Cost: each call uses roughly 20-1300 tokens. On free tiers that is $0.
 """
 from __future__ import annotations
 
@@ -15,14 +17,15 @@ import argparse
 import base64
 import io
 import sys
+import textwrap
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from neuroroute.adapters.base import build_messages  # noqa: E402
 from neuroroute.adapters.factory import create_adapter  # noqa: E402
-from neuroroute.core.config import (PROVIDER_SPECS, UNSET_MODEL, ConfigError, RoleConfig,  # noqa: E402
-                                    Settings, load_settings)
+from neuroroute.core.config import (PROVIDER_SPECS, UNSET_MODEL, ConfigError, ProviderConfig,  # noqa: E402
+                                    RoleConfig, Settings, load_settings)
 from neuroroute.core.redact import redact  # noqa: E402
 from neuroroute.core.schemas import CallStatus, ModelRole  # noqa: E402
 
@@ -56,8 +59,17 @@ def apply_overrides(settings: Settings, tries: list[str]) -> Settings:
     return settings.model_copy(update={"roles": roles})
 
 
-def list_models(settings: Settings, provider: str) -> int:
+def fetch_model_ids(pc: ProviderConfig) -> tuple[list[str] | None, str | None]:
+    """GET /models for one provider. Returns (ids, None) or (None, redacted error)."""
     import openai
+    client = openai.OpenAI(base_url=pc.base_url, api_key=pc.api_key.get_secret_value(), timeout=30, max_retries=0)
+    try:
+        return sorted(m.id for m in client.models.list()), None
+    except Exception as exc:  # noqa: BLE001
+        return None, redact(f"{type(exc).__name__}: {exc}")[:200]
+
+
+def list_models(settings: Settings, provider: str) -> int:
     pc = settings.providers.get(provider)
     if pc is None:
         print(f"unknown provider {provider!r}; use one of {list(PROVIDER_SPECS)}")
@@ -65,11 +77,9 @@ def list_models(settings: Settings, provider: str) -> int:
     if pc.api_key is None or not pc.base_url:
         print(f"cannot list models: set {pc.key_env}" + (f" and {pc.base_url_env}" if pc.base_url_env else ""))
         return 2
-    client = openai.OpenAI(base_url=pc.base_url, api_key=pc.api_key.get_secret_value(), timeout=30, max_retries=0)
-    try:
-        ids = sorted(m.id for m in client.models.list())
-    except Exception as exc:  # noqa: BLE001
-        print(redact(f"list failed: {type(exc).__name__}: {exc}"))
+    ids, err = fetch_model_ids(pc)
+    if ids is None:
+        print(f"list failed: {err}")
         return 1
     print(f"{len(ids)} models available on {provider} (listing models is free):")
     for i in ids:
@@ -77,9 +87,28 @@ def list_models(settings: Settings, provider: str) -> int:
     return 0
 
 
+def list_all_providers(settings: Settings) -> None:
+    """Step 1 of the smoke test: list model ids for every provider that has a key."""
+    print("=== Step 1: models offered by each provider that has a key (free, no tokens) ===")
+    if settings.mock:
+        print("  skipped in MOCK mode (no network)")
+        return
+    for pc in settings.providers.values():
+        if pc.api_key is None or not pc.base_url:
+            print(f"- {pc.name}: no key ({pc.key_env} not set) - skipped")
+            continue
+        ids, err = fetch_model_ids(pc)
+        if ids is None:
+            print(f"- {pc.name}: FAIL listing models: {err}")
+        else:
+            print(f"- {pc.name}: {len(ids)} models")
+            print(textwrap.fill(", ".join(ids), width=110, initial_indent="    ", subsequent_indent="    "))
+
+
 def run(settings: Settings, roles: list[ModelRole]) -> int:
+    print("\n=== Step 2: one tiny chat call per role (VISION gets a generated red-square image) ===")
     print("MODE:", "MOCK (no real calls; outputs start with [MOCK])" if settings.mock
-          else f"REAL - about to make {len(roles)} tiny API call(s) (free tier: $0)")
+          else f"REAL - up to {len(roles)} tiny API call(s) (free tier: $0); roles with config errors are skipped")
     rows = []
     failures = 0
     for role in roles:
@@ -127,12 +156,15 @@ def main(argv: list[str] | None = None) -> int:
                     help="comma-separated roles (default: all)")
     ap.add_argument("--try", dest="tries", action="append", default=[],
                     help="test a candidate without editing .env: ROLE=MODEL or ROLE=PROVIDER:MODEL")
-    ap.add_argument("--list-models", metavar="PROVIDER", help="list model names a provider offers")
+    ap.add_argument("--list-models", metavar="PROVIDER", help="only list the model names one provider offers")
+    ap.add_argument("--no-list", action="store_true", help="skip step 1 (listing models)")
     args = ap.parse_args(argv)
 
     settings = load_settings()
     if args.list_models:
         return list_models(settings, args.list_models)
+    if not args.no_list:
+        list_all_providers(settings)
     settings = apply_overrides(settings, args.tries)
     roles = [ModelRole(r.strip().lower()) for r in args.roles.split(",") if r.strip()]
     return run(settings, roles)
