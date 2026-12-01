@@ -91,7 +91,11 @@ class AdapterSettings(_Strict):
     backoff_base_s: float = 1.0
     backoff_max_s: float = 20
     default_max_tokens: int = 512
+    max_tokens_by_role: dict[str, int] = Field(default_factory=dict)
     temperature: float = 0.2
+
+    def max_tokens_for(self, role: str) -> int:
+        return self.max_tokens_by_role.get(role, self.default_max_tokens)
 
 
 class AnalyzerSettings(_Strict):
@@ -130,12 +134,17 @@ class BudgetPresetSettings(_Strict):
     latency_deadline_ms: int
 
 
+class EscalationSettings(_Strict):
+    enabled: bool = False   # P2: edge is wired but switched off; P4 turns it on
+
+
 class AppSettings(_Strict):
     adapter: AdapterSettings
     analyzer: AnalyzerSettings
     estimator: EstimatorSettings
     planner: PlannerSettings
     budgets: dict[str, BudgetPresetSettings]
+    escalation: EscalationSettings = EscalationSettings()
 
 
 # ---------------------------------------------------------------- top-level

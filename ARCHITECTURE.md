@@ -148,7 +148,7 @@ is rejected.
    `if_tool_*` needs a `calculator` node among them.
 7. Budget numbers are positive and `max_escalations ≤ 1`.
 
-**Dependency semantics:** a dependency that was *skipped* counts as finished. So a `verify` node that depends on both branches of a conditional (e.g. `n2` and `n3`) runs after whichever branch executed, and checks the resolved answer.
+**Dependency semantics (as implemented in P2):** nodes run in topological order. A node runs when its condition is true and its *required* inputs executed: the calculator needs its expression node, `phrase_tool_result` needs the tool result, and `verify` needs at least one executed answer node. Retrieval context is *optional*: if retrieval did not run or was not relevant, an answer node runs without context. So a `verify` node that depends on both branches of a conditional runs after whichever branch executed. A budget check happens before every model call; if it fails, execution stops and the remaining nodes are recorded as skipped. Node statuses: `executed`, `skipped`, `failed`, `not_implemented` (stub).
 
 **Node results** (recorded by the executor for every node, including skipped ones):
 `{node_id, type, status: executed|skipped|failed, reason, output_summary, model, input_tokens,

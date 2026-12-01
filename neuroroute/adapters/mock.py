@@ -43,5 +43,5 @@ class MockAdapter:
             digest = hashlib.sha256(f"{self.role}|{prompt}".encode()).hexdigest()[:8]
             body = f"({self.role.value} model) response {digest} to: {question[:80]}"
         text = f"{MOCK_PREFIX} {body}"
-        return LLMCallResult(status=CallStatus.ok, text=text, output_tokens=_approx_tokens(text),
+        return LLMCallResult(status=CallStatus.ok, text=text, output_tokens=_approx_tokens(text), finish_reason="stop",
                              latency_ms=round((time.perf_counter() - start) * 1000, 3), **common)

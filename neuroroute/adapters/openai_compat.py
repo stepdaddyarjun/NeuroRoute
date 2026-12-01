@@ -80,7 +80,7 @@ class OpenAICompatAdapter:
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
-            "max_tokens": max_tokens or self.settings.default_max_tokens,
+            "max_tokens": max_tokens or self.settings.max_tokens_for(self.role.value),
             "temperature": self.settings.temperature if temperature is None else temperature,
         }
         if json_mode:
@@ -110,8 +110,10 @@ class OpenAICompatAdapter:
             usage = getattr(resp, "usage", None)
             choice = resp.choices[0] if getattr(resp, "choices", None) else None
             text = clean_output(choice.message.content if choice and choice.message else None)
+            finish = getattr(choice, "finish_reason", None) if choice else None
             return self._result(
                 CallStatus.ok, start, attempts, text=text,
+                finish_reason=finish, truncated=finish == "length",
                 input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
                 output_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
                 usage_reported=usage is not None,

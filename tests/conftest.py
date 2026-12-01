@@ -1,9 +1,16 @@
-"""Shared test setup: mock mode, no .env, and NO network (any socket connect fails the test)."""
+"""Shared test setup: mock mode, no .env, and NO network (only loopback sockets are allowed;
+Windows' asyncio needs a local socketpair for the FastAPI TestClient)."""
 from __future__ import annotations
 
+import os
 import socket
 
-import pytest
+# Set before ANY test module imports neuroroute (e.g. neuroroute.api.main builds its app at import time),
+# so the real .env is never loaded during tests.
+os.environ["NEUROROUTE_SKIP_DOTENV"] = "1"
+os.environ["NEUROROUTE_MOCK"] = "true"
+
+import pytest  # noqa: E402
 
 from neuroroute.adapters.factory import reset_throttles
 from neuroroute.core.config import Settings, load_settings
@@ -19,12 +26,28 @@ def _isolate(monkeypatch: pytest.MonkeyPatch) -> None:
     for var in KEY_VARS:
         monkeypatch.delenv(var, raising=False)
 
-    def _no_network(*args, **kwargs):
+    real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
+    loopback = {"127.0.0.1", "::1", "localhost"}
+
+    def _host(address) -> str:
+        return address[0] if isinstance(address, tuple) else str(address)
+
+    def _connect(self, address):
+        if _host(address) in loopback:
+            return real_connect(self, address)
+        raise RuntimeError(f"network access is not allowed in tests (tried {address!r})")
+
+    def _connect_ex(self, address):
+        if _host(address) in loopback:
+            return real_connect_ex(self, address)
+        raise RuntimeError(f"network access is not allowed in tests (tried {address!r})")
+
+    def _no_create_connection(*args, **kwargs):
         raise RuntimeError("network access is not allowed in tests")
 
-    monkeypatch.setattr(socket.socket, "connect", _no_network)
-    monkeypatch.setattr(socket.socket, "connect_ex", _no_network)
-    monkeypatch.setattr(socket, "create_connection", _no_network)
+    monkeypatch.setattr(socket.socket, "connect", _connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", _connect_ex)
+    monkeypatch.setattr(socket, "create_connection", _no_create_connection)
     reset_throttles()
 
 
@@ -49,6 +72,12 @@ def settings() -> Settings:
 @pytest.fixture
 def prices(settings: Settings) -> PriceTable:
     return PriceTable.load(settings.pricing_path)
+
+
+@pytest.fixture
+def tracer(tmp_path):
+    from neuroroute.observability.tracing import TraceLogger
+    return TraceLogger(tmp_path / "traces")
 
 
 class FakeProbe:

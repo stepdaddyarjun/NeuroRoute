@@ -93,6 +93,7 @@ class NodeStatus(StrEnum):
     executed = "executed"
     skipped = "skipped"
     failed = "failed"
+    not_implemented = "not_implemented"   # stub component (arrives in a later phase)
 
 
 class CallStatus(StrEnum):
@@ -118,6 +119,8 @@ class LLMCallResult(Strict):
     input_tokens: int = 0
     output_tokens: int = 0
     usage_reported: bool = False
+    finish_reason: str | None = None   # from the API: "stop", "length", ...
+    truncated: bool = False             # True when the answer hit max_tokens (finish_reason == "length")
     latency_ms: float = 0.0
     attempts: int = 1
     error: str | None = None
@@ -361,6 +364,7 @@ class TerminationReason(StrEnum):
     deadline_exceeded = "deadline_exceeded"
     unrecoverable_error = "unrecoverable_error"
     baseline_complete = "baseline_complete"   # fixed pipelines have no confidence loop
+    accepted_placeholder = "accepted_placeholder"  # P2 only: evaluator is a placeholder that accepts any answer
 
 
 # ---------------------------------------------------------------- request
@@ -410,6 +414,7 @@ class NodeResult(Strict):
     output_tokens: int = 0
     latency_ms: float = 0.0
     cost_usd: float = 0.0
+    truncated: bool = False   # the model hit its output-token limit (answer is cut off)
     error: str | None = None
 
 

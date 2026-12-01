@@ -1,0 +1,265 @@
+"""DAG executor: runs one ExecutionPlan, node by node, in topological order.
+
+Rules (simple words):
+- Nodes run in dependency order (topological sort). Every node gets a NodeResult, even if skipped.
+- A node whose condition is false is SKIPPED (e.g. the fallback branch when the main branch can run).
+- A node that needs an input which did not execute (e.g. the calculator without an expression) is SKIPPED.
+- Before every model call the budget is checked. If the call can't be afforded, execution STOPS and
+  every remaining node is recorded as skipped ("budget exhausted").
+- Each node runs inside try/except. A failure is recorded as FAILED with the error. We never replace
+  a failed call with invented text.
+- retrieve / calculator / vision / verify are stubs in P2 that return "not_implemented" (P3, P4).
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from neuroroute.adapters.base import ModelAdapter, build_messages
+from neuroroute.adapters.factory import create_adapter
+from neuroroute.core.config import Settings
+from neuroroute.core.pricing import PriceTable
+from neuroroute.core.redact import redact
+from neuroroute.core.schemas import (LLM_NODE_TYPES, CallStatus, Condition, ExecutionPlan, InputAnalysis, LLMTask,
+                                     ModelRole, NodeResult, NodeStatus, NodeType, PlanEstimate, PlanNode)
+from neuroroute.execution import prompts
+from neuroroute.planning.budget import BudgetManager
+from neuroroute.planning.registry import estimate_call, spec
+
+AdapterFactory = Callable[[ModelRole, Settings], ModelAdapter]
+
+STUB_PHASE = {
+    NodeType.retrieve: "P3", NodeType.calculator: "P3", NodeType.vision: "P3", NodeType.verify: "P4",
+}
+
+
+class NodeOutput(BaseModel):
+    """What a node hands to the nodes after it."""
+    model_config = ConfigDict(extra="forbid")
+    status: NodeStatus
+    text: str | None = None
+    data: dict = Field(default_factory=dict)   # e.g. retrieval: {"relevant": bool, "context": str}
+
+
+class ExecutionResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_id: str
+    node_results: list[NodeResult]
+    answer: str | None
+    answer_node: str | None
+    models_invoked: list[str]
+    stopped_reason: str | None = None   # set when execution stopped early (budget / deadline)
+
+    @property
+    def executed(self) -> list[str]:
+        return [r.node_id for r in self.node_results if r.status == NodeStatus.executed]
+
+
+def _summary(text: str | None, limit: int = 200) -> str:
+    if not text:
+        return ""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+# A non-LLM component: (node, analysis, outputs so far) -> NodeOutput. P3/P4 plug real ones in here.
+Component = Callable[[PlanNode, InputAnalysis, dict[str, "NodeOutput"]], "NodeOutput"]
+
+
+class Executor:
+    def __init__(self, settings: Settings, prices: PriceTable,
+                 adapter_factory: AdapterFactory = create_adapter,
+                 components: dict[NodeType, Component] | None = None) -> None:
+        self.settings = settings
+        self.prices = prices
+        self.adapter_factory = adapter_factory
+        self.components = dict(components or {})
+
+    # ------------------------------------------------------------ conditions / inputs
+    @staticmethod
+    def _nearest(plan: ExecutionPlan, node: PlanNode, node_type: NodeType) -> str | None:
+        """Closest ancestor of the given type (breadth-first over dependencies)."""
+        seen: set[str] = set()
+        frontier = list(node.depends_on)
+        while frontier:
+            nxt: list[str] = []
+            for nid in frontier:
+                if nid in seen:
+                    continue
+                seen.add(nid)
+                if plan.node(nid).type == node_type:
+                    return nid
+                nxt.extend(plan.node(nid).depends_on)
+            frontier = nxt
+        return None
+
+    def _condition(self, plan: ExecutionPlan, node: PlanNode, outputs: dict[str, NodeOutput]) -> tuple[bool, str]:
+        c = node.condition
+        if c == Condition.always:
+            return True, "always"
+        if c in (Condition.if_retrieval_relevant, Condition.if_retrieval_not_relevant):
+            rid = self._nearest(plan, node, NodeType.retrieve)
+            out = outputs.get(rid) if rid else None
+            relevant = bool(out and out.status == NodeStatus.executed and out.data.get("relevant"))
+            why = f"retrieve {rid}: {out.status.value if out else 'missing'}, relevant={relevant}"
+            return (relevant if c == Condition.if_retrieval_relevant else not relevant), why
+        if c in (Condition.if_tool_succeeded, Condition.if_tool_failed):
+            cid = self._nearest(plan, node, NodeType.calculator)
+            out = outputs.get(cid) if cid else None
+            ok = bool(out and out.status == NodeStatus.executed)
+            why = f"calculator {cid}: {out.status.value if out else 'missing'}"
+            return (ok if c == Condition.if_tool_succeeded else not ok), why
+        return False, f"unknown condition {c}"   # unreachable: Condition is an enum
+
+    @staticmethod
+    def _missing_inputs(node: PlanNode, outputs: dict[str, NodeOutput]) -> str | None:
+        """Inputs a node cannot run without. Retrieval context is optional (the answer goes without it)."""
+        def ok(nid: str | None) -> bool:
+            return nid is not None and outputs.get(nid) is not None and outputs[nid].status == NodeStatus.executed
+
+        if node.type == NodeType.calculator and not ok(node.params.get("expression_from")):
+            return f"expression source {node.params.get('expression_from')} did not execute"
+        if node.params.get("task") == LLMTask.phrase_tool_result and not ok(node.params.get("tool_result_from")):
+            return f"tool result {node.params.get('tool_result_from')} not available"
+        if node.type == NodeType.verify and not any(ok(d) and outputs[d].text for d in node.depends_on):
+            return "no answer to verify (no answer node executed)"
+        return None
+
+    # ------------------------------------------------------------ model nodes
+    def _messages(self, node: PlanNode, analysis: InputAnalysis, outputs: dict[str, NodeOutput]) -> list[dict]:
+        task = node.params.get("task", LLMTask.answer)
+        if task == LLMTask.extract_expression:
+            return build_messages(analysis.text, system=prompts.EXTRACT_EXPRESSION_SYSTEM)
+        if task == LLMTask.phrase_tool_result:
+            result = outputs[node.params["tool_result_from"]].text
+            return build_messages(analysis.text, system=prompts.PHRASE_TOOL_RESULT_SYSTEM.format(result=result))
+        ctx_id = node.params.get("use_context_from")
+        ctx = outputs.get(ctx_id) if ctx_id else None
+        if ctx and ctx.status == NodeStatus.executed and ctx.data.get("relevant") and ctx.data.get("context"):
+            system = prompts.ANSWER_WITH_CONTEXT_SYSTEM.format(context=ctx.data["context"])
+        else:
+            system = prompts.ANSWER_SYSTEM
+        # Images are NEVER attached here: only the vision node may see them.
+        return build_messages(analysis.text, system=system)
+
+    def _run_model(self, node: PlanNode, analysis: InputAnalysis, outputs: dict[str, NodeOutput],
+                   budget: BudgetManager) -> tuple[NodeResult, NodeOutput]:
+        role = spec(node.type).role
+        assert role is not None
+        adapter = self.adapter_factory(role, self.settings)
+        result = adapter.complete(self._messages(node, analysis, outputs), max_tokens=node.params.get("max_tokens"))
+        cost = budget.charge(result)
+        common = dict(node_id=node.id, type=node.type, model=result.model, input_tokens=result.input_tokens,
+                      output_tokens=result.output_tokens, latency_ms=result.latency_ms, cost_usd=round(cost, 8))
+        if result.status == CallStatus.ok and result.text:
+            reason = f"{role.value} model answered"
+            if result.truncated:
+                reason += " - TRUNCATED: hit the output-token limit, answer is cut off"
+            return (NodeResult(status=NodeStatus.executed, reason=reason, truncated=result.truncated,
+                               output_summary=_summary(result.text), **common),
+                    NodeOutput(status=NodeStatus.executed, text=result.text, data={"truncated": result.truncated}))
+        error = result.error or "model returned an empty answer"
+        return (NodeResult(status=NodeStatus.failed, reason="model call failed", error=redact(error), **common),
+                NodeOutput(status=NodeStatus.failed))
+
+    # ------------------------------------------------------------ main loop
+    def run(self, plan: ExecutionPlan, analysis: InputAnalysis, budget: BudgetManager) -> ExecutionResult:
+        outputs: dict[str, NodeOutput] = {}
+        results: list[NodeResult] = []
+        models: list[str] = []
+        stopped: str | None = None
+
+        for node_id in plan.order():
+            node = plan.node(node_id)
+
+            if stopped:
+                results.append(NodeResult(node_id=node.id, type=node.type, status=NodeStatus.skipped,
+                                          reason=f"execution stopped: {stopped}"))
+                outputs[node.id] = NodeOutput(status=NodeStatus.skipped)
+                continue
+
+            run_it, why = self._condition(plan, node, outputs)
+            if not run_it:
+                results.append(NodeResult(node_id=node.id, type=node.type, status=NodeStatus.skipped,
+                                          reason=f"condition {node.condition.value} is false ({why})"))
+                outputs[node.id] = NodeOutput(status=NodeStatus.skipped)
+                continue
+
+            missing = self._missing_inputs(node, outputs)
+            if missing:
+                results.append(NodeResult(node_id=node.id, type=node.type, status=NodeStatus.skipped,
+                                          reason=f"missing input: {missing}"))
+                outputs[node.id] = NodeOutput(status=NodeStatus.skipped)
+                continue
+
+            if node.type in self.components:          # non-model component (retrieve, calculator, ...)
+                try:
+                    output = self.components[node.type](node, analysis, outputs)
+                    result = NodeResult(node_id=node.id, type=node.type, status=output.status,
+                                        reason=f"{node.type.value} component ran",
+                                        output_summary=_summary(output.text or str(output.data)))
+                except Exception as exc:  # noqa: BLE001
+                    output = NodeOutput(status=NodeStatus.failed)
+                    result = NodeResult(node_id=node.id, type=node.type, status=NodeStatus.failed,
+                                        reason="component raised an error",
+                                        error=redact(f"{type(exc).__name__}: {exc}")[:500])
+                results.append(result)
+                outputs[node.id] = output
+                continue
+
+            if node.type in STUB_PHASE:
+                phase = STUB_PHASE[node.type]
+                results.append(NodeResult(node_id=node.id, type=node.type, status=NodeStatus.not_implemented,
+                                          reason=f"{node.type.value} component arrives in {phase}"))
+                outputs[node.id] = NodeOutput(status=NodeStatus.not_implemented)
+                continue
+
+            # Budget check BEFORE every model call.
+            ctx_ref = node.params.get("use_context_from")
+            ctx_tokens = (plan.node(ctx_ref).params.get("top_k", 0) * self.settings.app.planner.context_tokens_per_chunk
+                          if ctx_ref else 0)
+            call = estimate_call(node.type, self.settings, self.prices, task=node.params.get("task"),
+                                 context_tokens=ctx_tokens)
+            afford = budget.can_afford(PlanEstimate(model_calls=1, input_tokens=call.input_tokens,
+                                                    output_tokens=call.output_tokens, cost_usd=call.cost_usd))
+            if not afford.ok:
+                stopped = "budget exhausted - " + "; ".join(afford.reasons)
+                results.append(NodeResult(node_id=node.id, type=node.type, status=NodeStatus.skipped,
+                                          reason=stopped))
+                outputs[node.id] = NodeOutput(status=NodeStatus.skipped)
+                continue
+
+            try:
+                if node.type not in LLM_NODE_TYPES:
+                    raise RuntimeError(f"no runner registered for {node.type.value}")
+                result, output = self._run_model(node, analysis, outputs, budget)
+            except Exception as exc:  # noqa: BLE001 - recorded, never hidden, never replaced with invented text
+                result = NodeResult(node_id=node.id, type=node.type, status=NodeStatus.failed,
+                                    reason="node raised an error", error=redact(f"{type(exc).__name__}: {exc}")[:500])
+                output = NodeOutput(status=NodeStatus.failed)
+            results.append(result)
+            outputs[node.id] = output
+            if result.model and result.model not in models:
+                models.append(result.model)
+
+        answer, answer_node = self._resolve_answer(plan, outputs)
+        return ExecutionResult(plan_id=plan.plan_id, node_results=results, answer=answer, answer_node=answer_node,
+                               models_invoked=models, stopped_reason=stopped)
+
+    @staticmethod
+    def _resolve_answer(plan: ExecutionPlan, outputs: dict[str, NodeOutput]) -> tuple[str | None, str | None]:
+        """The plan's answer_node if it produced text; otherwise the last executed answer-producing node."""
+        def answers(nid: str) -> bool:
+            n = plan.node(nid)
+            out = outputs.get(nid)
+            return (out is not None and out.status == NodeStatus.executed and bool(out.text)
+                    and n.type in (LLM_NODE_TYPES | {NodeType.vision})
+                    and n.params.get("task") != LLMTask.extract_expression)
+
+        if answers(plan.answer_node):
+            return outputs[plan.answer_node].text, plan.answer_node
+        for nid in reversed(plan.order()):
+            if answers(nid):
+                return outputs[nid].text, nid
+        return None, None

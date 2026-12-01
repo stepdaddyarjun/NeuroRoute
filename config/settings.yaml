@@ -7,6 +7,14 @@ adapter:
   backoff_base_s: 1.0      # 1s, 2s, ... unless the server sends Retry-After
   backoff_max_s: 20        # a Retry-After longer than this (e.g. a daily limit) is NOT waited for
   default_max_tokens: 512
+  # Output-token limit per role. Includes hidden reasoning tokens (gpt-oss, Qwen3), so long answers need more.
+  # P2 real run: medium/strong answers were cut off at 512.
+  max_tokens_by_role:
+    small: 512
+    medium: 1024
+    strong: 2048   # gpt-oss-120b writes long, table-heavy answers; 1024 was still cut off (P2 real run)
+    vision: 512
+    verifier: 512
   temperature: 0.2
 
 analyzer:
@@ -65,6 +73,9 @@ planner:
     verify:     {input: 1200, output: 150}
     extract_expression: {input: 250, output: 40}
   context_tokens_per_chunk: 200
+
+escalation:
+  enabled: false   # P2: the escalate edge exists in the LangGraph loop but is switched off (P4 turns it on)
 
 budgets:
   normal:

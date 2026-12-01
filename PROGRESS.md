@@ -4,8 +4,8 @@ Update this at the end of every phase: what works, what doesn't, next step.
 
 ## Checklist
 - [x] P0 Setup: planning docs, folder structure, `.venv`, dependencies installed
-- [x] P1 Core: config, schemas, adapters + mock, smoke test, analyzer, estimator, budget, registry, planner, tests (real-key smoke test still pending, user action)
-- [ ] P2 Execution: DAG executor, LangGraph loop, tracing, FastAPI, first real end-to-end calls
+- [x] P1 Core: config, schemas, adapters + mock, smoke test, analyzer, estimator, budget, registry, planner, tests
+- [x] P2 Execution: DAG executor, LangGraph loop, tracing, FastAPI, first real end-to-end calls
 - [ ] P3 Retrieval, calculator, vision + test images
 - [ ] P4 Confidence, verifier, escalation, budget termination, demo scenarios
 - [ ] P5 Baselines, 44-case dataset, graders, benchmark runner, charts
@@ -74,3 +74,40 @@ Estimator fix found by the new table: "... and explain/describe/compare ..." now
 Verified: 108 tests pass; plan_demo runs; real smoke test 5/5 OK (Groq), and models are listed for Groq and Gemini.
 
 **Next:** P2 (executor, LangGraph loop, tracing, FastAPI, first real end-to-end calls).
+
+### P2 — Execution (2026-12-02)
+**Works (153 tests pass, mock mode, network blocked except loopback):**
+- `execution/executor.py`: DAG executor (topological order; conditions; required vs optional inputs; budget check before
+  every model call, stop + skip the rest when exhausted; try/except per node; failures recorded, never replaced with
+  invented text; NodeResult for every node). Real nodes: llm_small, llm_medium, llm_strong. Stubs (`not_implemented`):
+  retrieve, calculator, vision (P3), verify (P4). Pluggable `components={NodeType: fn}` for P3/P4.
+- `execution/graph.py`: LangGraph StateGraph analyze -> plan -> execute -> evaluate -> (escalate -> execute) | finalize.
+  Preflight: a missing key/model fails BEFORE any call (HTTP 503). Evaluate = placeholder (accepts any answer;
+  termination `accepted_placeholder`). Escalate edge wired; off via `escalation.enabled: false`; escalate node is a stub.
+  Minimal `baseline_strong` / `baseline_small` fixed plans (retrieve -> strong/small, vision for images).
+- `observability/tracing.py`: JSONL trace per request in `data/traces/YYYY-MM-DD.jsonl` (redacted).
+- `api/main.py`: /health, /plan, /route, /baseline?mode=, /traces?limit=. All responses redacted, UTF-8 charset.
+- Fixed a P1 redaction bug: field names containing "token" (e.g. `input_tokens`) were being redacted.
+
+**Real end-to-end (Groq free tier, 3 model calls, $0 billed):**
+| request | category | plan | model | latency | tokens in/out |
+|---|---|---|---|---|---|
+| "Hi there" | trivial 0.00 | llm_small | gpt-oss-20b | 959 ms | 106/30 |
+| sky is blue + sunsets | moderate 0.40 | llm_medium | qwen3.8-27b | 2688 ms | 65/512 |
+| microservices vs monoliths | complex 0.50 | llm_strong -> verify (stub) | gpt-oss-120b | 2728 ms | 135/512 |
+Deviation from the P2 prompt: it asked for a moderate question to use the STRONG model; with the medium tier
+(user requirement) moderate -> medium, so a 3rd complex question was run to show the strong model.
+
+**Doesn't / open:**
+- ~~Long answers truncated at 512 output tokens~~ **FIXED (same day):** every call now records the API's
+  `finish_reason`; `"length"` -> `truncated=true` on the call, the NodeResult (reason says TRUNCATED) and the trace.
+  Per-role output limits (`adapter.max_tokens_by_role`): small 512, medium 1024, strong 2048, vision 512, verifier 512.
+  Real re-test: medium 942/1024 tokens, complete; strong was still cut at 1024 (correctly flagged), and at 2048 it used
+  1755 tokens, complete, 4.1 s. 3 extra free-tier calls, $0 billed.
+- Planner token estimates are low for long answers (strong estimate 400 output tokens vs ~1700 real). Actual
+  usage is always measured, so only the pre-run estimate is affected. Retune in P4 with the budget logic.
+- Retrieval, calculator, vision and verify are stubs, so document, math and image requests fall back to plain model
+  answers or produce no answer (images).
+- Evaluate accepts everything (no confidence yet); escalation off.
+
+**Next:** P3 (retrieval, calculator, vision + test images) after user approval.

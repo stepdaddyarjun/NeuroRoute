@@ -148,3 +148,41 @@ def test_throttle_spaces_calls():
     th = Throttle(rpm=30, clock=lambda: t[0], sleep=sleep)   # one call every 2 s
     th.wait(); th.wait(); th.wait()
     assert slept == [2.0, 2.0]
+
+
+# ------------------------------------------------------------------ truncation (P2 fix)
+
+def response_with_finish(text: str, finish: str):
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=text), finish_reason=finish)],
+        usage=SimpleNamespace(prompt_tokens=10, completion_tokens=1024),
+    )
+
+
+def test_finish_reason_length_marks_truncated():
+    adapter, _, _ = make_adapter([response_with_finish("a long answer that stops mid", "length")])
+    r = adapter.complete(build_messages("explain everything"))
+    assert r.status == CallStatus.ok and r.finish_reason == "length" and r.truncated is True
+
+
+def test_finish_reason_stop_is_not_truncated():
+    adapter, _, _ = make_adapter([response_with_finish("done.", "stop")])
+    r = adapter.complete(build_messages("hi"))
+    assert r.finish_reason == "stop" and r.truncated is False
+
+
+@pytest.mark.parametrize("role,expected", [(ModelRole.small, 512), (ModelRole.medium, 1024),
+                                           (ModelRole.strong, 2048), (ModelRole.verifier, 512)])
+def test_max_tokens_per_role(role, expected, settings):
+    client = FakeClient([ok_response()])
+    adapter = OpenAICompatAdapter(role=role, provider="groq", model="m", base_url="http://unused", api_key=FAKE_KEY,
+                                  settings=settings.app.adapter, throttle=Throttle(6000, sleep=lambda s: None),
+                                  client=client, sleep=lambda s: None)
+    adapter.complete(build_messages("hi"))
+    assert client.calls[0]["max_tokens"] == expected
+
+
+def test_explicit_max_tokens_wins(settings):
+    adapter, client, _ = make_adapter([ok_response()], role=ModelRole.strong)
+    adapter.complete(build_messages("hi"), max_tokens=77)
+    assert client.calls[0]["max_tokens"] == 77

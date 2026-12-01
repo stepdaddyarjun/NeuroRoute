@@ -42,7 +42,10 @@ def redact(text: str) -> str:
     return text
 
 
-_SENSITIVE_KEY = re.compile(r"(?i)(api[_-]?key|authorization|token|secret|password)")
+# Whole field names only: "api_key", "access_token", "client_secret" -> redacted,
+# but counters like "input_tokens" / "max_total_tokens" are NOT secrets.
+_SENSITIVE_KEY = re.compile(
+    r"(?i)^(?:.*[_\-])?(api[_\-]?key|authorization|token|access[_\-]?token|auth[_\-]?token|secret|password)$")
 
 
 def redact_obj(obj: Any) -> Any:

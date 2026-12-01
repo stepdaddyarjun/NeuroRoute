@@ -47,11 +47,16 @@ stub here), JSONL tracing, FastAPI (`/health`, `/plan`, `/route`, `/baseline`, `
 end-to-end calls.
 
 **Acceptance**
-- [ ] Executor tests: correct order, false-condition nodes are `skipped`, a failed node is recorded as `failed`
-- [ ] `uvicorn neuroroute.api.main:app` starts. `/health` returns the roles with no keys in the output
-- [ ] `/plan` returns a plan without any model call
-- [ ] `/route` works in mock mode and with real Groq calls. The trace line has every section 4L field
-- [ ] A failed real call gives an error result, not an invented answer
+- [x] Executor tests: correct order, false-condition nodes are `skipped`, a failed node is recorded as `failed`
+- [x] `uvicorn neuroroute.api.main:app` starts. `/health` returns the roles with no keys in the output
+- [x] `/plan` returns a plan without any model call
+- [x] `/route` works in mock mode and with real Groq calls. The trace line has every section 4L field
+- [x] A failed real call gives an error result, not an invented answer
+- [x] (P2 prompt) retrieve / calculator / vision / verify are stubs returning `not_implemented`; llm_small / llm_medium / llm_strong are real
+- [x] (P2 prompt) Budget checked before every model call; execution stops (remaining nodes skipped) when it is exhausted
+- [x] (P2 prompt) LangGraph loop analyze -> plan -> execute -> evaluate -> finalize; evaluate is a placeholder; escalate edge wired, off by `escalation.enabled: false`
+- [x] (P2 prompt) API tests in mock mode with TestClient
+- [x] (P2 prompt) Real calls: "Hi there" -> small model only; moderate -> medium; complex -> strong (+ verify stub)
 
 ## P3 — Retrieval, calculator, vision
 8–10 short fictional company documents in `data/docs/`, BM25 index with overlapping paragraph chunks,

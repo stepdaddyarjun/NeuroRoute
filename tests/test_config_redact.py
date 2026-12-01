@@ -75,6 +75,15 @@ def test_redact_patterns_and_known_values():
     assert FAKE_GROQ not in str(nested) and "plainsecretvalue99" not in str(nested)
 
 
+def test_token_counts_are_not_redacted():
+    data = {"input_tokens": 12, "output_tokens": 3, "max_total_tokens": 1000, "remaining_tokens": 5,
+            "access_token": "abcdefgh12345678", "token": "zzzzzzzz9999", "client_secret": "s3cr3tvalue"}
+    out = redact_obj(data)
+    assert out["input_tokens"] == 12 and out["output_tokens"] == 3
+    assert out["max_total_tokens"] == 1000 and out["remaining_tokens"] == 5
+    assert out["access_token"] == REDACTED and out["token"] == REDACTED and out["client_secret"] == REDACTED
+
+
 def test_log_filter_redacts(caplog):
     logger = logging.getLogger("neuroroute.test")
     caplog.handler.addFilter(RedactingFilter())
