@@ -235,4 +235,17 @@ def test_charts_and_audit_from_a_mock_run(router, settings, tmp_path, capsys):
     audit = (out / "AUDIT.md").read_text(encoding="utf-8")
     rows = [line for line in audit.splitlines() if line.startswith("| ") and line[2].isdigit()]
     assert len(rows) == 10 and "Agree? (y/n)" in audit
-    assert 1 <= sum("LLM judge" in r for r in rows) <= 5
+    assert 1 <= sum("LLM judge" in r for r in rows) <= 3
+
+
+def test_regrade_uses_current_graders_without_model_calls(router, tmp_path):
+    out = tmp_path / "run"
+    run_benchmark(router, some_cases("F08"), [Mode.baseline_small], out, cases_path=CASES, log=lambda s: None)
+    rows = read_rows(out)
+    rows[0]["answer"] = "about 300 000 km per second"          # the real full-run answer shape
+    rows[0]["correct"] = False
+    (out / "raw" / "results.jsonl").write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
+    from neuroroute.benchmark.runner import regrade
+    assert regrade(out, load_cases(CASES)) == {"rows": 1, "changed": 1}
+    r = read_rows(out)[0]
+    assert r["correct"] is True and r["regraded_from"] is False

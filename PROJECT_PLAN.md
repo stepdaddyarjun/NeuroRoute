@@ -106,6 +106,7 @@ runner that exports CSV/JSON, and charts.
 - [x] (P5 prompt) data/eval/cases.jsonl: 44 cases (8 simple, 8 factual, 8 retrieval, 8 math, 6 vision, 6 complex); 42 deterministic graders, 2 labelled llm_judge
 - [x] (P5 prompt) Graders module with unit tests; run_benchmark.py / make_charts.py / audit_sample.py
 - [x] (P5 prompt) 5-case check in mock mode and with real keys; full-run estimate from the real Groq limits; full run NOT started
+- [x] (user request) Full real run `results/full-1`: 44 x 3 pairs all ok; summary + charts; AUDIT.md template (hand check pending)
 
 ## P6 — Dashboard
 Streamlit app calling the API over HTTP.

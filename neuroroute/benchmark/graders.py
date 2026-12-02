@@ -39,13 +39,17 @@ class Grade(BaseModel):
 
 # ---------------------------------------------------------------- normalisation
 
-_THOUSANDS = re.compile(r"(?<=\d)(?:,|\{,\})(?=\d{3}\b)")     # 1,500 and LaTeX 1{,}500
+# Thousands separators: 1,500 / LaTeX 1{,}500 / 300 000 written with a no-break, narrow no-break or thin space
+# (real gpt-oss-20b answer in the full run). A NORMAL space is never a separator ("3 arms 500" stays 3 and 500).
+_THOUSANDS = re.compile(r"(?<=\d)(?:,|\{,\}|[   ])(?=\d{3}\b)")
 _NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?")
+# Unicode hyphens -> "-" (full run: "security@kestrel‑robotics" used a non-breaking hyphen)
+_DASHES = str.maketrans({"‐": "-", "‑": "-", "‒": "-", "–": "-", "−": "-"})
 
 
 def normalize(text: str | None) -> str:
-    t = (text or "").replace(" ", " ").replace(" ", " ").replace("**", "").replace("`", "")
-    t = _THOUSANDS.sub("", t)
+    t = _THOUSANDS.sub("", text or "").replace(" ", " ").replace(" ", " ").replace("**", "").replace("`", "")
+    t = _THOUSANDS.sub("", t).translate(_DASHES)
     return " ".join(t.lower().split())
 
 
@@ -115,6 +119,8 @@ REFUSAL_PATTERNS = [
     r"\bnot\s+(?:in|within|part\s+of)\s+(?:the\s+)?(?:provided\s+)?(?:documents?|context|sources?|materials?|"
     r"handbook|polic(?:y|ies))\b",
     r"\bneuroroute could not produce an answer\b",
+    # full run: "I don't have access to Kestrel's internal procedures"
+    r"\b(?:i|we)\s+(?:do\s*not|don't|don’t)\s+have\s+(?:access\s+to|any\s+information|information|details)\b",
 ]
 _REFUSAL = [re.compile(p, re.IGNORECASE) for p in REFUSAL_PATTERNS]
 

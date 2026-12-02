@@ -38,28 +38,61 @@ def _ok_rows(out_dir: Path, modes: list[str], paired: set[str]) -> list[dict]:
             if r["status"] == "ok" and m in modes and c in paired]
 
 
+_LABEL_SPOTS = [((9, -4), "left"), ((-9, -4), "right"), ((0, 10), "center"), ((0, -17), "center")]
+
+
+def _place_labels(fig, ax, points) -> None:
+    """Label every point; each label takes the first spot (right, left, above, below) whose box overlaps no other
+    label and no other point. Falls back to the right-hand spot."""
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    # points (almost) on top of each other share ONE label ("oracle / adaptive 100%"), so no label can sit next to
+    # the wrong marker
+    groups: list[list[tuple]] = []
+    for p in points:
+        pp = ax.transData.transform(p[:2])
+        g = next((g for g in groups if abs(ax.transData.transform(g[0][:2]) - pp).max() < 12), None)
+        (g.append(p) if g else groups.append([p]))
+    points = [(g[0][0], g[0][1], " / ".join(q[2] for q in g)) for g in groups]
+    marker_boxes = []
+    for x, y, _ in points:
+        px, py = ax.transData.transform((x, y))
+        marker_boxes.append((px - 7, py - 7, px + 7, py + 7))
+    placed = []
+    for i, (x, y, mode) in enumerate(points):
+        others = [b for j, b in enumerate(marker_boxes) if j != i] + placed
+        for (dx, dy), ha in _LABEL_SPOTS:
+            t = ax.annotate(f"{mode}  {y:.0f}%", (x, y), xytext=(dx, dy), textcoords="offset points", ha=ha,
+                            color=TEXT, fontsize=9)
+            bb = t.get_window_extent(renderer)
+            box = (bb.x0 - 2, bb.y0 - 2, bb.x1 + 2, bb.y1 + 2)
+            if not any(box[0] < o[2] and o[0] < box[2] and box[1] < o[3] and o[1] < box[3] for o in others):
+                placed.append(box)
+                break
+            t.remove()
+        else:
+            ax.annotate(f"{mode}  {y:.0f}%", (x, y), xytext=_LABEL_SPOTS[0][0], textcoords="offset points",
+                        ha="left", color=TEXT, fontsize=9)
+
+
 def accuracy_vs_cost(s: dict, path: Path) -> None:
     fig, ax = plt.subplots(figsize=(7, 4.5), dpi=150)
     points = sorted(((m["avg_estimated_cost_usd"] * 1000, 100 * m["accuracy"], mode)
                      for mode, m in s["metrics"].items()
                      if m.get("accuracy") is not None and m.get("avg_estimated_cost_usd") is not None))
-    span = max((p[0] for p in points), default=0) or 1
-    for i, (x, y, mode) in enumerate(points):
+    for x, y, mode in points:
         if mode == "oracle":
             ax.scatter([x], [y], s=90, facecolors="none", edgecolors=ORACLE, linewidths=2, zorder=3)
         else:
             ax.scatter([x], [y], s=90, color=MODE_COLORS[mode], edgecolors="white", linewidths=2, zorder=3)
-        # label above the point, unless a horizontally close point sits higher: then below (no crossed labels)
-        below = any(abs(qx - x) < 0.2 * span and (qy, j) > (y, i) for j, (qx, qy, _) in enumerate(points) if j != i)
-        ax.annotate(f"{mode}  {y:.0f}%", (x, y), xytext=(0, -17 if below else 11), textcoords="offset points",
-                    ha="center", color=TEXT, fontsize=9)
     ax.set_xlabel(f"average {COST_LABEL} (USD per 1,000 requests)", color=TEXT2, fontsize=9)
     ax.set_ylabel("accuracy (%)", color=TEXT2, fontsize=9)
     ax.set_ylim(-12, 108)              # room for labels below points near 0%
     top = max([(v.get("avg_estimated_cost_usd") or 0) for v in s["metrics"].values()] + [0]) * 1000
-    ax.set_xlim(0, top * 1.25 if top else 1)
+    ax.set_xlim(0, top * 1.3 if top else 1)
     _style(ax, f"Accuracy vs cost, {s['paired_cases']} cases (hollow = oracle, computed)", s["mock"])
     fig.tight_layout()
+    _place_labels(fig, ax, points)
     fig.savefig(path)
     plt.close(fig)
 

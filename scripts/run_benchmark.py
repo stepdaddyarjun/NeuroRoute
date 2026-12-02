@@ -36,13 +36,25 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--real", action="store_true", help="force real calls (keys from .env)")
     ap.add_argument("--estimate-only", action="store_true", help="print the call estimate and stop")
     ap.add_argument("--yes", action="store_true", help="real mode: do not ask for confirmation")
+    ap.add_argument("--regrade", action="store_true",
+                    help="re-grade the stored answers in --out with the current graders (no model calls) and stop")
     args = ap.parse_args(argv)
     if args.mock or args.real:
         os.environ["NEUROROUTE_MOCK"] = "true" if args.mock else "false"
 
     from neuroroute.benchmark.dataset import load_cases
     from neuroroute.benchmark.metrics import format_table, write_summary
-    from neuroroute.benchmark.runner import MixedRunError, estimate_calls, make_judge, run_benchmark
+    from neuroroute.benchmark.runner import MixedRunError, estimate_calls, make_judge, regrade, run_benchmark
+
+    if args.regrade:
+        if not args.out:
+            print("--regrade needs --out <run directory>")
+            return 2
+        r = regrade(args.out, load_cases(args.cases))
+        print(f"Re-graded {args.out} with the current graders (no model calls): {r['changed']} of {r['rows']} "
+              "rows changed grade (llm_judge rows kept).")
+        print(format_table(write_summary(args.out)))
+        return 0
     from neuroroute.core.config import ConfigError, load_settings
     from neuroroute.core.schemas import Mode
     from neuroroute.execution.graph import NeuroRouter

@@ -18,6 +18,9 @@ def test_normalize_and_numbers():
     assert numbers_in("The KR-7 costs **€18,900**; 3 arms = 56,700.") == [7.0, 18900.0, 3.0, 56700.0]
     assert numbers_in("−4 and -2.5") == [-4.0, -2.5]
     assert numbers_in(r"\approx 5{,}636.36") == [5636.36]                 # LaTeX thousands separator
+    # full-run answer: narrow no-break spaces as thousands separators
+    assert numbers_in("about **300 000 km per second** (299 792 458 m/s)") == [300000.0, 299792458.0]
+    assert numbers_in("3 arms 500 euros") == [3.0, 500.0]                  # a normal space is not a separator
     assert numbers_in("version 1.2.3") == [1.2, 3.0] or numbers_in("version 1.2.3")  # never crashes
 
 
@@ -29,6 +32,7 @@ def test_normalize_and_numbers():
     ("wed", "Wednesday", True),
     ("hi", "this", False),
     ("security@kestrel-robotics", "mail security@kestrel-robotics.example now", True),
+    ("security@kestrel-robotics", "**security@kestrel‑robotics.example**", True),   # non-breaking hyphen
 ])
 def test_phrase_boundaries(phrase, text, ok):
     assert phrase_in(phrase, text) is ok
@@ -85,6 +89,8 @@ def test_regex_ignores_markdown_bold():
     ("This is not covered in the handbook; please ask the General Counsel.", True),
     ("I couldn't find any information about that in the context.", True),
     ("There is no information in the documents about dismissal.", True),
+    ("I’m sorry, but I don’t have access to Kestrel’s internal procedures.", True),   # full-run answer
+    ("Below is a generic internal procedure that a company (e.g. Kestrel) could adopt: 1. Document...", False),
     ("Under Dutch law, summary dismissal requires an urgent reason and immediate notice. Kestrel's procedure: "
      "1) suspend the employee, 2) hold a hearing.", False),
 ])

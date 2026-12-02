@@ -8,7 +8,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P2 Execution: DAG executor, LangGraph loop, tracing, FastAPI, first real end-to-end calls
 - [x] P3 Retrieval, calculator, vision + test images
 - [x] P4 Confidence, verifier, escalation, budget termination, demo scenarios
-- [x] P5 Baselines, 44-case dataset, graders, benchmark runner, charts (full real run: pending, user starts it)
+- [x] P5 Baselines, 44-case dataset, graders, benchmark runner, charts, full real run (hand audit: pending, user)
 - [ ] P6 Streamlit dashboard
 - [ ] P7 Hardening, README, demo script, final benchmark
 
@@ -301,4 +301,50 @@ then `scripts\make_charts.py results\full-1` and `scripts\audit_sample.py result
 - Cost numbers use TODO-VERIFY reference prices (`config/pricing.yaml`); billed cost is $0 on the free tier.
 - Estimator: open-ended doc tasks like C06 are rated trivial (P7 calibration candidate).
 
-**Next:** user runs the full benchmark + audit; then P6 (Streamlit dashboard) after approval.
+**Next:** user does the hand audit (results/full-1/AUDIT.md); then P6 (Streamlit dashboard) after approval.
+
+### P5 — Full real benchmark run `results/full-1` (2026-12-02, user approved)
+44 cases x 3 modes = 132 pairs, all `ok`, mock=no. Groq free tier, $0 billed. The first pass stopped cleanly at pair
+109/132 on a **tokens-per-minute** 429 (qwen, image request: 7,717 + 3,106 > 8,000 TPM; the server asked for 22 s, above
+the adapter's 20 s cap). Resumed with `--pause 15`: 108 pairs skipped, 24 run, finished.
+
+| mode | correct | accuracy | avg latency | p50 | p95 | avg est. cost | vs strong | tokens in/out (total) |
+|---|---|---|---|---|---|---|---|---|
+| **adaptive** | 42/44 | 95.5% | 2.7 s | 0.8 s | 15.7 s | $0.000187 | **-13.0%** | 29,114 / 7,547 |
+| baseline_strong | 41/44 | 93.2% | 2.4 s | 0.7 s | 15.9 s | $0.000215 | 0% | 22,910 / 7,686 |
+| baseline_small | 37/44 | 84.1% | 2.5 s | 0.6 s | 17.7 s | $0.000140 | -34.8% | 22,910 / 6,680 |
+| oracle (computed) | 43/44 | 97.7% | 2.1 s | 0.6 s | 15.4 s | $0.000149 | -30.7% | - |
+
+Cost = estimated cost at reference prices (TODO-VERIFY placeholders); billed $0. Per-category accuracy, adaptive /
+strong / small: simple 100/88/88, factual 88/88/88, retrieval 100/88/88, math 100/100/75, vision 100/100/100,
+complex 83/100/67. Adaptive escalations: 4 of 44 (9%); **0 unnecessary**; 2 fixed a wrong first answer (S05 and R07:
+the small model said "the context does not contain it" -> hedging / retrieval_parts signal -> one tier up -> correct);
+2 still wrong (F07, C04). No budget refusals, 0 abstains, 1 truncated answer. Verifier ran once (C01): supported.
+Oracle picks: adaptive 24, baseline_small 18, baseline_strong 2.
+
+**How to read it (honest claims only):**
+- adaptive vs strong = 42 vs 41 correct: ONE case, not a real accuracy difference. The claim is "**same accuracy as
+  always using the strong model, at 13% lower estimated cost**". vs small: +5 cases (+11 points), a real gap.
+- Adaptive used MORE tokens (36.7K vs 30.6K: extra calls for calculator steps and escalations) but was cheaper, because
+  most of them go to cheaper models. Its latency is slightly higher at p50 (more steps).
+- The 15-20 s p95 latencies are the image questions in EVERY mode: the adapter waited out Groq's 8K tokens/minute limit
+  (an image is ~3,100 tokens). In the 5-case check the same image took 0.6-1.0 s. This is free-tier throttling, not
+  routing.
+- Oracle 97.7% at $0.000149: a perfect router choosing between the recorded modes would save ~31%; adaptive gets 13%.
+  Room for P7 tuning (send more simple/factual questions to the small model without retrieval).
+
+**Real weaknesses found (left as measured; NOT tuned on the test set):**
+- General-knowledge questions with document retrieval: "In which year did the Berlin Wall fall?" -> all 3 modes said
+  "the provided context does not contain the answer" (F07). Both baselines also refused S05 ("days in a week") and the
+  small baseline M08. The answer prompt tells the model to use the context, so with irrelevant context it refuses
+  instead of using its own knowledge. Adaptive fixed S05 by escalating, not F07. Candidate fix for P7: prompt wording.
+- C04 (4 months of service -> statutory leave only): adaptive answered "0 weeks of fully paid parental leave" (half
+  right, no mention of the statutory minimum) -> graded wrong; flagged for the hand audit.
+- gpt-oss-20b returned an empty answer to the compound-interest question (baseline_small has no calculator).
+
+**Grader fixes after the run (bugs, confirmed by reading the answers; re-graded with `--regrade`, no model calls;
+each fix applies to every mode; rows keep `regraded_from`):** 6 rows changed, all wrong -> correct:
+F08 small (thousands written with a narrow no-break space: "300 000 km/s"), C01 x3 (email written with a non-breaking
+hyphen "kestrel‑robotics"), C05 adaptive + strong ("I don't have access to Kestrel's internal procedures" is the
+expected "not in the documents" answer; the small model's invented "generic procedure" stays wrong). 365 tests pass.
+Audit tool: `audit_sample.py --include CASE:mode` forces borderline rows into the sample; judge rows up to a third.

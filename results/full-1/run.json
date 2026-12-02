@@ -1,0 +1,24 @@
+{
+  "run_id": "full-1",
+  "created": "2026-12-02T04:14:46+00:00",
+  "mock": false,
+  "updated": "2026-12-02T04:23:26+00:00",
+  "cases_file": "data\\eval\\cases.jsonl",
+  "modes": [
+    "adaptive",
+    "baseline_small",
+    "baseline_strong"
+  ],
+  "models": {
+    "small": "openai/gpt-oss-20b",
+    "medium": "qwen/qwen3.8-27b",
+    "strong": "openai/gpt-oss-120b",
+    "vision": "qwen/qwen3.8-27b",
+    "verifier": "qwen/qwen3.8-27b"
+  },
+  "judge": "llm_judge uses the VERIFIER_LLM role (qwen/qwen3.8-27b)",
+  "labels": {
+    "cost": "estimated cost at reference prices",
+    "confidence": "heuristic confidence (not a calibrated probability)"
+  }
+}

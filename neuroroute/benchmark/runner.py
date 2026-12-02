@@ -166,6 +166,27 @@ def run_case(router, case: Case, mode: Mode, judge: Judge | None) -> dict:
     return build_row(case, mode, trace, final, pre, status, detail)
 
 
+def regrade(out_dir: Path, cases: list[Case]) -> dict:
+    """Re-grade stored answers with the CURRENT deterministic graders (after a grader fix). No model call.
+    llm_judge rows and non-ok rows are kept as they are. Changed rows get regraded_from=<old grade>."""
+    by_id = {c.id: c for c in cases}
+    rows = read_rows(out_dir)
+    changed = 0
+    for r in rows:
+        case = by_id.get(r["case_id"])
+        if case is None or r.get("status") != "ok" or case.grader == GraderName.llm_judge:
+            continue
+        g = grade(case, r.get("answer"), abstained=bool(r.get("abstained")))
+        if r.get("pre_escalation_answer") is not None:
+            r["pre_escalation_correct"] = grade(case, r["pre_escalation_answer"]).correct
+        if g.correct != r.get("correct"):
+            r["regraded_from"] = r.get("correct")
+            changed += 1
+        r["correct"], r["grade_detail"] = g.correct, g.detail
+    raw_path(out_dir).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    return {"rows": len(rows), "changed": changed}
+
+
 def estimate_calls(router, cases: list[Case], modes: list[Mode]) -> dict:
     """Pre-run estimate from the planner's dry run (no model call). Adaptive: planned calls, and the worst case
     if every request escalates once (about 2x). Judge calls: llm_judge cases (+1 when an escalation is graded)."""
