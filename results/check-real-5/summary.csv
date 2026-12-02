@@ -1,0 +1,5 @@
+mode,n,accuracy,graded,ungraded,llm_judge_rows,avg_latency_ms,p50_latency_ms,p95_latency_ms,avg_input_tokens,avg_output_tokens,avg_estimated_cost_usd,total_estimated_cost_usd,cost_reduction_pct_vs_baseline_strong,total_billed_usd,avg_model_calls,escalation_rate,escalations,unnecessary_escalations,unnecessary_escalation_rate,escalation_fixed_answer,escalations_refused,low_confidence_rate,abstained,truncated_rows,verifier_supported,verifier_unsupported,verifier_unsure,verifier_missing,acc_simple,acc_factual,acc_retrieval,acc_math,acc_vision,acc_complex,mock
+adaptive,5,1.0,5,0,1,1600.56,1039.8,2987.96,795.8,238.4,0.000244,0.001219,41.880383,0,1.4,0.2,1,0,0.0,1,0,0.0,0,0,0,0,0,0,,1.0,1.0,1.0,1.0,1.0,False
+baseline_strong,5,0.8,5,0,1,1569.68,976.0,3599.68,548.2,500.4,0.00042,0.002098,0.0,0,1.0,,,,,,,,,0,,,,,,1.0,0.0,1.0,1.0,1.0,False
+baseline_small,5,0.6,5,0,1,3039.5,1264.1,9608.24,548.2,256.4,0.000182,0.000908,56.714597,0,1.0,,,,,,,,,1,,,,,,1.0,0.0,0.0,1.0,1.0,False
+oracle,5,1.0,5,0,1,3792.16,2732.2,9964.14,795.8,234.2,0.000242,0.001208,42.416082,0,1.4,,,,,,,,,0,,,,,,1.0,1.0,1.0,1.0,1.0,False

@@ -465,6 +465,17 @@ class ConfidenceReport(Strict):
     reason: str
 
 
+class AttemptRecord(Strict):
+    """One execution of one plan (the original, or the amended plan after an escalation), with its FULL answer.
+    The benchmark grades the pre-escalation answer too (unnecessary-escalation rate)."""
+    plan_id: str
+    answer: str | None = None
+    confidence: float | None = None           # heuristic confidence, not a calibrated probability
+    accepted: bool | None = None              # None for baseline modes (no confidence check)
+    verifier_verdict: str | None = None       # supported / unsupported / unsure; None = no verifier or missing
+    verifier_ran: bool = False
+
+
 class Trace(Strict):
     """One JSON line per request in data/traces/YYYY-MM-DD.jsonl (MASTER_PROMPT 4L + plans, mode, mock)."""
     request_id: str
@@ -490,6 +501,7 @@ class Trace(Strict):
     confidence_signals: dict[str, Any] = Field(default_factory=dict)
     escalation_count: int = Field(default=0, ge=0, le=1)
     escalations: list[EscalationRecord] = Field(default_factory=list)
+    attempts: list[AttemptRecord] = Field(default_factory=list)   # one per executed plan, in order
     final_answer: str | None = None
     final_answer_plan_id: str | None = None   # which plan (original or amended) produced the final answer
     abstained: bool = False                   # no answer could be produced; final_answer is an abstain message

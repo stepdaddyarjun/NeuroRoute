@@ -98,11 +98,14 @@ math/tool, multimodal, complex/verification), deterministic graders (exact, numb
 runner that exports CSV/JSON, and charts.
 
 **Acceptance**
-- [ ] The runner runs the 3 modes on the same cases and writes `results/<run_id>/` (CSV + JSON + charts)
-- [ ] Free-tier friendly: `--limit`, `--modes`, resume after a rate-limit stop, and a call-count estimate printed before the run starts
-- [ ] Metrics: accuracy, avg/P50/P95 latency, tokens, estimated cost, cost reduction %, escalation rate, unnecessary escalation rate, verification outcomes
-- [ ] Mock runs are labelled mock and are never mixed into real results
-- [ ] Any LLM-judge use is labelled, and a sample is audited by hand
+- [x] The runner runs the 3 modes on the same cases and writes `results/<run_id>/` (CSV + JSON + charts)
+- [x] Free-tier friendly: `--limit`, `--ids`, `--modes`, `--pause`, resume after a rate-limit stop, and a call-count estimate printed before the run starts
+- [x] Metrics: accuracy, avg/P50/P95 latency, tokens, estimated cost, cost reduction %, escalation rate, unnecessary escalation rate, verification outcomes (+ oracle row)
+- [x] Mock runs are labelled mock and are never mixed into real results (refused per run directory and per row)
+- [ ] Any LLM-judge use is labelled, and a sample is audited by hand — **labelled: yes; `audit_sample.py` + AUDIT.md template: yes; the hand audit itself is for the user after the full run**
+- [x] (P5 prompt) data/eval/cases.jsonl: 44 cases (8 simple, 8 factual, 8 retrieval, 8 math, 6 vision, 6 complex); 42 deterministic graders, 2 labelled llm_judge
+- [x] (P5 prompt) Graders module with unit tests; run_benchmark.py / make_charts.py / audit_sample.py
+- [x] (P5 prompt) 5-case check in mock mode and with real keys; full-run estimate from the real Groq limits; full run NOT started
 
 ## P6 — Dashboard
 Streamlit app calling the API over HTTP.

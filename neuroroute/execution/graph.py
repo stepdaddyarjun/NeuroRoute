@@ -29,7 +29,7 @@ from neuroroute.components.calculator import make_component as make_calculator
 from neuroroute.components.retrieval import Retriever
 from neuroroute.core.config import ConfigError, Settings
 from neuroroute.core.pricing import PriceTable
-from neuroroute.core.schemas import (CONFIDENCE_LABEL, BudgetAllocation, ComplexityEstimate, ConfidenceReport,
+from neuroroute.core.schemas import (CONFIDENCE_LABEL, AttemptRecord, BudgetAllocation, ComplexityEstimate, ConfidenceReport,
                                      Condition, EscalationRecord, ExecutionPlan, InputAnalysis, LLMTask, Mode,
                                      NodeStatus, NodeType, PlanComplexity, PlanNode, RouteRequest, RoutingDecision,
                                      StoppingCondition, TerminationReason, Trace)
@@ -250,6 +250,17 @@ class NeuroRouter:
         else:
             signals = {"evaluation": state.get("evaluation", {})}
 
+        attempts = []
+        for i, e in enumerate(execs):
+            rep = reports[i] if adaptive and i < len(reports) else None
+            verify = [d for nid, d in e.node_data.items()
+                      if any(r.node_id == nid and r.type == NodeType.verify and r.status == NodeStatus.executed
+                             for r in e.node_results)]
+            attempts.append(AttemptRecord(
+                plan_id=e.plan_id, answer=e.answer, confidence=rep.score if rep else None,
+                accepted=rep.accepted if rep else None,
+                verifier_verdict=verify[-1].get("verdict") if verify else None, verifier_ran=bool(verify)))
+
         executed: list[str] = []
         for i, e in enumerate(execs):
             prefix = "" if i == 0 else f"{e.plan_id}:"     # amended-plan nodes are prefixed with their plan id
@@ -269,7 +280,7 @@ class NeuroRouter:
             estimated_cost_usd=snap.estimated_cost_usd, billed_cost_usd=snap.billed_cost_usd,
             confidence=report.score if report else None, confidence_signals=signals,
             escalation_count=state.get("escalation_count", 0), escalations=state.get("escalations", []),
-            final_answer=answer, final_answer_plan_id=chosen.plan_id if chosen and not abstained else None,
+            attempts=attempts, final_answer=answer, final_answer_plan_id=chosen.plan_id if chosen and not abstained else None,
             abstained=abstained, low_confidence=adaptive and not accepted,
             termination_reason=reason, budget=snap, error=error,
         )

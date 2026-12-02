@@ -8,7 +8,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P2 Execution: DAG executor, LangGraph loop, tracing, FastAPI, first real end-to-end calls
 - [x] P3 Retrieval, calculator, vision + test images
 - [x] P4 Confidence, verifier, escalation, budget termination, demo scenarios
-- [ ] P5 Baselines, 44-case dataset, graders, benchmark runner, charts
+- [x] P5 Baselines, 44-case dataset, graders, benchmark runner, charts (full real run: pending, user starts it)
 - [ ] P6 Streamlit dashboard
 - [ ] P7 Hardening, README, demo script, final benchmark
 
@@ -236,3 +236,69 @@ Result: 6 different planned graphs, 1 real escalation (150 kg + 600 req/min, bot
 spending past the budget). 315 tests pass.
 
 **Next:** P5 (baselines, 44-case dataset, graders, benchmark runner, charts) after user approval.
+
+
+### P5 — Benchmark (2026-12-02)
+**Works (361 tests pass, offline, mock):**
+- `data/eval/cases.jsonl`: 44 cases = 8 simple/conversational, 8 factual (general knowledge), 8 retrieval (answers only
+  in the fictional Kestrel docs; a test checks the numbers are in `data/docs`), 8 math/tool (3 need a document number),
+  6 vision (`data/images`), 6 complex/high-risk (incl. a trap question: 4 months of service -> statutory leave only, and a
+  question the docs do NOT answer -> `refusal_expected`). Graders: 19 exact_number, 12 contains_all, 5 contains_any,
+  5 regex, 1 refusal_expected, **2 llm_judge** (S08 thank-you note, C06 SEV1 checklist; notes say OPEN-ENDED).
+- `neuroroute/benchmark/graders.py` (+ 32 unit tests): numbers handle `1,500`, LaTeX `5{,}636.36`, markdown bold and
+  `KR-7` (not a number 7 payload -> R03 uses a regex). Phrases need word boundaries ("19" != "2019").
+  llm_judge = VERIFIER_LLM model with the case's key points, strict JSON `{"covered": [...], "contradiction": bool}`.
+  Invalid JSON, no judge, a failed call or a mock judge -> **ungraded (None), never a pass**. Every judged row has
+  `judge_used=true`.
+- Trace change (small, stated reason): `Trace.attempts` stores each plan's FULL answer, confidence and verifier verdict, so
+  the pre-escalation answer can be graded (unnecessary-escalation rate). Old trace lines still load.
+- `neuroroute/benchmark/runner.py` + `scripts/run_benchmark.py`: cases one at a time, per-provider RPM throttle +
+  `--pause` (2 s in real mode), prints a call estimate (planner dry run) and asks before real calls (`--yes` skips).
+  Resume: pairs with an `ok` row are skipped; failed pairs are retried; the latest row per pair wins. A 429/quota failure
+  stops the run cleanly. `run.json` + every row carry `mock`; mixing mock and real in one directory is refused.
+  Provider failures (HTTP errors, timeouts, connection) are `error`/`rate_limited`, never graded, and left out of the
+  metrics (listed as excluded). A model that returns an EMPTY answer is NOT a provider failure: graded wrong.
+- `neuroroute/benchmark/metrics.py`: on the paired set (cases with an ok row in every mode): accuracy overall + per
+  category, ungraded count, avg/P50/P95 latency, avg/total tokens, avg/total estimated cost, cost reduction % vs
+  baseline_strong, escalation rate, unnecessary escalations / all escalations, "escalation fixed the answer", refused
+  escalations, verifier outcomes (supported/unsupported/unsure/missing), low-confidence rate, abstains, truncations.
+  **Oracle row** = cheapest correct recorded mode per case (computed, not run). Writes `summary.json` + `summary.csv`.
+- `scripts/make_charts.py`: accuracy vs avg cost (oracle hollow), latency box plot, cost by category, escalation
+  breakdown -> `results/<run>/charts/`. Validated colour-blind-safe palette, direct labels; mock charts say MOCK DATA.
+- `scripts/audit_sample.py`: prints 10 graded rows (llm_judge rows up to half, rest random, seed 7) and writes AUDIT.md.
+
+**Check runs:**
+- Mock, 5 cases (F01 R07 M01 V02 C06) -> `results/check-mock-5/` (all rows mock; numbers meaningless by design).
+- **Real, same 5 cases (Groq free tier, ~22 model calls + 1 resume call, $0 billed)** -> `results/check-real-5/`:
+
+| mode | accuracy | avg latency | p95 | avg est. cost | vs strong | escalations |
+|---|---|---|---|---|---|---|
+| adaptive | 5/5 | 1.6 s | 3.0 s | $0.000244 | -41.9% | 1 (R07, fixed the answer; 0 unnecessary) |
+| baseline_strong | 4/5 | 1.6 s | 3.6 s | $0.000420 | 0% | - |
+| baseline_small | 3/5 | 3.0 s | 9.6 s | $0.000182 | -56.7% | - |
+| oracle (computed) | 5/5 | 3.8 s | 10.0 s | $0.000242 | -42.4% | - |
+5 cases are far too few for a claim; this only proves the pipeline works on real calls. Findings: both baselines miss
+the Scout payload on R07 (one retrieval of top-3 chunks); gpt-oss-20b returned an EMPTY answer to the compound-interest
+question twice (baseline_small has no calculator) - first classified as a provider error and excluded, which hid an
+adaptive win; fixed (empty answer = wrong). The LLM judge gave C06 5/6 key points in all 3 modes; I read the 3 answers
+and agree. C06 was estimated "trivial" (-> small model, correct anyway): estimator calibration note for P7.
+
+**Real limits (read from Groq response headers, 3 tiny calls, $0):** per model 1,000 requests/day and 8,000 tokens/minute.
+Daily token limits are not in the headers (unknown). Measured tokens per call: gpt-oss-20b ~580, gpt-oss-120b ~940
+(complex answers up to ~3,000), qwen3.8-27b ~1,380 (vision/medium/verifier), judge ~620.
+
+**Full real run estimate (44 cases x 3 modes = 132 pairs):** 148-204 model calls incl. ~8 judge calls (planner dry run);
+per model at most ~75 calls (limit 1,000/day); ~150-200K tokens in total, ~45-70K per model. Time ~10-20 min
+(~2 s per request + 2 s pause; 8K tokens/minute per model can cause short 429 waits, which the adapter retries; if it
+still stops, run the same command again to resume). Cost $0 billed (free tier).
+Command (NOT started):
+`.\.venv\Scripts\python.exe scripts\run_benchmark.py --real --modes adaptive baseline_strong baseline_small --cases data\eval\cases.jsonl --out results\full-1`
+then `scripts\make_charts.py results\full-1` and `scripts\audit_sample.py results\full-1` (fill in AUDIT.md by hand).
+
+**Doesn't / open:**
+- The full real run and the hand audit (AUDIT.md) are not done yet (user starts them).
+- Daily token limits per model are unknown (not reported in headers); the runner stops and resumes if one is hit.
+- Cost numbers use TODO-VERIFY reference prices (`config/pricing.yaml`); billed cost is $0 on the free tier.
+- Estimator: open-ended doc tasks like C06 are rated trivial (P7 calibration candidate).
+
+**Next:** user runs the full benchmark + audit; then P6 (Streamlit dashboard) after approval.
