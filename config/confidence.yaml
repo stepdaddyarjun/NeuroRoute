@@ -1,0 +1,72 @@
+# Heuristic confidence (NOT a calibrated probability).
+#
+# score = sum(weight * value) / sum(weight), over the signals that APPLY to this request
+# (e.g. tool signals only when a calculator ran). Each value is between 0 and 1.
+# The answer is ACCEPTED when: score >= threshold AND no "blocking" signal failed.
+# A signal "fails" when its value is below fail_below.
+
+threshold:
+  default: 0.6
+  high_risk: 0.7
+
+weights:
+  output_validity: 1.0        # non-empty, not cut off by the token limit
+  hedging: 1.0                # the answer does not say "I don't know" / "the context does not contain ..."
+  answer_overlap: 0.5         # share of the question's key words that appear in the answer
+  retrieval_relevance: 1.0    # how relevant the retrieved documents were (BM25 relevance gate score)
+  retrieval_parts: 1.0        # every sub-question found in the retrieved chunks
+  tool_success: 1.5           # the calculator computed a result
+  tool_result_in_answer: 1.0  # the final answer contains the calculator's number
+  verifier: 2.0               # verdict of the independent VERIFIER_LLM
+
+fail_below: 0.5
+
+# Signals that block acceptance on their own when they fail (even if the average is high).
+blocking:
+  - hedging
+  - retrieval_parts
+  - tool_success
+  - tool_result_in_answer
+  - verifier
+
+# Verifier verdict -> value. A missing verdict (call failed, invalid JSON) is NEVER a pass:
+# the signal is left out of the score, and for high_risk requests it blocks acceptance.
+verifier_values:
+  supported: 1.0
+  unsure: 0.5
+  unsupported: 0.0
+# For these categories the verifier must say "supported" ("unsure" blocks acceptance).
+verifier_must_support: [high_risk]
+
+# relevance >= this counts as fully relevant (value 1.0); below it the value scales down linearly.
+retrieval_relevance_full: 0.6
+
+# answer_overlap: applies only when the question has at least this many key words;
+# value = min(1, overlap / overlap_full).
+overlap_min_terms: 3
+overlap_full: 0.5
+
+# Phrases that mean "I could not answer". Lowercase; matched anywhere in the answer.
+hedge_phrases:
+  - "i don't know"
+  - "i do not know"
+  - "i'm not sure"
+  - "i am not sure"
+  - "cannot determine"
+  - "can't determine"
+  - "unable to determine"
+  - "unable to answer"
+  - "does not contain"
+  - "doesn't contain"
+  - "does not include"
+  - "doesn't include"
+  - "does not mention"
+  - "doesn't mention"
+  - "does not provide"
+  - "doesn't provide"
+  - "not mentioned"
+  - "not provided"
+  - "not specified"
+  - "no information"
+  - "not enough information"
+  - "not in the context"

@@ -145,6 +145,42 @@ class Retriever:
     def doc_count(self) -> int:
         return len({c.doc for c in self.chunks})
 
+    # ------------------------------------------------------------ sub-question check (P4)
+    def _part_coverage(self, part: str, hits: list[Hit]) -> float | None:
+        """IDF-weighted share of the part's corpus words found in these chunks (None: no corpus words)."""
+        words = [t for t in dict.fromkeys(tokenize(part)) if not _NUMBER.fullmatch(t) and t in self.bm25.idf]
+        if not words:
+            return None
+        found: set[str] = set()
+        for h in hits:
+            found |= set(tokenize(h.chunk.text))
+        total = sum(self.bm25.idf[t] for t in words)
+        return sum(self.bm25.idf[t] for t in words if t in found) / total if total > 0 else None
+
+    def part_check(self, query: str, result: RetrievalResult) -> list[dict]:
+        """For a multi-part question: was every part found in the retrieved chunks?
+
+        A part is MISSED when the retrieved chunks cover little of it (< part_missed_below) while a wider
+        search (top part_check_k) covers most of it (>= part_found_at): the documents DO have it, the first
+        retrieval just ranked the other part higher. This is a real, deterministic signal (no LLM).
+        Single-part questions return [] (nothing to check)."""
+        from neuroroute.analysis.analyzer import split_sub_questions   # local import: keeps module deps simple
+        parts = split_sub_questions(query)
+        if len(parts) < 2:
+            return []
+        cfg = self.settings
+        wide_k = max(cfg.part_check_k, len(result.hits))
+        wide = self.retrieve(query, wide_k).hits if wide_k > len(result.hits) else result.hits
+        rows = []
+        for part in parts:
+            got, wide_got = self._part_coverage(part, result.hits), self._part_coverage(part, wide)
+            missed = (got is not None and wide_got is not None
+                      and got < cfg.part_missed_below and wide_got >= cfg.part_found_at)
+            rows.append({"part": part, "coverage": None if got is None else round(got, 3),
+                         "coverage_wide": None if wide_got is None else round(wide_got, 3),
+                         "wide_k": wide_k, "missed": missed})
+        return rows
+
     # ------------------------------------------------------------ search
     def retrieve(self, query: str, k: int = 3) -> RetrievalResult:
         terms = list(dict.fromkeys(tokenize(query)))   # unique, in order
@@ -202,10 +238,16 @@ class Retriever:
         from neuroroute.execution.executor import NodeOutput   # local import: avoids an import cycle
         k = int(node.params.get("top_k", 3))
         result = self.retrieve(analysis.text, k)
+        parts = self.part_check(analysis.text, result)
+        summary = result.summary()
+        missed = [p["part"] for p in parts if p["missed"]]
+        if missed:
+            summary += f"; MISSED sub-question(s): {missed} (found in top {parts[0]['wide_k']})"
         return NodeOutput(
             status=NodeStatus.executed,
-            text=result.summary(),
-            data={"reason": result.summary(), "relevant": result.relevant, "relevance": result.relevance,
+            text=summary,
+            data={"reason": summary, "relevant": result.relevant, "relevance": result.relevance,
+                  "top_k": k, "parts": parts,
                   "normalised_score": result.normalised_score, "coverage": result.coverage,
                   "chunks": [h.chunk.chunk_id for h in result.hits],
                   "scores": [round(h.score, 3) for h in result.hits],

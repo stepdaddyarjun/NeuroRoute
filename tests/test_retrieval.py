@@ -116,3 +116,33 @@ def test_index_built_once_per_router(settings, tracer, monkeypatch):
     for q in ["What is the KR-7 payload?", "Hi there", "What is the Scout runtime?"]:
         router.route(RouteRequest(text=q))
     assert len(calls) == 1
+
+
+# ---------------------------------------------------------------- P4: sub-question coverage check
+
+def test_split_sub_questions():
+    from neuroroute.analysis.analyzer import split_sub_questions
+    assert split_sub_questions("What is the Scout's payload capacity and how many requests per minute are allowed?") \
+        == ["What is the Scout's payload capacity", "how many requests per minute are allowed"]
+    assert split_sub_questions("Who is eligible? How long is it?") == ["Who is eligible", "How long is it"]
+    assert split_sub_questions("Tea and biscuits for the team") == ["Tea and biscuits for the team"]
+
+
+@pytest.mark.parametrize("query", [
+    "How many paid vacation days do employees get per year?",
+    "Explain who is eligible for Kestrel's parental leave and how long it lasts.",
+    "How much is the on-call stipend for the primary engineer, and how long is the warranty on the Scout battery?",
+    "How many vacation days do Kestrel employees get per year, and what is the minimum password length?",
+])
+def test_part_check_does_not_flag_covered_questions(retriever, query):
+    result = retriever.retrieve(query, 3)
+    assert not any(p["missed"] for p in retriever.part_check(query, result))
+
+
+def test_part_check_flags_a_missed_half(retriever):
+    q = "What is the Scout's payload capacity and how many requests per minute does the standard API tier allow?"
+    rows = retriever.part_check(q, retriever.retrieve(q, 3))
+    assert [r["missed"] for r in rows] == [True, False]
+    assert rows[0]["coverage"] < 0.34 and rows[0]["coverage_wide"] >= 0.67 and rows[0]["wide_k"] == 6
+    wide = retriever.retrieve(q, 6)
+    assert not any(r["missed"] for r in retriever.part_check(q, wide))    # widening fixes it

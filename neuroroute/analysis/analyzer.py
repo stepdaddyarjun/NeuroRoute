@@ -92,6 +92,19 @@ def count_sub_questions(text: str) -> int:
     return max(1, text.count("?")) + len(_SUBQ_JOINER.findall(text))
 
 
+_SPLIT_JOINER = re.compile(r"(?:,\s*)?\b(?:and|also|plus)\s+(?=(?:what|why|how|who|when|where|which|should|does|"
+                           r"is|can|explain|describe|compare|list|show)\b)", re.I)
+
+
+def split_sub_questions(text: str) -> list[str]:
+    """Split a request into its parts: at '?' / ';' and at 'and what/how/...' joiners.
+    "What is X and how many Y?" -> ["What is X", "how many Y"]."""
+    parts: list[str] = []
+    for segment in re.split(r"[?;]", text):
+        parts += [p.strip(" ,.") for p in _SPLIT_JOINER.split(segment) if p.strip(" ,.")]
+    return parts
+
+
 def analyze(text: str, image_b64: str | None = None, *, settings: AnalyzerSettings) -> InputAnalysis:
     text = (text or "").strip()
     if not text and not image_b64:

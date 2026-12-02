@@ -10,7 +10,9 @@ Rules (simple words):
   a failed call with invented text.
 - vision is a model node: the ONLY node that ever receives the image (decision 8).
 - retrieve / calculator are components plugged in by the router (P3); without one they return
-  "not_implemented". verify is a stub until P4.
+  "not_implemented".
+- verify (P4) calls VERIFIER_LLM with the question, the answer and the evidence (retrieved context or the
+  calculator result) and parses {"verdict", "issues"} strictly. Invalid JSON = verdict missing, never a pass.
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ from neuroroute.core.pricing import PriceTable
 from neuroroute.core.redact import redact
 from neuroroute.core.schemas import (LLM_NODE_TYPES, CallStatus, Condition, ExecutionPlan, InputAnalysis, LLMTask,
                                      ModelRole, NodeResult, NodeStatus, NodeType, PlanEstimate, PlanNode)
+from neuroroute.evaluation.verifier import parse_verdict, verifier_messages
 from neuroroute.execution import prompts
 from neuroroute.planning.budget import BudgetManager
 from neuroroute.planning.registry import estimate_call, spec
@@ -32,11 +35,11 @@ from neuroroute.planning.registry import estimate_call, spec
 AdapterFactory = Callable[[ModelRole, Settings], ModelAdapter]
 
 STUB_PHASE = {
-    NodeType.retrieve: "P3 (not configured)", NodeType.calculator: "P3 (not configured)", NodeType.verify: "P4",
+    NodeType.retrieve: "P3 (not configured)", NodeType.calculator: "P3 (not configured)",
 }
 
 # Nodes that call a model. Only `vision` may carry an image.
-MODEL_NODE_TYPES = LLM_NODE_TYPES | {NodeType.vision}
+MODEL_NODE_TYPES = LLM_NODE_TYPES | {NodeType.vision, NodeType.verify}
 
 
 class NodeOutput(BaseModel):
@@ -55,6 +58,9 @@ class ExecutionResult(BaseModel):
     answer_node: str | None
     models_invoked: list[str]
     stopped_reason: str | None = None   # set when execution stopped early (budget / deadline)
+    # data of every executed node (retrieval scores, calculator result, verdict, ...) for the confidence check.
+    # The retrieved context text itself is left out (it is large and already summarised in node_results).
+    node_data: dict[str, dict] = Field(default_factory=dict)
 
     @property
     def executed(self) -> list[str]:
@@ -132,6 +138,21 @@ class Executor:
         return None
 
     # ------------------------------------------------------------ model nodes
+    def _verify_inputs(self, plan: ExecutionPlan, node: PlanNode,
+                       outputs: dict[str, NodeOutput]) -> tuple[str, str, str]:
+        """(answer node id, answer text, evidence) for a verify node."""
+        answer_id = next(d for d in node.depends_on
+                         if outputs.get(d) and outputs[d].status == NodeStatus.executed and outputs[d].text)
+        evidence: list[str] = []
+        ctx = outputs.get(node.params.get("evidence_from") or "")
+        if ctx and ctx.status == NodeStatus.executed and ctx.data.get("relevant") and ctx.data.get("context"):
+            evidence.append(ctx.data["context"])
+        calc_id = self._nearest(plan, plan.node(answer_id), NodeType.calculator)
+        calc = outputs.get(calc_id) if calc_id else None
+        if calc and calc.status == NodeStatus.executed and calc.data.get("result") is not None:
+            evidence.append(f"Calculator (exact arithmetic): {calc.data.get('expression')} = {calc.data['result']}")
+        return answer_id, outputs[answer_id].text or "", "\n\n".join(evidence)
+
     def _messages(self, node: PlanNode, analysis: InputAnalysis, outputs: dict[str, NodeOutput]) -> list[dict]:
         task = node.params.get("task", LLMTask.answer)
         if task == LLMTask.extract_expression:
@@ -158,14 +179,34 @@ class Executor:
         return build_messages(analysis.text or "(the user sent only an image)", system=system)
 
     def _run_model(self, node: PlanNode, analysis: InputAnalysis, outputs: dict[str, NodeOutput],
-                   budget: BudgetManager) -> tuple[NodeResult, NodeOutput]:
+                   budget: BudgetManager, plan: ExecutionPlan | None = None) -> tuple[NodeResult, NodeOutput]:
         role = spec(node.type).role
         assert role is not None
         adapter = self.adapter_factory(role, self.settings)
-        result = adapter.complete(self._messages(node, analysis, outputs), max_tokens=node.params.get("max_tokens"))
+        verified = None
+        if node.type == NodeType.verify:
+            assert plan is not None
+            verified, answer_text, evidence = self._verify_inputs(plan, node, outputs)
+            messages = verifier_messages(analysis.text, answer_text, evidence)
+        else:
+            messages = self._messages(node, analysis, outputs)
+        result = adapter.complete(messages, max_tokens=node.params.get("max_tokens"))
         cost = budget.charge(result)
         common = dict(node_id=node.id, type=node.type, model=result.model, input_tokens=result.input_tokens,
                       output_tokens=result.output_tokens, latency_ms=result.latency_ms, cost_usd=round(cost, 8))
+        if node.type == NodeType.verify and result.status == CallStatus.ok:
+            v = parse_verdict(result.text)
+            if v.verdict is None:
+                reason = f"verifier signal MISSING ({v.parse_error}) - not counted as a pass"
+            else:
+                reason = f"verifier checked {verified}: {v.verdict.value}"
+                if v.issues:
+                    reason += f" - issues: {'; '.join(v.issues)[:300]}"
+            return (NodeResult(status=NodeStatus.executed, reason=reason, output_summary=_summary(result.text),
+                               **common),
+                    NodeOutput(status=NodeStatus.executed, text=result.text,
+                               data={"verdict": v.verdict.value if v.verdict else None, "issues": v.issues,
+                                     "parse_error": v.parse_error, "verified_node": verified}))
         if result.status == CallStatus.ok and result.text:
             reason = f"{role.value} model answered"
             if result.truncated:
@@ -248,7 +289,7 @@ class Executor:
             try:
                 if node.type not in MODEL_NODE_TYPES:
                     raise RuntimeError(f"no runner registered for {node.type.value}")
-                result, output = self._run_model(node, analysis, outputs, budget)
+                result, output = self._run_model(node, analysis, outputs, budget, plan)
             except Exception as exc:  # noqa: BLE001 - recorded, never hidden, never replaced with invented text
                 result = NodeResult(node_id=node.id, type=node.type, status=NodeStatus.failed,
                                     reason="node raised an error", error=redact(f"{type(exc).__name__}: {exc}")[:500])
@@ -259,8 +300,10 @@ class Executor:
                 models.append(result.model)
 
         answer, answer_node = self._resolve_answer(plan, outputs)
+        node_data = {nid: {k: v for k, v in out.data.items() if k != "context"}
+                     for nid, out in outputs.items() if out.status == NodeStatus.executed}
         return ExecutionResult(plan_id=plan.plan_id, node_results=results, answer=answer, answer_node=answer_node,
-                               models_invoked=models, stopped_reason=stopped)
+                               models_invoked=models, stopped_reason=stopped, node_data=node_data)
 
     @staticmethod
     def _resolve_answer(plan: ExecutionPlan, outputs: dict[str, NodeOutput]) -> tuple[str | None, str | None]:

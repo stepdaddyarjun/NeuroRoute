@@ -21,7 +21,8 @@ def test_route_greeting_end_to_end(settings, tracer):
     t = make_router(settings, tracer).route(RouteRequest(text="Hi there"))
     assert t.mock is True and t.mode == Mode.adaptive
     assert t.final_answer.startswith("[MOCK]")
-    assert t.termination_reason == TR.accepted_placeholder
+    assert t.termination_reason == TR.confidence_met and t.low_confidence is False
+    assert t.confidence == 1.0 and t.confidence_signals["label"].startswith("heuristic confidence")
     assert t.nodes_selected == ["n1"] and t.nodes_executed == ["n1"]
     assert t.models_invoked == ["mock:openai/gpt-oss-20b"]
     assert t.input_tokens > 0 and t.total_latency_ms > 0 and t.escalation_count == 0
@@ -41,32 +42,45 @@ def test_trace_has_all_section_4l_fields(settings, tracer):
     assert all("latency_ms" in r for r in rec["node_results"])
 
 
-def test_escalate_edge_off_by_default(settings, tracer):
-    assert settings.app.escalation.enabled is False
-    router = make_router(settings, tracer, adapter_factory=Recorder(fail={ModelRole.small}))
+def test_escalation_disabled_finalizes_with_abstain(settings, tracer):
+    s = with_app(settings, escalation=settings.app.escalation.model_copy(update={"enabled": False}))
+    router = make_router(s, tracer, adapter_factory=Recorder(fail={ModelRole.small}))
     t = router.route(RouteRequest(text="Hi there"))
-    assert t.final_answer is None and t.escalations == [] and t.escalation_count == 0
+    assert t.escalations == [] and t.escalation_count == 0
+    assert t.abstained and t.final_answer.startswith("NeuroRoute could not produce an answer")
+    assert t.low_confidence and t.final_answer_plan_id is None
     assert t.termination_reason == TR.unrecoverable_error and "upstream HTTP 500" in t.error
 
 
-def test_escalate_edge_is_wired_when_enabled(settings, tracer):
-    s = with_app(settings, escalation=settings.app.escalation.model_copy(update={"enabled": True}))
-    router = make_router(s, tracer, adapter_factory=Recorder(fail={ModelRole.small}))
-    t = router.route(RouteRequest(text="Hi there"))
-    assert len(t.escalations) == 1 and "P4" in t.escalations[0].reason   # went through the escalate node
-    assert t.termination_reason == TR.unrecoverable_error
+def test_failed_small_call_escalates_one_tier(settings, tracer):
+    rec = Recorder(fail={ModelRole.small})
+    t = make_router(settings, tracer, adapter_factory=rec).route(RouteRequest(text="Hi there"))
+    assert settings.app.escalation.enabled is True
+    assert t.escalation_count == 1 and t.escalations[0].failed_signals == ["no_answer"]
+    assert "llm_small -> llm_medium" in t.escalations[0].action
+    assert rec.roles == [ModelRole.small, ModelRole.medium]
+    assert t.final_answer.startswith("[MOCK]") and t.termination_reason == TR.confidence_met
+    assert t.amended_plan.amends_plan_id == t.initial_plan.plan_id
+    assert t.final_answer_plan_id == t.amended_plan.plan_id
 
 
 def test_after_evaluate_decisions(settings, tracer):
+    from neuroroute.core.schemas import ConfidenceReport
     router = make_router(settings, tracer)
+
+    def rep(accepted):
+        return ConfidenceReport(plan_id="p", score=0.5, threshold=0.6, accepted=accepted, signals=[],
+                                failed_signals=[], blocking_failures=[], reason="test")
     base = {"executions": [type("E", (), {"stopped_reason": None})()],
             "initial_plan": type("P", (), {"budget": type("B", (), {"max_escalations": 1})()})(),
             "escalation_count": 0}
-    assert router.after_evaluate({**base, "evaluation": {"accepted": True}}) == "finalize"
-    assert router.after_evaluate({**base, "evaluation": {"accepted": False}}) == "finalize"   # flag off
-    router.settings = with_app(settings, escalation=settings.app.escalation.model_copy(update={"enabled": True}))
-    assert router.after_evaluate({**base, "evaluation": {"accepted": False}}) == "escalate"
-    assert router.after_evaluate({**base, "evaluation": {"accepted": False}, "escalation_count": 1}) == "finalize"
+    assert router.after_evaluate({**base, "evaluations": [rep(True)]}) == "finalize"
+    assert router.after_evaluate({**base, "evaluations": [rep(False)]}) == "escalate"
+    assert router.after_evaluate({**base, "evaluations": [rep(False)], "escalation_count": 1}) == "finalize"
+    stopped = {**base, "executions": [type("E", (), {"stopped_reason": "budget exhausted"})()]}
+    assert router.after_evaluate({**stopped, "evaluations": [rep(False)]}) == "finalize"
+    router.settings = with_app(settings, escalation=settings.app.escalation.model_copy(update={"enabled": False}))
+    assert router.after_evaluate({**base, "evaluations": [rep(False)]}) == "finalize"   # flag off
 
 
 def test_budget_exhausted_termination(settings, tracer):

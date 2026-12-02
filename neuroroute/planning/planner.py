@@ -163,8 +163,7 @@ class Planner:
         overrides: dict[str, str | float] = {}
         if budget_preset is not None and budget_preset != self.settings.default_budget_preset:
             overrides["budget_preset"] = budget_preset
-        thr_cfg = self.cfg.confidence_threshold
-        threshold = thr_cfg.get(est.category.value, thr_cfg["default"])
+        threshold = self.settings.app.confidence.threshold_for(est.category.value)
         if confidence_threshold is not None:
             if not 0.0 <= confidence_threshold <= 1.0:
                 raise ValueError("confidence_threshold must be between 0 and 1")

@@ -7,7 +7,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P1 Core: config, schemas, adapters + mock, smoke test, analyzer, estimator, budget, registry, planner, tests
 - [x] P2 Execution: DAG executor, LangGraph loop, tracing, FastAPI, first real end-to-end calls
 - [x] P3 Retrieval, calculator, vision + test images
-- [ ] P4 Confidence, verifier, escalation, budget termination, demo scenarios
+- [x] P4 Confidence, verifier, escalation, budget termination, demo scenarios
 - [ ] P5 Baselines, 44-case dataset, graders, benchmark runner, charts
 - [ ] P6 Streamlit dashboard
 - [ ] P7 Hardening, README, demo script, final benchmark
@@ -151,3 +151,66 @@ Deviation from the P2 prompt: it asked for a moderate question to use the STRONG
 
 **Next:** P4 (confidence, verifier, escalation, budget termination, demo scenarios) after user approval.
 
+
+### P4 — Confidence, verifier, escalation, budget stop (2026-12-02)
+**Works (315 tests pass, offline, mock):**
+- `evaluation/verifier.py`: VERIFIER_LLM gets question + answer + evidence (retrieved context and/or calculator
+  result) and must return strict JSON `{"verdict": "supported|unsupported|unsure", "issues": [...]}`. Parsing
+  tolerates `<think>`, code fences and the `[MOCK]` prefix. Anything else (prose, broken JSON, unknown verdict,
+  `issues` not a list of strings) means the verdict is MISSING. It is never counted as a pass (12 invalid-reply tests).
+  The mock verifier always answers `unsure`: a mock cannot check facts, so it never pretends "supported".
+- `evaluation/confidence.py` + `config/confidence.yaml` (weights, thresholds 0.6 / high_risk 0.7, hedge phrases):
+  8 signals, each listed with value, weight, passed and detail, labelled "heuristic confidence (not a calibrated
+  probability)". Signals that don't apply are listed but not scored (weights re-normalised).
+  Accepted = score >= threshold AND no blocking signal failed (hedging, retrieval_parts, tool_success,
+  tool_result_in_answer, verifier). high_risk: the verifier must say "supported"; a missing verdict blocks acceptance.
+- New REAL signal `retrieval_parts` (no LLM): a multi-part question is split into sub-questions. A part is MISSED
+  when the top-k chunks cover < 34% of its words but the top 6 cover >= 67%. Checked on 19 single-topic questions
+  (no false flag) and 4 two-topic questions: only "Scout payload + API rate limit" is flagged (0.0 -> 1.0).
+- `evaluation/escalation.py`: failed signals -> fixes -> budget check -> amended plan:
+  text model one tier up (straight to strong on verifier "unsupported" or high_risk), widen retrieval top_k -> 6,
+  math -> stronger expression extractor, add a verifier for high_risk. If the budget can't pay: drop an optional
+  verifier, else refuse -> `budget_exhausted`. Loop guard: an amended plan identical to the one that ran is refused
+  (`no_fix_available`). Hard cap 1 escalation + budget preset cap + LangGraph recursion_limit 25.
+- `graph.py`: evaluate = confidence; the evaluate -> escalate|finalize edge is the escalation decision
+  (`escalation.enabled: true`). The trace keeps `initial_plan` AND `amended_plan` (with `amends_plan_id`), every
+  evaluation, every escalation record (failed signals, fixes, estimate, budget problems), `final_answer_plan_id`.
+  Final answer = the best one (accepted first, then highest confidence). No answer at all -> abstain message
+  (`abstained=true`), never invented text. New termination reason `no_fix_available`; `accepted_placeholder` removed.
+- API `/route` now returns `confidence`, `confidence_label`, `evaluations`, `escalation_count`, `abstained`.
+- Mock: the "phrase the tool result" step repeats the calculator's number (still `[MOCK]`), so mock math is not
+  escalated for a mock-only reason.
+- `scripts/demo_scenarios.py [--mock|--real] [--json out.json]`: 6 requests + the high-risk one on `tight`.
+
+**Demo table, MOCK mode (13 mock calls):**
+| scenario | complexity | planned | executed | escalated | confidence | termination |
+|---|---|---|---|---|---|---|
+| greeting | 0.00 trivial | llm_small | llm_small | no | 1.0 | confidence_met |
+| factual | 0.00 trivial | llm_small | llm_small | no | 1.0 | confidence_met |
+| handbook (2 docs) | 0.20 simple | retrieve,llm_small,llm_medium | retrieve,llm_small \| retrieve,llm_medium | yes (retrieval_parts) | 1.0 | confidence_met |
+| calculation | 0.20 simple | llm_small,calculator,llm_small | same | no | 1.0 | confidence_met |
+| image | 0.25 simple | vision | vision | no | 1.0 | confidence_met |
+| high-risk | 0.50 high_risk | retrieve,llm_strong,verify | same \| same (top_k 6) | yes (verifier unsure) | 0.77 LOW | max_escalations_reached |
+| high-risk (tight) | 0.50 high_risk | retrieve,llm_strong,verify | same | refused (needs 2 calls, 1 left) | 0.76 LOW | budget_exhausted |
+
+**Demo table, REAL mode (Groq free tier, 11 model calls, $0 billed; reference-price estimate $0.0027 total):**
+| scenario | executed | escalated | confidence | termination | latency | est. cost | answer |
+|---|---|---|---|---|---|---|---|
+| greeting | llm_small | no | 1.0 | confidence_met | 1.1 s | $0.000019 | "Hello! I'm doing well..." |
+| factual | llm_small | no | 1.0 | confidence_met | 1.9 s | $0.000020 | Canberra (correct) |
+| handbook (2 docs) | retrieve,llm_small \| retrieve,llm_medium | **yes** | 1.0 | confidence_met | 4.8 s | $0.000419 | 150 kg + 600 req/min (both correct) |
+| calculation | llm_small,calculator,llm_small | no | 1.0 | confidence_met | 5.2 s | $0.000160 | 5636.36 (correct) |
+| image | vision | no | 1.0 | confidence_met | 2.4 s | $0.000484 | 14.40 EUR (correct) |
+| high-risk | retrieve,llm_strong,verify | no | 0.94 | confidence_met | 4.4 s | $0.000839 | 1-hour reporting rule etc.; verifier: supported |
+| high-risk (tight) | retrieve,llm_strong,verify | no | 0.94 | confidence_met | 4.8 s | $0.000802 | same; used 2,498 / 4,000 tokens |
+The real escalation: small model hedged ("context doesn't include the Scout") AND retrieval_parts failed (top 3
+chunks all from the API doc) -> top_k 3 -> 6 + small -> medium -> both facts found.
+
+**Doesn't / open:**
+- Real mode did NOT show a budget stop: the strong answer was verified "supported" on the first try, so the tight
+  run finished inside its budget (confidence_met). The budget stop is proven in mock mode and in tests only.
+- The real verifier said "supported" although the legal half of the high-risk question is not in our documents
+  (the answer probably said "check with legal"). The verifier may be lenient; watch verdicts in the P5 benchmark.
+- Answers still don't cite `[doc:chunk]` themselves; the receipt probe (0.31) is still close to the gate.
+
+**Next:** P5 (baselines, 44-case dataset, graders, benchmark runner, charts) after user approval.

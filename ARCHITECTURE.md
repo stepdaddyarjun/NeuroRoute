@@ -16,7 +16,7 @@ Spec sources: `docs/MASTER_PROMPT.md` (sections 4, 6, 7, 8 and 10) and the fixed
 
 | # | Component | Module | What it does |
 |---|-----------|--------|--------------|
-| 1 | Config | `neuroroute/core/config.py` | Loads `.env` (roles, keys, mock flag) and `config/settings.yaml` (thresholds, weights, budgets) and `config/pricing.yaml`. |
+| 1 | Config | `neuroroute/core/config.py` | Loads `.env` (roles, keys, mock flag), `config/settings.yaml` (estimator weights, budgets, retrieval), `config/confidence.yaml` (confidence weights + thresholds) and `config/pricing.yaml`. |
 | 2 | Schemas | `neuroroute/core/schemas.py` | All Pydantic v2 models (`extra="forbid"`): request, analysis, complexity, plan, node result, trace. |
 | 3 | Model adapter | `neuroroute/adapters/` | One `OpenAICompatAdapter` (official `openai` SDK, any base URL) plus a `MockAdapter`. Handles timeout, retries, throttling, usage capture and key redaction. |
 | 4 | Input analyzer | `neuroroute/analysis/analyzer.py` | Detects modality (text / image) and task type (conversation, factual, math, knowledge, document, image, code/tool, multi-step). |
@@ -30,7 +30,7 @@ Spec sources: `docs/MASTER_PROMPT.md` (sections 4, 6, 7, 8 and 10) and the fixed
 | 12 | Calculator | `neuroroute/components/calculator.py` | Safe `ast` evaluator with a whitelist. Never `eval`/`exec`/`subprocess`. |
 | 13 | Vision | `neuroroute/components/vision.py` | Sends image + question to `VISION_LLM` only, as a base64 data URL. |
 | 14 | Confidence evaluator | `neuroroute/evaluation/confidence.py` | Weighted heuristic score from several signals, with each signal shown. |
-| 15 | Verifier | `neuroroute/evaluation/verifier.py` | `VERIFIER_LLM` (different model family) returns a SUPPORTED / UNSUPPORTED verdict. |
+| 15 | Verifier | `neuroroute/evaluation/verifier.py` | `VERIFIER_LLM` (different model family) returns strict JSON `{"verdict": supported/unsupported/unsure, "issues": [...]}`. Invalid JSON = verdict missing, never a pass. |
 | 16 | Escalation controller | `neuroroute/evaluation/escalation.py` | Failed signals → fix → budget check → amended plan (original kept). |
 | 17 | Tracing | `neuroroute/observability/tracing.py` | One JSON line per request in `data/traces/YYYY-MM-DD.jsonl`. |
 | 18 | API | `neuroroute/api/main.py` | FastAPI: `/health`, `/plan`, `/route`, `/baseline`, `/traces`. |
@@ -285,6 +285,10 @@ These three plans have different nodes, different edges and different conditions
   result in answer, output validity, hedging, answer–question overlap, verifier verdict). The weights
   come from config. Signals that don't apply (for example, no tool used) are left out and the
   remaining weights are re-normalised. **It is a heuristic, not a calibrated probability.**
+- **Sub-question coverage (P4).** For a multi-part question, each part is checked against the retrieved
+  chunks. A part is *missed* when the top-k chunks cover < 34% of its words while the top 6 cover ≥ 67%
+  (the documents have it; the first retrieval ranked the other part higher). This is the `retrieval_parts`
+  confidence signal. It needs no LLM, so it behaves the same in mock and real mode.
 - **Escalation.** Failed signal → fix: `low relevance` → widen retrieval (bigger `top_k`) or switch to
   the strong model without context; `small/medium model + weak answer` → one tier up (see the ladder
   in section 1); `high-stakes, no

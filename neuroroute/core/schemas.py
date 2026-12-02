@@ -364,7 +364,7 @@ class TerminationReason(StrEnum):
     deadline_exceeded = "deadline_exceeded"
     unrecoverable_error = "unrecoverable_error"
     baseline_complete = "baseline_complete"   # fixed pipelines have no confidence loop
-    accepted_placeholder = "accepted_placeholder"  # P2 only: evaluator is a placeholder that accepts any answer
+    no_fix_available = "no_fix_available"     # low confidence, but no escalation step could change anything
 
 
 # ---------------------------------------------------------------- request
@@ -419,12 +419,50 @@ class NodeResult(Strict):
 
 
 class EscalationRecord(Strict):
-    """One escalation attempt (P4 fills these in)."""
+    """One escalation attempt: which signals failed, which fixes were chosen, and whether the budget allowed it."""
     failed_signals: list[str]
-    action: str
+    action: str                                  # e.g. "llm_small -> llm_medium; retrieval top_k 3 -> 6"
     affordable: bool
     reason: str
+    from_plan_id: str | None = None
     amended_plan_id: str | None = None
+    fixes: list[str] = Field(default_factory=list)
+    estimate: PlanEstimate | None = None         # pre-run estimate of the amended plan
+    budget_problems: list[str] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------- confidence (P4)
+
+CONFIDENCE_LABEL = "heuristic confidence (not a calibrated probability)"
+
+
+class VerifierVerdict(StrEnum):
+    supported = "supported"
+    unsupported = "unsupported"
+    unsure = "unsure"
+
+
+class SignalResult(Strict):
+    """One confidence signal. Signals that don't apply are listed with applies=false and are not scored."""
+    name: str
+    applies: bool
+    value: float | None = Field(default=None, ge=0.0, le=1.0)
+    weight: float
+    passed: bool | None = None          # None when the signal does not apply
+    blocking: bool = False              # a failed blocking signal rejects the answer on its own
+    detail: str = ""
+
+
+class ConfidenceReport(Strict):
+    label: str = CONFIDENCE_LABEL
+    plan_id: str
+    score: float | None = Field(default=None, ge=0.0, le=1.0)   # None when there is no answer to score
+    threshold: float
+    accepted: bool
+    signals: list[SignalResult]
+    failed_signals: list[str]
+    blocking_failures: list[str]
+    reason: str
 
 
 class Trace(Strict):
@@ -448,11 +486,13 @@ class Trace(Strict):
     total_latency_ms: float = 0.0
     estimated_cost_usd: float = 0.0        # at reference prices
     billed_cost_usd: float = 0.0           # 0 on free tiers
-    confidence: float | None = None        # heuristic, not a calibrated probability (P4)
+    confidence: float | None = None        # heuristic confidence, not a calibrated probability
     confidence_signals: dict[str, Any] = Field(default_factory=dict)
     escalation_count: int = Field(default=0, ge=0, le=1)
     escalations: list[EscalationRecord] = Field(default_factory=list)
     final_answer: str | None = None
+    final_answer_plan_id: str | None = None   # which plan (original or amended) produced the final answer
+    abstained: bool = False                   # no answer could be produced; final_answer is an abstain message
     low_confidence: bool = False
     termination_reason: TerminationReason
     budget: BudgetSnapshot | None = None

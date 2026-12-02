@@ -119,10 +119,16 @@ def test_verifier_skipped_when_answer_failed(run):
     assert "no answer to verify" in res.node_results[2].reason
 
 
-def test_verify_is_stub_in_p2(run):
-    res, _, _ = run(HIGH_RISK)
-    assert status(res) == {"n1": S.not_implemented, "n2": S.executed, "n3": S.not_implemented}
-    assert "P4" in res.node_results[2].reason
+def test_verify_runs_verifier_model(run):
+    """P4: verify is a real VERIFIER_LLM node. The mock verifier honestly says 'unsure' (it can't check facts)."""
+    rec = Recorder(capture=True)
+    res, _, _ = run(HIGH_RISK, recorder=rec)
+    assert status(res) == {"n1": S.not_implemented, "n2": S.executed, "n3": S.executed}
+    assert rec.roles == [ModelRole.strong, ModelRole.verifier]
+    assert res.node_data["n3"]["verdict"] == "unsure" and res.node_data["n3"]["verified_node"] == "n2"
+    verifier_prompt = rec.messages[1][-1]["content"]
+    assert "QUESTION:" in verifier_prompt and "ANSWER:" in verifier_prompt and "EVIDENCE:" in verifier_prompt
+    assert res.answer_node == "n2"                               # the verdict is never the answer
 
 
 def chain_plan(n: int) -> ExecutionPlan:

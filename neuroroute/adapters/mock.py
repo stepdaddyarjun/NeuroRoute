@@ -10,6 +10,7 @@ from neuroroute.adapters.base import Message, guard_image, message_text
 from neuroroute.core.schemas import CallStatus, LLMCallResult, ModelRole
 
 MOCK_PREFIX = "[MOCK]"
+_TOOL_RESULT = re.compile(r"using exactly this result: (\S+)")
 _EXPR = re.compile(r"\(?\s*\d+(?:\.\d+)?(?:\s*(?:\*\*|[-+*/%])\s*\(?\s*\d+(?:\.\d+)?\s*\)?)+")
 
 
@@ -47,6 +48,12 @@ class MockAdapter:
                                  latency_ms=round((time.perf_counter() - start) * 1000, 3), **common)
         if self._fixed_text is not None:
             body = self._fixed_text
+        elif self.role == ModelRole.verifier and '"verdict"' in prompt:
+            # A mock cannot check facts, so it honestly says "unsure" (never a fake "supported").
+            body = json.dumps({"verdict": "unsure", "issues": ["mock verifier: no real fact check was made"]})
+        elif (m := _TOOL_RESULT.search(prompt)) is not None:
+            # "Phrase the tool result" step: repeat the calculator's number (it came from the real calculator).
+            body = f"The calculator result is {m.group(1)}."
         elif '"expression"' in prompt and json_mode is False and self._extracts(messages):
             # Calculator flow: "[MOCK] {"expression": ...}" - still marked; the calculator finds the JSON inside.
             expr = self._extracts(messages)

@@ -54,6 +54,10 @@ def test_route_returns_answer_plan_nodes_metrics_trace(client):
     assert m["billed_cost_usd"] == 0 and "reference prices" in m["cost_note"]
     traces = client.get("/traces?limit=5").json()["traces"]
     assert traces[0]["request_id"] == b["trace_id"]
+    assert b["confidence"] == 1.0 and b["confidence_label"] == "heuristic confidence (not a calibrated probability)"
+    assert b["termination_reason"] == "confidence_met" and b["low_confidence"] is False and b["abstained"] is False
+    assert b["evaluation"]["accepted"] is True and len(b["evaluations"]) == 1 and b["escalation_count"] == 0
+    assert {s["name"] for s in b["evaluation"]["signals"]} >= {"output_validity", "hedging", "verifier"}
 
 
 def test_route_with_overrides(client):

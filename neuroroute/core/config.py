@@ -22,6 +22,7 @@ from neuroroute.core.schemas import ComplexityCategory, ModelRole, NodeType
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SETTINGS_PATH = ROOT / "config" / "settings.yaml"
 DEFAULT_PRICING_PATH = ROOT / "config" / "pricing.yaml"
+DEFAULT_CONFIDENCE_PATH = ROOT / "config" / "confidence.yaml"
 UNSET_MODEL = "CHOOSE_AFTER_SMOKE_TEST"
 
 
@@ -121,7 +122,6 @@ class PlannerSettings(_Strict):
     tiers: dict[ComplexityCategory, NodeType]
     code_min_tier: NodeType
     retrieval_top_k: dict[str, int]
-    confidence_threshold: dict[str, float]
     token_estimates: dict[str, TokenEstimate]
     context_tokens_per_chunk: int
 
@@ -143,6 +143,11 @@ class RetrievalSettings(_Strict):
     score_weight: float = Field(default=0.6, ge=0, le=1)
     relevance_threshold: float = Field(default=0.35, ge=0, le=1)
     max_context_chars: int = 3500
+    # Sub-question check (P4): a part of a multi-part question counts as MISSED when the top-k chunks cover
+    # less than part_missed_below of its words but the top part_check_k chunks cover at least part_found_at.
+    part_check_k: int = Field(default=6, ge=1, le=20)
+    part_missed_below: float = Field(default=0.34, ge=0, le=1)
+    part_found_at: float = Field(default=0.67, ge=0, le=1)
 
 
 class CalculatorSettings(_Strict):
@@ -153,7 +158,25 @@ class CalculatorSettings(_Strict):
 
 
 class EscalationSettings(_Strict):
-    enabled: bool = False   # P2: edge is wired but switched off; P4 turns it on
+    enabled: bool = True
+    widen_top_k: int = Field(default=6, ge=1, le=20)   # retrieval top_k after a "retrieval missed something" signal
+
+
+class ConfidenceSettings(_Strict):
+    """config/confidence.yaml - heuristic confidence (not a calibrated probability)."""
+    threshold: dict[str, float]
+    weights: dict[str, float]
+    fail_below: float = Field(ge=0, le=1)
+    blocking: list[str]
+    verifier_values: dict[str, float]
+    verifier_must_support: list[str] = Field(default_factory=list)
+    retrieval_relevance_full: float = Field(gt=0, le=1)
+    overlap_min_terms: int = Field(ge=1)
+    overlap_full: float = Field(gt=0, le=1)
+    hedge_phrases: list[str]
+
+    def threshold_for(self, category: str) -> float:
+        return self.threshold.get(category, self.threshold["default"])
 
 
 class AppSettings(_Strict):
@@ -165,6 +188,7 @@ class AppSettings(_Strict):
     retrieval: RetrievalSettings = RetrievalSettings()
     calculator: CalculatorSettings = CalculatorSettings()
     escalation: EscalationSettings = EscalationSettings()
+    confidence: ConfidenceSettings
 
 
 # ---------------------------------------------------------------- top-level
@@ -214,9 +238,13 @@ def _truthy(value: str | None) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def load_app_settings(path: Path = DEFAULT_SETTINGS_PATH) -> AppSettings:
+def load_app_settings(path: Path = DEFAULT_SETTINGS_PATH,
+                      confidence_path: Path = DEFAULT_CONFIDENCE_PATH) -> AppSettings:
     with open(path, encoding="utf-8") as fh:
-        return AppSettings.model_validate(yaml.safe_load(fh))
+        data = yaml.safe_load(fh)
+    with open(confidence_path, encoding="utf-8") as fh:
+        data["confidence"] = yaml.safe_load(fh)
+    return AppSettings.model_validate(data)
 
 
 def load_settings(env: Mapping[str, str] | None = None, *,

@@ -79,11 +79,17 @@ Heuristic confidence with weighted signals, verifier node, escalation controller
 budget presets `normal`/`tight`, per-request overrides, demo scenarios.
 
 **Acceptance**
-- [ ] Confidence output lists every signal, its value and its weight, labelled "heuristic confidence (not a calibrated probability)"
-- [ ] Escalation tests: small → strong, widen retrieval, add verifier. At most 1 escalation
-- [ ] `tight` budget scenario ends with `termination_reason="budget_exhausted"` and `low_confidence=true`
-- [ ] The trace holds both the original and the amended plan, plus any overrides
-- [ ] At least 4 scripted demo scenarios work in mock mode and in real mode
+- [x] Confidence output lists every signal, its value and its weight, labelled "heuristic confidence (not a calibrated probability)"
+- [x] Escalation tests: small → strong, widen retrieval, add verifier. At most 1 escalation
+- [ ] `tight` budget scenario ends with `termination_reason="budget_exhausted"` and `low_confidence=true` — **mock: yes. Real run: no** (the real verifier said "supported", so there was nothing to escalate and the run ended `confidence_met` within the tight budget)
+- [x] The trace holds both the original and the amended plan, plus any overrides
+- [x] At least 4 scripted demo scenarios work in mock mode and in real mode (7 rows each)
+- [x] (P4 prompt) Verifier node with strict JSON {"verdict", "issues"}; invalid JSON = signal missing, never a pass (12 invalid-reply tests)
+- [x] (P4 prompt) Confidence weights + threshold in config/confidence.yaml
+- [x] (P4 prompt) Escalation controller is the LangGraph conditional edge; amended plan stored next to the original with the reason; hard cap 1 + loop guard + recursion limit
+- [x] (P4 prompt) Budget termination: best answer flagged low confidence, or an abstain message when there is no answer
+- [x] (P4 prompt) Tests: low-confidence small answer escalates (one tier; straight to strong on "unsupported"); high confidence doesn't; tight budget stops cleanly; never > 1 escalation; invalid verifier JSON handled
+- [x] (P4 prompt) scripts/demo_scenarios.py: 6 requests + high-risk on `tight`; one REAL escalation (2-document question, first retrieval missed half) in mock and real mode
 
 ## P5 — Benchmark
 `baseline_strong` and `baseline_small` pipelines, a 44-case dataset (simple, reasoning, retrieval,

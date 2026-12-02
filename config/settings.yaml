@@ -1,5 +1,5 @@
 # NeuroRoute tunable settings. Model names/keys live in .env, prices in pricing.yaml.
-# Later phases add sections here (retrieval in P3, confidence/escalation in P4).
+# Confidence weights and thresholds live in config/confidence.yaml.
 
 adapter:
   timeout_s: 30            # per API call
@@ -61,9 +61,6 @@ planner:
     default: 3
     complex: 5
     high_risk: 5
-  confidence_threshold:
-    default: 0.6
-    high_risk: 0.7
   # Rough token estimates used ONLY to price a plan before running it.
   token_estimates:
     llm_small:  {input: 400,  output: 150}
@@ -84,6 +81,11 @@ retrieval:
   score_weight: 0.6
   relevance_threshold: 0.35     # below this the retrieved context is "not relevant" and is not used
   max_context_chars: 3500
+  # Sub-question check: for a multi-part question, a part is MISSED when the top-k chunks cover < 34% of its
+  # words but the top 6 chunks cover >= 67% (the documents have it, the first retrieval just missed it).
+  part_check_k: 6
+  part_missed_below: 0.34
+  part_found_at: 0.67
 
 calculator:
   max_expression_chars: 200
@@ -92,7 +94,8 @@ calculator:
   max_nodes: 60                 # size of the expression tree
 
 escalation:
-  enabled: false   # P2: the escalate edge exists in the LangGraph loop but is switched off (P4 turns it on)
+  enabled: true    # at most 1 escalation per request (budget presets cap it too)
+  widen_top_k: 6   # retrieval top_k after a "retrieval missed part of the question" signal
 
 budgets:
   normal:

@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse
 from neuroroute.analysis.analyzer import InputError
 from neuroroute.core.config import ConfigError, Settings, load_settings
 from neuroroute.core.redact import install_log_redaction, redact_obj
-from neuroroute.core.schemas import Mode, ModelRole, RouteRequest, Trace
+from neuroroute.core.schemas import CONFIDENCE_LABEL, Mode, ModelRole, RouteRequest, Trace
 from neuroroute.execution.graph import NeuroRouter
 from neuroroute.observability.tracing import TraceLogger
 from neuroroute.planning.planner import dry_run
@@ -46,6 +46,10 @@ def route_response(trace: Trace) -> dict[str, Any]:
         "final_answer": t["final_answer"],
         "termination_reason": t["termination_reason"],
         "low_confidence": t["low_confidence"],
+        "abstained": t["abstained"],
+        "confidence": t["confidence"],
+        "confidence_label": CONFIDENCE_LABEL,
+        "final_answer_plan_id": t["final_answer_plan_id"],
         "error": t["error"],
         "complexity": t["complexity"],
         "plan": t["initial_plan"],
@@ -62,6 +66,8 @@ def route_response(trace: Trace) -> dict[str, Any]:
             "cost_note": COST_NOTE,
         },
         "evaluation": t["confidence_signals"].get("evaluation"),
+        "evaluations": t["confidence_signals"].get("evaluations", []),
+        "escalation_count": t["escalation_count"],
         "escalations": t["escalations"],
         "budget": budget,
     }
@@ -73,7 +79,7 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
     settings = settings or load_settings()
     tracer = trace_logger or TraceLogger()
     router = router or NeuroRouter(settings, trace_logger=tracer)
-    app = FastAPI(title="NeuroRoute", version="0.2.0",
+    app = FastAPI(title="NeuroRoute", version="0.4.0",
                   description="Adaptive inference router: per-request model/tool graphs with budgets and traces.")
 
     @app.exception_handler(InputError)

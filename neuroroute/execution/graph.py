@@ -2,13 +2,16 @@
 
 LangGraph only drives this outer loop. The plan itself is run by the plain-Python Executor.
 
-Components (P3): retrieve = BM25 over data/docs (index built once at startup), calculator = safe ast
-evaluator, vision = VISION_LLM (the only node that sees images). verify arrives in P4.
+Components: retrieve = BM25 over data/docs (index built once at startup), calculator = safe ast
+evaluator, vision = VISION_LLM (the only node that sees images), verify = VERIFIER_LLM.
 
-P2 status:
-- evaluate is a PLACEHOLDER that accepts every answer (heuristic confidence arrives in P4).
-- the escalate edge is wired but switched off by config (settings.yaml: escalation.enabled=false).
-  Even when switched on, the escalate node is a stub until P4 (it records why and finalizes).
+P4:
+- evaluate = heuristic confidence (evaluation/confidence.py), NOT a calibrated probability.
+- the conditional edge after evaluate is the escalation decision: accepted -> finalize; otherwise the
+  escalation controller (evaluation/escalation.py) builds ONE amended plan if a fix exists and the budget
+  can pay for it. Hard cap: 1 escalation (plus a loop guard and a LangGraph recursion limit).
+- finalize picks the best answer (highest confidence) and the termination reason. If no answer exists,
+  the final answer is an abstain message (never invented content).
 """
 from __future__ import annotations
 
@@ -26,14 +29,22 @@ from neuroroute.components.calculator import make_component as make_calculator
 from neuroroute.components.retrieval import Retriever
 from neuroroute.core.config import ConfigError, Settings
 from neuroroute.core.pricing import PriceTable
-from neuroroute.core.schemas import (BudgetAllocation, ComplexityEstimate, Condition, EscalationRecord, ExecutionPlan,
-                                     InputAnalysis, LLMTask, Mode, NodeStatus, NodeType, PlanComplexity, PlanNode,
-                                     RouteRequest, RoutingDecision, StoppingCondition, TerminationReason, Trace)
+from neuroroute.core.schemas import (CONFIDENCE_LABEL, BudgetAllocation, ComplexityEstimate, ConfidenceReport,
+                                     Condition, EscalationRecord, ExecutionPlan, InputAnalysis, LLMTask, Mode,
+                                     NodeStatus, NodeType, PlanComplexity, PlanNode, RouteRequest, RoutingDecision,
+                                     StoppingCondition, TerminationReason, Trace)
+from neuroroute.evaluation.confidence import ConfidenceEvaluator
+from neuroroute.evaluation.escalation import HARD_MAX_ESCALATIONS, EscalationController
 from neuroroute.execution.executor import AdapterFactory, ExecutionResult, Executor
 from neuroroute.observability.tracing import TraceLogger
 from neuroroute.planning.budget import BudgetManager
 from neuroroute.planning.planner import Planner
 from neuroroute.planning.registry import spec
+
+
+ABSTAIN_MESSAGE = ("NeuroRoute could not produce an answer for this request ({reason}). "
+                   "No answer is better than an invented one - please try again or raise the budget.")
+RECURSION_LIMIT = 25      # LangGraph safety net on top of the 1-escalation cap
 
 
 class RouteState(TypedDict, total=False):
@@ -47,9 +58,11 @@ class RouteState(TypedDict, total=False):
     amended_plan: ExecutionPlan | None
     budget: BudgetManager
     executions: list[ExecutionResult]
-    evaluation: dict[str, Any]
+    evaluation: dict[str, Any]                 # baselines only (no confidence loop)
+    evaluations: list[ConfidenceReport]        # one per execution (original, amended)
     escalation_count: int
     escalations: list[EscalationRecord]
+    stop: TerminationReason | None             # set by the escalate node when it refuses to escalate
     trace: Trace
 
 
@@ -69,6 +82,8 @@ class NeuroRouter:
             NodeType.calculator: make_calculator(settings.app.calculator),
         }
         self.executor = Executor(settings, self.prices, adapter_factory, components)
+        self.evaluator = ConfidenceEvaluator(settings.app.confidence)
+        self.escalator = EscalationController(settings, self.planner)
         self.graph = self._build_graph()
 
     # ------------------------------------------------------------ graph wiring
@@ -90,21 +105,28 @@ class NeuroRouter:
         return g.compile()
 
     def after_evaluate(self, state: RouteState) -> str:
-        ev = state.get("evaluation", {})
-        if ev.get("accepted"):
+        """The escalation edge: escalate only when the answer was not accepted AND escalation is still possible.
+        Budget is NOT checked here - the escalate node prices the amended plan and refuses if it can't pay."""
+        report = state["evaluations"][-1]
+        if report.accepted:
             return "finalize"
         if not self.settings.app.escalation.enabled:
             return "finalize"
-        if state["executions"][-1].stopped_reason:            # budget already gone
+        if state["executions"][-1].stopped_reason:            # budget/deadline ran out mid-plan
             return "finalize"
-        if state.get("escalation_count", 0) >= state["initial_plan"].budget.max_escalations:
+        cap = min(HARD_MAX_ESCALATIONS, state["initial_plan"].budget.max_escalations)
+        if state.get("escalation_count", 0) >= cap:
             return "finalize"
         return "escalate"
 
     @staticmethod
     def after_escalate(state: RouteState) -> str:
-        """P4 sets an amended plan to run; without one (P2 stub) we finalize."""
-        return "execute" if state.get("amended_plan") is not None else "finalize"
+        """Run the amended plan once; otherwise finalize. Loop guard: never more executions than 1 + cap."""
+        if state.get("stop") is not None:
+            return "finalize"
+        if len(state.get("executions", [])) > HARD_MAX_ESCALATIONS:
+            return "finalize"
+        return "execute"
 
     # ------------------------------------------------------------ nodes
     def _analyze(self, state: RouteState) -> dict:
@@ -130,74 +152,125 @@ class NeuroRouter:
                                  budget_preset=req.budget_preset, confidence_threshold=req.confidence_threshold)
         self._preflight(plan)
         return {"plan": plan, "initial_plan": plan, "amended_plan": None,
-                "budget": BudgetManager(plan.budget, self.prices), "executions": [],
-                "escalation_count": 0, "escalations": []}
+                "budget": BudgetManager(plan.budget, self.prices), "executions": [], "evaluations": [],
+                "escalation_count": 0, "escalations": [], "stop": None}
 
     def _execute(self, state: RouteState) -> dict:
         result = self.executor.run(state["plan"], state["analysis"], state["budget"])
         return {"executions": [*state.get("executions", []), result]}
 
     def _evaluate(self, state: RouteState) -> dict:
-        last = state["executions"][-1]
-        if last.stopped_reason:
-            return {"evaluation": {"placeholder": True, "accepted": False, "reason": last.stopped_reason}}
-        if last.answer is None:
-            return {"evaluation": {"placeholder": True, "accepted": False, "reason": "no node produced an answer"}}
-        return {"evaluation": {"placeholder": True, "accepted": True,
-                               "reason": "P2 placeholder: every answer is accepted; heuristic confidence arrives in P4"}}
+        report = self.evaluator.evaluate(state["plan"], state["executions"][-1], state["analysis"].text)
+        return {"evaluations": [*state.get("evaluations", []), report]}
 
     def _escalate(self, state: RouteState) -> dict:
-        record = EscalationRecord(failed_signals=[state["evaluation"].get("reason", "unknown")], action="none",
-                                  affordable=False, reason="escalation controller arrives in P4")
-        return {"escalations": [*state.get("escalations", []), record]}
+        decision = self.escalator.decide(state["plan"], state["executions"][-1], state["evaluations"][-1],
+                                         state["budget"], state.get("escalation_count", 0))
+        update: dict[str, Any] = {"escalations": [*state.get("escalations", []), decision.record]}
+        if decision.amended_plan is None:
+            update["stop"] = decision.termination
+            return update
+        state["budget"].record_escalation()
+        update.update({"plan": decision.amended_plan, "amended_plan": decision.amended_plan,
+                       "escalation_count": state.get("escalation_count", 0) + 1})
+        return update
+
+    @staticmethod
+    def _best(execs: list[ExecutionResult], reports: list[ConfidenceReport]) -> int | None:
+        """Index of the execution whose answer we return: accepted first, then highest confidence, then latest."""
+        scored = [(i, r) for i, (e, r) in enumerate(zip(execs, reports)) if e.answer is not None]
+        if not scored:
+            return None
+        return max(scored, key=lambda ir: (ir[1].accepted, ir[1].score or 0.0, ir[0]))[0]
+
+    @staticmethod
+    def _termination(state: RouteState, best: int | None) -> TerminationReason:
+        execs = state["executions"]
+        reports = state.get("evaluations", [])
+        if best is not None and reports and reports[best].accepted:
+            return TerminationReason.confidence_met
+        if execs and execs[-1].stopped_reason:
+            return (TerminationReason.deadline_exceeded if "latency" in execs[-1].stopped_reason
+                    else TerminationReason.budget_exhausted)
+        if state.get("stop") is not None:
+            return state["stop"]
+        if state.get("escalation_count", 0) >= 1:
+            return TerminationReason.max_escalations_reached
+        if best is None:
+            return TerminationReason.unrecoverable_error
+        return TerminationReason.no_fix_available          # escalation switched off in settings
 
     def _finalize(self, state: RouteState) -> dict:
         mode = state.get("mode", Mode.adaptive)
         execs = state.get("executions", [])
-        last = execs[-1] if execs else None
-        budget = state["budget"]
-        snap = budget.snapshot()
-        accepted = state.get("evaluation", {}).get("accepted", False)
+        snap = state["budget"].snapshot()
+        reports = state.get("evaluations", [])
+        adaptive = mode == Mode.adaptive
 
-        if last and last.stopped_reason:
-            reason = (TerminationReason.deadline_exceeded if "latency" in last.stopped_reason
-                      else TerminationReason.budget_exhausted)
-        elif last is None or last.answer is None:
-            reason = TerminationReason.unrecoverable_error
-        elif mode != Mode.adaptive:
-            reason = TerminationReason.baseline_complete
+        if adaptive:
+            best = self._best(execs, reports)
+            reason = self._termination(state, best)
+            chosen = execs[best] if best is not None else None
+            report = reports[best] if best is not None else (reports[-1] if reports else None)
+            accepted = bool(report and report.accepted)
         else:
-            reason = TerminationReason.accepted_placeholder
+            chosen = execs[-1] if execs else None
+            report = None
+            accepted = bool(chosen and chosen.answer is not None)
+            if chosen and chosen.stopped_reason:
+                reason = (TerminationReason.deadline_exceeded if "latency" in chosen.stopped_reason
+                          else TerminationReason.budget_exhausted)
+            elif chosen is None or chosen.answer is None:
+                reason = TerminationReason.unrecoverable_error
+            else:
+                reason = TerminationReason.baseline_complete
 
         node_results = [r for e in execs for r in e.node_results]
         error = None
-        if last is None or last.answer is None:
+        answer = chosen.answer if chosen else None
+        abstained = False
+        if answer is None:
             errors = [f"{r.node_id} {r.type.value}: {r.error or r.reason}" for r in node_results
-                      if r.status in (NodeStatus.failed, NodeStatus.not_implemented)]
+                      if r.status in (NodeStatus.failed, NodeStatus.not_implemented)
+                      or (r.status == NodeStatus.skipped and "budget" in r.reason)]
             error = "no answer produced" + (" - " + "; ".join(errors) if errors else "")
+            if adaptive:
+                abstained = True
+                answer = ABSTAIN_MESSAGE.format(reason=reason.value.replace("_", " "))
 
         models: list[str] = []
         for e in execs:
             models += [m for m in e.models_invoked if m not in models]
 
-        req = state["request"]
+        if adaptive:
+            signals: dict[str, Any] = {
+                "label": CONFIDENCE_LABEL,
+                "evaluation": report.model_dump(mode="json") if report else None,
+                "evaluations": [r.model_dump(mode="json") for r in reports]}
+        else:
+            signals = {"evaluation": state.get("evaluation", {})}
+
+        executed: list[str] = []
+        for i, e in enumerate(execs):
+            prefix = "" if i == 0 else f"{e.plan_id}:"     # amended-plan nodes are prefixed with their plan id
+            executed += [prefix + r.node_id for r in e.node_results if r.status == NodeStatus.executed]
+
         trace = Trace(
             request_id=state["initial_plan"].request_id,
             timestamp=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
             mode=mode, mock=self.settings.mock, input_text=state["analysis"].text, has_image=state["analysis"].has_image,
             overrides=state["initial_plan"].overrides,
-            complexity=state["estimate"] if mode == Mode.adaptive else None,
+            complexity=state["estimate"] if adaptive else None,
             initial_plan=state["initial_plan"], amended_plan=state.get("amended_plan"),
             nodes_selected=[n.id for n in state["initial_plan"].nodes],
-            nodes_executed=[r.node_id for r in node_results if r.status == NodeStatus.executed],
-            node_results=node_results, models_invoked=models,
+            nodes_executed=executed, node_results=node_results, models_invoked=models,
             input_tokens=snap.input_tokens_used, output_tokens=snap.output_tokens_used,
             total_latency_ms=round((time.perf_counter() - state["started"]) * 1000, 1),
             estimated_cost_usd=snap.estimated_cost_usd, billed_cost_usd=snap.billed_cost_usd,
-            confidence=None, confidence_signals={"evaluation": state.get("evaluation", {})},
+            confidence=report.score if report else None, confidence_signals=signals,
             escalation_count=state.get("escalation_count", 0), escalations=state.get("escalations", []),
-            final_answer=last.answer if last else None,
-            low_confidence=bool(last and last.answer is not None and not accepted and mode == Mode.adaptive),
+            final_answer=answer, final_answer_plan_id=chosen.plan_id if chosen and not abstained else None,
+            abstained=abstained, low_confidence=adaptive and not accepted,
             termination_reason=reason, budget=snap, error=error,
         )
         self.tracer.write(trace)
@@ -205,7 +278,8 @@ class NeuroRouter:
 
     # ------------------------------------------------------------ public API
     def route(self, req: RouteRequest) -> Trace:
-        state = self.graph.invoke({"request": req, "mode": Mode.adaptive, "started": time.perf_counter()})
+        state = self.graph.invoke({"request": req, "mode": Mode.adaptive, "started": time.perf_counter()},
+                                  config={"recursion_limit": RECURSION_LIMIT})
         return state["trace"]
 
     def baseline_plan(self, mode: Mode, analysis: InputAnalysis, est: ComplexityEstimate, req: RouteRequest) -> ExecutionPlan:
@@ -233,7 +307,7 @@ class NeuroRouter:
             nodes=nodes, answer_node="n2",
             budget=BudgetAllocation(preset=preset, **cfg.budgets[preset].model_dump()),
             estimate=self.planner.estimate_nodes(nodes), verification_required=False,
-            confidence_threshold=cfg.planner.confidence_threshold["default"],
+            confidence_threshold=cfg.confidence.threshold_for("default"),
             overrides={"budget_preset": req.budget_preset} if req.budget_preset else {},
             stopping_conditions=[StoppingCondition.budget_exhausted, StoppingCondition.unrecoverable_error],
         )
@@ -249,7 +323,7 @@ class NeuroRouter:
                       "budget": BudgetManager(plan.budget, self.prices), "executions": [],
                       "escalation_count": 0, "escalations": []})
         state.update(self._execute(state))
-        state["evaluation"] = {"placeholder": True, "accepted": state["executions"][-1].answer is not None,
-                               "reason": "baselines have no confidence check"}
+        state["evaluation"] = {"accepted": state["executions"][-1].answer is not None,
+                               "reason": "fixed pipeline: no confidence check, no escalation"}
         state.update(self._finalize(state))
         return state["trace"]

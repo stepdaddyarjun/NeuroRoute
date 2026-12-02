@@ -1,0 +1,188 @@
+"""Escalation controller (decision 11): failed signals -> fix -> budget check -> amended plan.
+
+Steps, in plain words:
+1. Look at the failed confidence signals.
+2. Choose fixes:
+   - a text answer goes ONE tier up (small -> medium -> strong); serious failures (verifier said
+     "unsupported", or a high_risk request) jump straight to strong, because only 1 escalation is allowed
+   - retrieval missed part of the question / was weak / the answer hedged -> widen retrieval (bigger top_k)
+   - math: the expression is extracted again by a stronger model
+   - high_risk without a verifier -> add one (a verifier that was planned is kept)
+3. Price the amended plan and ask the budget manager. If it can't pay: an optional verifier is dropped
+   first; if it still can't pay, we stop (termination_reason="budget_exhausted", low confidence).
+4. Return the amended plan. The original plan is never changed - both go into the trace.
+A loop guard refuses an amended plan that is identical to the plan that just ran.
+"""
+from __future__ import annotations
+
+import uuid
+
+from pydantic import BaseModel, ConfigDict
+
+from neuroroute.core.config import Settings
+from neuroroute.core.schemas import (ComplexityCategory, ConfidenceReport, Condition, EscalationRecord,
+                                     ExecutionPlan, LLMTask, NodeType, PlanEstimate, PlanNode, RoutingDecision,
+                                     TerminationReason)
+from neuroroute.execution.executor import ExecutionResult
+from neuroroute.planning.budget import BudgetManager
+from neuroroute.planning.planner import Planner, _Builder, validate_plan
+from neuroroute.planning.registry import TEXT_TIERS, tier_up
+
+HARD_MAX_ESCALATIONS = 1   # MVP rule, independent of the budget preset
+
+RETRIEVAL_SIGNALS = {"retrieval_parts", "retrieval_relevance", "hedging", "verifier", "verifier_missing"}
+
+
+class EscalationDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    record: EscalationRecord
+    amended_plan: ExecutionPlan | None = None
+    termination: TerminationReason | None = None    # set when we do NOT escalate
+
+
+def plan_signature(plan: ExecutionPlan) -> tuple:
+    """What a plan would actually do (ids and plan_id ignored) - used by the loop guard."""
+    by_id = {n.id: n for n in plan.nodes}
+    return tuple((n.type.value, tuple(sorted(by_id[d].type.value for d in n.depends_on)), n.condition.value,
+                  tuple(sorted((k, str(v)) for k, v in n.params.items()
+                               if k not in {"use_context_from", "tool_result_from", "expression_from",
+                                            "evidence_from"})))
+                 for n in plan.nodes)
+
+
+class EscalationController:
+    def __init__(self, settings: Settings, planner: Planner) -> None:
+        self.settings = settings
+        self.planner = planner
+
+    # ------------------------------------------------------------ helpers
+    @staticmethod
+    def _answer_tier(plan: ExecutionPlan, execution: ExecutionResult) -> NodeType:
+        node = plan.node(execution.answer_node or plan.answer_node)
+        if node.type in TEXT_TIERS and node.params.get("task") != LLMTask.phrase_tool_result:
+            return node.type
+        # answer node failed or is the "phrase the tool result" step: use the strongest text tier in the plan
+        tiers = [n.type for n in plan.nodes if n.type in TEXT_TIERS]
+        return max(tiers, key=TEXT_TIERS.index) if tiers else NodeType.llm_small
+
+    def _build(self, plan: ExecutionPlan, execution: ExecutionResult, report: ConfidenceReport
+               ) -> tuple[list[PlanNode], str, list[str]]:
+        failed = set(report.failed_signals)
+        cat = plan.complexity.category
+        types = {n.type for n in plan.nodes}
+        retrieve = next((n for n in plan.nodes if n.type == NodeType.retrieve), None)
+        verdict = next((d.get("verdict") for nid, d in execution.node_data.items()
+                        if plan.node(nid).type == NodeType.verify), None)
+        serious = verdict == "unsupported" or cat == ComplexityCategory.high_risk
+        fixes: list[str] = []
+
+        top_k = int(retrieve.params.get("top_k", 3)) if retrieve else 0
+        widen_to = self.settings.app.escalation.widen_top_k
+        if retrieve and failed & RETRIEVAL_SIGNALS and top_k < widen_to:
+            why = sorted(failed & RETRIEVAL_SIGNALS)
+            fixes.append(f"widen retrieval: top_k {top_k} -> {widen_to} (failed: {', '.join(why)})")
+            top_k = widen_to
+
+        verify = NodeType.verify in types or cat == ComplexityCategory.high_risk
+        if verify and NodeType.verify not in types:
+            fixes.append("add verifier (high_risk answer had no independent check)")
+
+        b = _Builder()
+        rid = b.add(NodeType.retrieve, top_k=top_k) if retrieve else None
+        deps = [rid] if rid else []
+
+        if NodeType.vision in types:
+            # Only one vision model exists, so the tier cannot go up; retrieval/verifier fixes still apply.
+            answer = b.add(NodeType.vision, deps, task=LLMTask.answer, use_context_from=rid)
+            answer_ids = [answer]
+        elif NodeType.calculator in types:
+            extractor = next(n.type for n in plan.nodes if n.params.get("task") == LLMTask.extract_expression)
+            new_extractor = NodeType.llm_strong if serious else tier_up(extractor)
+            if new_extractor != extractor:
+                fixes.append(f"math: expression extraction {extractor.value} -> {new_extractor.value}")
+            extract = b.add(new_extractor, deps, task=LLMTask.extract_expression, use_context_from=rid)
+            calc = b.add(NodeType.calculator, [extract], expression_from=extract)
+            answer = b.add(new_extractor, [calc], Condition.if_tool_succeeded,
+                           task=LLMTask.phrase_tool_result, tool_result_from=calc)
+            fallback = b.add(NodeType.llm_strong, [calc], Condition.if_tool_failed, task=LLMTask.answer,
+                             use_context_from=rid)
+            answer_ids = [answer, fallback]
+        else:
+            old = self._answer_tier(plan, execution)
+            new = NodeType.llm_strong if serious else tier_up(old)
+            if new != old:
+                why = "serious failure -> straight to strong" if serious and tier_up(old) != new else "one tier up"
+                fixes.append(f"model {old.value} -> {new.value} ({why})")
+            # With retrieval: the context is used when the relevance gate passes, otherwise the model answers alone.
+            answer = b.add(new, deps, task=LLMTask.answer, use_context_from=rid)
+            answer_ids = [answer]
+
+        if verify:
+            b.add(NodeType.verify, answer_ids, evidence_from=rid)
+        return b.nodes, answer_ids[0], fixes
+
+    def _amended(self, plan: ExecutionPlan, nodes: list[PlanNode], answer: str, est: PlanEstimate,
+                 report: ConfidenceReport, action: str) -> ExecutionPlan:
+        decisions = [
+            RoutingDecision(decision="escalation", choice=action,
+                            reason=f"confidence {report.score if report.score is not None else 'n/a'} "
+                                   f"(threshold {report.threshold}); failed signals: "
+                                   f"{', '.join(report.failed_signals) or 'none'}"),
+            RoutingDecision(decision="budget", choice=plan.budget.preset,
+                            reason=f"amended plan estimate {est.model_calls} calls, "
+                                   f"~{est.input_tokens + est.output_tokens} tokens, ~${est.cost_usd:.6f} at "
+                                   f"reference prices; fits the remaining budget"),
+        ]
+        return validate_plan(ExecutionPlan(
+            plan_id=f"pl_{uuid.uuid4().hex[:8]}", request_id=plan.request_id, amends_plan_id=plan.plan_id,
+            mode=plan.mode, complexity=plan.complexity, routing_decisions=decisions, nodes=nodes,
+            answer_node=answer, budget=plan.budget, estimate=est,
+            verification_required=any(n.type == NodeType.verify for n in nodes),
+            confidence_threshold=plan.confidence_threshold, overrides=plan.overrides,
+            stopping_conditions=plan.stopping_conditions))
+
+    # ------------------------------------------------------------ main entry
+    def decide(self, plan: ExecutionPlan, execution: ExecutionResult, report: ConfidenceReport,
+               budget: BudgetManager, escalations_used: int) -> EscalationDecision:
+        failed = list(report.failed_signals) or [f"score {report.score} < threshold {report.threshold}"]
+
+        def refuse(action: str, reason: str, termination: TerminationReason, affordable: bool = False,
+                   **extra) -> EscalationDecision:
+            return EscalationDecision(record=EscalationRecord(failed_signals=failed, action=action,
+                                                              affordable=affordable, reason=reason,
+                                                              from_plan_id=plan.plan_id, **extra),
+                                      termination=termination)
+
+        cap = min(HARD_MAX_ESCALATIONS, plan.budget.max_escalations)
+        if escalations_used >= cap or not budget.can_escalate().ok:
+            return refuse("none", f"escalation limit reached ({escalations_used}/{cap})",
+                          TerminationReason.max_escalations_reached)
+
+        nodes, answer, fixes = self._build(plan, execution, report)
+        candidate = validate_plan(plan.model_copy(update={"nodes": nodes, "answer_node": answer,
+                                                          "verification_required": any(
+                                                              n.type == NodeType.verify for n in nodes)}))
+        if not fixes or plan_signature(candidate) == plan_signature(plan):
+            return refuse("none", "loop guard: no fix would change the plan (already at the strongest model "
+                                  "and widest retrieval for this request)", TerminationReason.no_fix_available)
+
+        est = self.planner.estimate_nodes(nodes)
+        afford = budget.can_afford(est)
+        if not afford.ok and plan.complexity.category != ComplexityCategory.high_risk \
+                and any(n.type == NodeType.verify for n in nodes):
+            slim = [n for n in nodes if n.type != NodeType.verify]
+            slim_est = self.planner.estimate_nodes(slim)
+            if budget.can_afford(slim_est).ok:
+                nodes, est, afford = slim, slim_est, budget.can_afford(slim_est)
+                fixes.append("optional verifier dropped to fit the remaining budget")
+        action = "; ".join(fixes)
+        if not afford.ok:
+            return refuse(action, "budget exhausted: the remaining budget cannot pay for the amended plan "
+                                  f"({'; '.join(afford.reasons)})", TerminationReason.budget_exhausted,
+                          fixes=fixes, estimate=est, budget_problems=afford.reasons)
+
+        amended = self._amended(plan, nodes, answer, est, report, action)
+        return EscalationDecision(record=EscalationRecord(
+            failed_signals=failed, action=action, affordable=True, fixes=fixes, estimate=est,
+            reason=f"escalating once ({len(fixes)} fix{'es' if len(fixes) != 1 else ''}, budget OK)", from_plan_id=plan.plan_id, amended_plan_id=amended.plan_id),
+            amended_plan=amended)
