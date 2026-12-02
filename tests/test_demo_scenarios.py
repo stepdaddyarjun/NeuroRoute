@@ -1,4 +1,4 @@
-"""scripts/demo_scenarios.py in mock mode: 7 rows, a real escalation, a clean budget stop."""
+"""scripts/demo_scenarios.py in mock mode: 7 rows, 6 different graphs, a real escalation, a clean budget stop."""
 import importlib.util
 import json
 from pathlib import Path
@@ -24,7 +24,14 @@ def test_demo_scenarios_mock(tmp_path, monkeypatch, capsys):
     assert "retrieval_parts" in rows["handbook (2 docs)"]["escalation_detail"][0]
     assert rows["calculation"]["planned"].startswith("llm_small,calculator")
     assert rows["image"]["planned"] == "vision"
-    assert rows["high-risk (tight)"]["termination"] == "budget_exhausted" and rows["high-risk (tight)"]["low_conf"]
-    assert rows["high-risk (tight)"]["escalated"] == "refused"
-    assert "heuristic confidence (not a calibrated probability)" in capsys.readouterr().out
+    assert rows["moderate"]["planned"] == "llm_medium"
+    assert rows["high-risk"]["planned"] == "retrieve,llm_strong,verify"
+    assert len({r["planned"] for r in rows.values()}) == 6                        # 6 different graphs
+    stop = rows["handbook (1-call budget)"]
+    assert stop["budget"] == "minimal" and stop["calls"] == 1
+    assert stop["termination"] == "budget_exhausted" and stop["low_conf"] and stop["escalated"] == "refused"
+    assert "retrieval_parts" in stop["escalation_detail"][0]                    # same no-LLM signal as above
+    out = capsys.readouterr().out
+    assert "heuristic confidence (not a calibrated probability)" in out
+    assert "6 different planned graphs" in out
     assert list((tmp_path / "traces").glob("*.jsonl"))                         # traces went to the temp dir

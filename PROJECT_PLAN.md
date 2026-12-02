@@ -81,7 +81,8 @@ budget presets `normal`/`tight`, per-request overrides, demo scenarios.
 **Acceptance**
 - [x] Confidence output lists every signal, its value and its weight, labelled "heuristic confidence (not a calibrated probability)"
 - [x] Escalation tests: small → strong, widen retrieval, add verifier. At most 1 escalation
-- [ ] `tight` budget scenario ends with `termination_reason="budget_exhausted"` and `low_confidence=true` — **mock: yes. Real run: no** (the real verifier said "supported", so there was nothing to escalate and the run ended `confidence_met` within the tight budget)
+- [x] Budget scenario ends with `termination_reason="budget_exhausted"` and `low_confidence=true` — mock (`tight`, high-risk, in tests) **and real** (`minimal` 1-call preset, 2-doc handbook question, demo table)
+- [x] (P4 follow-up) Demo table shows 6 different graphs, 1 real escalation and 1 real budget stop (real mode, 10 calls, $0)
 - [x] The trace holds both the original and the amended plan, plus any overrides
 - [x] At least 4 scripted demo scenarios work in mock mode and in real mode (7 rows each)
 - [x] (P4 prompt) Verifier node with strict JSON {"verdict", "issues"}; invalid JSON = signal missing, never a pass (12 invalid-reply tests)

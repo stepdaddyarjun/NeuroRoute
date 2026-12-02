@@ -213,4 +213,26 @@ chunks all from the API doc) -> top_k 3 -> 6 + small -> medium -> both facts fou
   (the answer probably said "check with legal"). The verifier may be lenient; watch verdicts in the P5 benchmark.
 - Answers still don't cite `[doc:chunk]` themselves; the receipt probe (0.31) is still close to the gate.
 
+**P4 follow-up (2026-12-02): "6 different graphs + real escalation + real budget stop".** The old table had only
+5 different graphs (greeting and factual were both `llm_small`) and the budget stop happened in mock mode only.
+Changes: "factual" -> "moderate" ("Compare TCP and UDP and explain when to use each." -> `llm_medium`); the
+`high-risk (tight)` row -> `handbook (1-call budget)` on a new `minimal` preset in `config/settings.yaml`
+(1 model call). The handbook question fails the no-LLM `retrieval_parts` check every time, so the router always
+wants to escalate, and on 1 call it can't pay -> `budget_exhausted`, low confidence, best answer kept. Nothing is
+faked. The script prints a summary line (graphs / escalations / budget stops); the test checks 6 graphs.
+
+**Demo table, REAL mode (Groq free tier, 10 model calls, $0 billed; reference-price estimate $0.0023):**
+| scenario | budget | planned | executed | escalated | confidence | termination | latency |
+|---|---|---|---|---|---|---|---|
+| greeting | normal | llm_small | same | no | 1.0 | confidence_met | 1.1 s |
+| moderate | normal | llm_medium | same | no | 1.0 | confidence_met | 3.1 s |
+| handbook (2 docs) | normal | retrieve,llm_small,llm_medium | retrieve,llm_small \| retrieve,llm_medium | **yes** | 1.0 | confidence_met | 3.6 s |
+| calculation | normal | llm_small,calculator,llm_small | same | no | 1.0 | confidence_met | 5.1 s |
+| image | normal | vision | same | no | 1.0 | confidence_met | 5.0 s |
+| high-risk | normal | retrieve,llm_strong,verify | same | no | 0.94 | confidence_met | 7.4 s |
+| handbook (1-call budget) | minimal | retrieve,llm_small,llm_medium | retrieve,llm_small | refused | 0.66 LOW | **budget_exhausted** | 2.7 s |
+Result: 6 different planned graphs, 1 real escalation (150 kg + 600 req/min, both correct), 1 real budget stop
+(the small model said the Scout payload is not in its context; the router flagged it and stopped instead of
+spending past the budget). 315 tests pass.
+
 **Next:** P5 (baselines, 44-case dataset, graders, benchmark runner, charts) after user approval.

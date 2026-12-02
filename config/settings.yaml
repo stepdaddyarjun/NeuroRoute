@@ -110,3 +110,9 @@ budgets:
     max_total_tokens: 4000
     max_cost_usd: 0.0015
     latency_deadline_ms: 20000
+  minimal:           # 1 model call: enough for a first answer, never for an escalation (demo: budget stop)
+    max_model_calls: 1
+    max_escalations: 1
+    max_total_tokens: 4000
+    max_cost_usd: 0.0015
+    latency_deadline_ms: 20000
