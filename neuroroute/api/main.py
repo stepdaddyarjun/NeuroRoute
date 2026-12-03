@@ -16,6 +16,7 @@ import json
 from typing import Any
 
 from fastapi import FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from neuroroute.analysis.analyzer import InputError
@@ -82,6 +83,13 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
     router = router or NeuroRouter(settings, trace_logger=tracer)
     app = FastAPI(title="NeuroRoute", version="0.4.0",
                   description="Adaptive inference router: per-request model/tool graphs with budgets and traces.")
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # FastAPI's default 422 echoes the request body back unredacted (P7 bug). Return the field + message only.
+        errors = [{"loc": [str(x) for x in e.get("loc", ())], "msg": str(e.get("msg", ""))} for e in exc.errors()]
+        detail = "; ".join(f"{'.'.join(e['loc'])}: {e['msg']}" for e in errors)
+        return _json({"error": "bad_request", "detail": detail, "errors": errors}, 422)
 
     @app.exception_handler(InputError)
     async def _bad_input(_: Request, exc: InputError) -> JSONResponse:

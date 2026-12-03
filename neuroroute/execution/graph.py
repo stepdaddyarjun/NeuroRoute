@@ -43,7 +43,13 @@ from neuroroute.planning.registry import spec
 
 
 ABSTAIN_MESSAGE = ("NeuroRoute could not produce an answer for this request ({reason}). "
-                   "No answer is better than an invented one - please try again or raise the budget.")
+                   "No answer is better than an invented one - {hint}.")
+ABSTAIN_HINTS = {   # what the user can do about it, by termination reason
+    "budget_exhausted": "please raise the budget",
+    "deadline_exceeded": "please raise the latency deadline",
+    "unrecoverable_error": "every model call failed (see the error field); please try again later",
+}
+ABSTAIN_HINT_DEFAULT = "please try again or raise the budget"
 RECURSION_LIMIT = 25      # LangGraph safety net on top of the 1-escalation cap
 
 
@@ -194,10 +200,10 @@ class NeuroRouter:
                     else TerminationReason.budget_exhausted)
         if state.get("stop") is not None:
             return state["stop"]
+        if best is None:        # no attempt produced any answer (e.g. every call timed out): say so, even
+            return TerminationReason.unrecoverable_error   # after an escalation (P7 bug: was "max escalations")
         if state.get("escalation_count", 0) >= 1:
             return TerminationReason.max_escalations_reached
-        if best is None:
-            return TerminationReason.unrecoverable_error
         return TerminationReason.no_fix_available          # escalation switched off in settings
 
     def _finalize(self, state: RouteState) -> dict:
@@ -236,7 +242,8 @@ class NeuroRouter:
             error = "no answer produced" + (" - " + "; ".join(errors) if errors else "")
             if adaptive:
                 abstained = True
-                answer = ABSTAIN_MESSAGE.format(reason=reason.value.replace("_", " "))
+                answer = ABSTAIN_MESSAGE.format(reason=reason.value.replace("_", " "),
+                                                hint=ABSTAIN_HINTS.get(reason.value, ABSTAIN_HINT_DEFAULT))
 
         models: list[str] = []
         for e in execs:

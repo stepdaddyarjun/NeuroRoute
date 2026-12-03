@@ -131,6 +131,13 @@ def test_timeout_is_error_without_fabrication():
     assert r.status == CallStatus.error and r.text is None and "TimeoutError" in r.error
 
 
+def test_timeout_is_not_retried():
+    """A timeout has no HTTP status: only 429/5xx are retried, so a 30 s timeout never becomes 90 s."""
+    adapter, client, sleeps = make_adapter([TimeoutError("read timed out"), ok_response("late")])
+    r = adapter.complete(build_messages("hi"))
+    assert r.status == CallStatus.error and r.attempts == 1 and sleeps == []
+
+
 def test_error_message_is_redacted():
     adapter, _, _ = make_adapter([FakeAPIError(401, msg=f"invalid api key {FAKE_KEY}")])
     r = adapter.complete(build_messages("hi"))

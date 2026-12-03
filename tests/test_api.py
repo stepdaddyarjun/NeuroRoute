@@ -84,6 +84,25 @@ def test_bad_requests(client, payload, code):
     assert client.post("/route", json=payload).status_code == code
 
 
+@pytest.mark.parametrize("payload", [
+    {"text": f"my key is {FAKE_KEY}", "surprise": 1},                 # extra field
+    {"text": f"{FAKE_KEY} " + "x" * 8100},                            # too long
+    {"text": f"{FAKE_KEY}", "confidence_threshold": 3},               # out of range
+])
+def test_validation_errors_never_echo_the_request(client, payload):
+    """P7 bug: FastAPI's default 422 echoed the request body back without redaction."""
+    r = client.post("/route", json=payload)
+    assert r.status_code == 422 and FAKE_KEY not in r.text
+    body = r.json()
+    assert body["error"] == "bad_request" and isinstance(body["detail"], str) and body["detail"]
+    assert all(set(e) == {"loc", "msg"} for e in body["errors"])   # no "input" echo
+
+
+def test_empty_input_is_a_readable_422(client):
+    body = client.post("/route", json={"text": "   "}).json()
+    assert body["error"] == "bad_request" and "request needs text, an image, or both" in body["detail"]
+
+
 def test_real_mode_missing_key_is_503(tracer):
     s = load_settings(env(NEUROROUTE_MOCK="false"))
     r = TestClient(create_app(s, trace_logger=tracer)).post("/route", json={"text": "Hi there"})

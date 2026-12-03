@@ -120,7 +120,7 @@ Bug fixes, error paths, README (setup, commands, free-tier = $0 note, limitation
 final real benchmark.
 
 **Acceptance**
-- [ ] Fresh-clone setup works from the README commands alone
-- [ ] Full `pytest` run passes
-- [ ] Final benchmark is run with real calls, and its numbers are copied into the README unchanged
-- [ ] Every MASTER_PROMPT section 10 "Definition of Done" item is checked off
+- [x] Fresh-clone setup works from the README commands alone
+- [x] Full `pytest` run passes
+- [x] Final benchmark is run with real calls, and its numbers are copied into the README unchanged
+- [x] Every MASTER_PROMPT section 10 "Definition of Done" item is checked off

@@ -136,7 +136,19 @@ def test_never_more_than_one_escalation(router):
     t = router(f).route(RouteRequest(text=CAPITAL))
     assert f.roles == [ModelRole.small, ModelRole.medium]                  # exactly one escalation
     assert t.escalation_count == 1 and len(t.escalations) == 1
-    assert t.termination_reason == TR.max_escalations_reached and t.abstained
+    # no attempt produced an answer -> unrecoverable_error (P7: was reported as max_escalations_reached)
+    assert t.termination_reason == TR.unrecoverable_error and t.abstained
+
+
+def test_every_call_timing_out_is_unrecoverable_not_a_budget_problem(router):
+    """P7 real-mode finding: a provider timeout on both attempts said 'max escalations reached ... raise the
+    budget'. It must say the calls failed, keep the errors, and invent nothing."""
+    f = Scripted(small=[None], medium=[None])
+    t = router(f).route(RouteRequest(text=CAPITAL))
+    assert t.termination_reason == TR.unrecoverable_error and t.abstained and t.low_confidence
+    assert "every model call failed" in t.final_answer and "budget" not in t.final_answer
+    assert t.error and t.error.startswith("no answer produced") and "HTTP 500" in t.error
+    assert t.final_answer_plan_id is None
 
 
 def test_loop_guard_when_no_fix_can_change_the_plan(router):

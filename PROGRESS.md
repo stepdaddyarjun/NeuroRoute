@@ -10,7 +10,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P4 Confidence, verifier, escalation, budget termination, demo scenarios
 - [x] P5 Baselines, 44-case dataset, graders, benchmark runner, charts, full real run, hand audit (10/10)
 - [x] P6 Streamlit dashboard: Route (animated pathway), Benchmark (results files), Traces; day/night; 444 tests
-- [ ] P7 Hardening, README, demo script, final benchmark
+- [x] P7 Hardening: 15 real pathway checks, 2 bugs fixed + 6 regression tests, DoD 12/12, README, DEMO.md, fresh-clone check; 450 tests
 
 ## Log
 
@@ -393,3 +393,93 @@ pyyaml were already installed); fonts are local woff2 with their OFL licences; n
 - Real-mode dashboard run not done in this phase (would cost free-tier calls; planned for the P7 demo rehearsal).
 
 **Next:** P7 (hardening, README, demo script, final benchmark) in a new session, after the user pastes the P7 prompt.
+
+### P7 — Hardening, README, demo (2026-12-04)
+
+**1. Every pathway end to end with real keys** (through the HTTP API, FastAPI TestClient, `.env` keys, Groq free
+tier; 21 model calls incl. the 2-call timeout recheck after the fixes, all on Groq, **$0 billed**). Script: a scratch copy of the
+API calls (not in the repo). Trace ids are in `data/traces/2026-12-03.jsonl` (UTC date; git-ignored, on this laptop).
+
+| pathway | HTTP | planned graph | what ran | termination | conf. | calls | result | trace |
+|---|---|---|---|---|---|---|---|---|
+| simple | 200 | llm_small | llm_small (gpt-oss-20b) | confidence_met | 1.0 | 1 | "Hello! I'm doing well..." 1.5 s | req_bd0f9da189 |
+| factual | 200 | llm_small (no retrieval) | llm_small | confidence_met | 1.0 | 1 | Canberra (correct) | req_8f90c98315 |
+| retrieval | 200 | retrieve, llm_small, llm_medium (fallback) | retrieve, llm_small; medium skipped | confidence_met | 1.0 | 1 | 25 days (+28 after 5 yrs), correct | req_0a97fa75a7 |
+| retrieval miss (pets policy, not in docs) | 200 | retrieve, llm_small, llm_medium | escalated: retrieve(6), llm_medium | max_escalations_reached, LOW | 0.614 | 2 | "The handbook does not contain any information about bringing pets" - honest, nothing invented | req_0927e2091f |
+| calculator | 200 | llm_small, calculator, llm_small | same | confidence_met | 1.0 | 2 | 5,636.36 (correct) | req_c31e9b126a |
+| calculator failure (`10 / 0`) | 200 | llm_small, calculator, llm_small, llm_medium | calc failed "division by zero" -> fallback medium; escalated (medium extractor, calc failed again, strong fallback) | max_escalations_reached, LOW | 0.571 | 4 | "division by zero is undefined" (correct; no invented number) | req_df35601a7a |
+| vision | 200 | vision | vision (qwen3.8-27b) | confidence_met | 1.0 | 1 | 14.40 EUR (correct) | req_e44b0ac61a |
+| high-risk + verifier | 200 | retrieve, llm_strong, verify | same; verifier: supported | confidence_met | 0.94 | 2 | 1-hour reporting rule etc. | req_7997663354 |
+| escalation (handbook 2 docs) | 200 | retrieve, llm_small, llm_medium | escalated: retrieve(6), llm_medium | confidence_met | 1.0 | 2 | 150 kg + 600 req/min (both correct) | req_84e3ba9065 |
+| tight budget (`minimal`) | 200 | same | retrieve, llm_small; escalation refused | **budget_exhausted**, LOW | 0.659 | 1 | 600 req/min found, payload "not in context" (kept, flagged) | req_1d61fa90b9 |
+| missing key | 503 | - | no call | - | - | 0 | "Missing GROQ_API_KEY (needed because SMALL_LLM_PROVIDER=groq)..." | - |
+| provider timeout (timeout_s=0.001) | 200 | llm_small | small timed out -> escalated -> medium timed out | **unrecoverable_error** (after fix), abstained | - | 2 | abstain message, errors listed, no invented text | req_705304e91f |
+| malformed image (bad base64) | 400 | - | no call | - | - | 0 | "image is not valid base64" | - |
+| malformed image (not an image) | 400 | - | no call | - | - | 0 | "unsupported image format (use PNG, JPEG, GIF or WEBP)" | - |
+| empty input (`"   "`) | 422 | - | no call | - | - | 0 | "request needs text, an image, or both" (after fix: readable, nothing echoed) | - |
+
+**Bugs found and fixed (with regression tests):**
+1. **Wrong termination reason after provider failures.** When every call failed (timeout on small, then on the
+   escalated medium) the trace said `max_escalations_reached` and the abstain message said "raise the budget".
+   Now: no answer from any attempt -> `unrecoverable_error`, and the abstain hint depends on the reason ("every model
+   call failed (see the error field); please try again later"). `neuroroute/execution/graph.py` (`_termination` order
+   + `ABSTAIN_HINTS`). Tests: `test_every_call_timing_out_is_unrecoverable_not_a_budget_problem`;
+   `test_never_more_than_one_escalation` now expects `unrecoverable_error` (its point, 1 escalation, is unchanged).
+2. **422 replies bypassed redaction and echoed the request.** FastAPI's default validation handler returned the full
+   request body (`"input": ...`), unredacted - a key pasted into a too-long or invalid request came back in the
+   response. Now a `RequestValidationError` handler returns `{"error": "bad_request", "detail": "...", "errors":
+   [{loc, msg}]}` through `_json` (redacted), no input echo. Tests: `test_validation_errors_never_echo_the_request`
+   (3 cases), `test_empty_input_is_a_readable_422`. The dashboard client already handled a string `detail`.
+3. Regression test for the timeout path in the adapter: `test_timeout_is_not_retried` (only 429/5xx are retried).
+
+**Observed, not changed (by design, noted for the README/demo):** the calculator-failure path escalates to a stronger
+expression extractor even when the failure is deterministic (division by zero) - 2 extra calls, correct final answer,
+low confidence flagged. The retrieval-miss case ends LOW confidence with an honest "not in the handbook" answer.
+
+**2. Definition of Done (MASTER_PROMPT section 10), item by item:**
+
+| # | item | result | evidence |
+|---|---|---|---|
+| 1 | Different queries generate different computational graphs | PASS | tests `test_three_examples_have_different_graphs`, `test_eight_samples_give_at_least_four_graphs`; `scripts\plan_demo.py` prints "6 different graphs for 8 requests"; real: 6 different planned graphs in the table above (req_bd0f9da189, req_0a97fa75a7, req_c31e9b126a, req_e44b0ac61a, req_7997663354, req_df35601a7a) |
+| 2 | At least three distinct model/component configurations work | PASS | real: gpt-oss-20b (req_bd0f9da189), qwen3.8-27b medium (req_84e3ba9065), gpt-oss-120b + qwen verifier (req_7997663354), qwen vision (req_e44b0ac61a), retrieve, calculator |
+| 3 | Retrieval is conditional | PASS | `test_general_question_skips_retrieval`, `test_handbook_question_takes_retrieval_path_with_citations`, `test_retrieval_decision_always_matches_the_graph`, `test_off_topic_fails_the_gate`; real: factual req_8f90c98315 (no retrieve) vs retrieval req_0a97fa75a7 |
+| 4 | Vision is conditional | PASS | `test_image_request_uses_vision_only`, `test_forged_plan_with_text_node_never_gets_the_image`, `test_adapter_guard_rejects_images_for_text_roles`; real req_e44b0ac61a (vision) vs every text request (no vision node) |
+| 5 | External tools can be invoked | PASS | `test_math_takes_calculator_path`, `test_calculator_failure_falls_back_without_invented_result`, `test_module_never_uses_eval_exec_or_subprocess`; real req_c31e9b126a (5,636.36), failure req_df35601a7a |
+| 6 | Confidence evaluation runs | PASS | `tests/test_confidence.py` (e.g. `test_every_signal_is_listed_with_value_and_weight`, `test_hedging_answer_is_blocking`); every real adaptive trace above has a score (0.571-1.0) |
+| 7 | Automatic escalation works | PASS | `test_low_confidence_small_answer_escalates_one_tier`, `test_split_question_widens_retrieval_for_a_real_reason`, `test_never_more_than_one_escalation`; real req_84e3ba9065 (wrong first answer -> escalated -> correct); full-1: 4 escalations, 2 fixed the answer |
+| 8 | The system terminates when the budget is exhausted | PASS | `test_tight_budget_prevents_escalation_and_terminates_cleanly`, `test_budget_exhausted_termination`, `test_budget_gone_with_no_answer_returns_abstain_message`; real req_1d61fa90b9 (`budget_exhausted`) |
+| 9 | Token consumption, cost and latency are recorded | PASS | `test_trace_has_all_section_4l_fields`, `test_charge_records_usage_and_costs`, `test_success_records_usage_and_latency`; every real row above has tokens (from `usage`), latency, estimated + billed cost |
+| 10 | The baseline and adaptive pipelines can be compared | PASS | `test_baselines`, `test_metrics_cost_reduction_escalation_and_oracle`, `test_compare_calls_the_baseline_endpoint`; `results/full-1/summary.csv` (real, 44 x 3) |
+| 11 | The dashboard displays actual execution decisions and measurements | PASS | `test_node_statuses_come_from_node_results`, `test_compare_rows_use_real_metrics`, `test_why_answers_quote_the_real_reasons`, `test_every_demo_scenario_routes_and_renders`; P7: the REAL trace req_84e3ba9065 opened in the Traces view (Streamlit AppTest against a live API): no exception, escalation lane, both models, retrieval_parts signal, answer with 150 kg |
+| 12 | The application can be started using documented commands | PASS | fresh clone (below): README commands only -> install, 450 tests, API /health + /route, dashboard renders all views, demo, mock benchmark, charts, audit |
+
+**3-4. Docs:** `README.md` (what it is, mermaid architecture, Windows quick start, `.env` setup, API / dashboard /
+tests / demo / benchmark commands, troubleshooting, Results copied unchanged from `results/full-1/summary.csv`
+(2026-12-02, real, Groq free tier), pricing assumptions (TODO-VERIFY placeholders), free-tier note, limitations).
+`DEMO.md`: 5-minute script with the exact 7 inputs (the dashboard chips), what judges should notice, timings, and a
+fallback (saved traces in the Traces page, backup video, mock mode, Gemini switch).
+
+**5. Tests + fresh start:** `pytest -q` -> **450 passed** (444 + 6 new). Fresh clone in a scratch folder (+ this
+phase's uncommitted changes), following only the README in a new PowerShell: `py -3.12 -m venv`, `pip install -r
+requirements.txt` (OK), `Copy-Item .env.example .env` (mock), `pytest -q` -> 450 passed, API `/health` ok + `/route`
+answered `[MOCK]` + trace stored, dashboard `/_stcore/health` ok and all three views render (Benchmark shows
+full-1 even without the git-ignored `raw/` rows), `demo_scenarios.py --mock`, `run_benchmark.py --mock --limit 5`,
+`make_charts.py`, `audit_sample.py`, `plan_demo.py` all exit 0.
+Problem found: ports 8000/8501 were already taken by an API + dashboard running from the main repo (left running,
+not touched), so the clone's API failed to bind. Fixed in the README: a Troubleshooting section (other port +
+`NEUROROUTE_API_URL`).
+
+**Doesn't / open:**
+- `scripts\smoke_test_models.py` was not re-run in P7 (needs real calls; it passed in P1 and the 21 real P7 calls
+  used every role).
+- I did not click through the dashboard in a browser with real calls; the real trace was checked in the Traces view,
+  and the demo click-through is left for your rehearsal (DEMO.md "Before the demo").
+- No new full benchmark: README uses `results/full-1` (the latest real run). The P7 fixes change only the
+  all-calls-failed termination reason and 422 replies, which no full-1 row hit (all 132 pairs were `ok`).
+- Reference prices are still TODO-VERIFY placeholders. `data/traces/` and `results/*/raw/` are git-ignored, so the saved
+  traces and the per-case benchmark table exist only on this laptop.
+- Backup video: not recorded (you need to record it; DEMO.md says how).
+- `ARCHITECTURE.md` lists `neuroroute/components/vision.py`, but vision runs inside the executor (no such file);
+  the README does not reference it.
+
+**Next:** submission (record the backup video, rehearse DEMO.md, make the repo public when ready).
