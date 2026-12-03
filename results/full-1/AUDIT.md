@@ -5,23 +5,23 @@ Fill in **Agree?** by hand: `y` = the automatic grade is right, `n` = the grader
 
 | # | case | mode | grader | expected | answer (start) | auto grade | Agree? (y/n) | note |
 |---|---|---|---|---|---|---|---|---|
-| 1 | C04 | adaptive | contains_any | ['statutory'] | Under Kestrel's policy, the employee is entitled to 0 weeks of fully paid parental leave. | WRONG |  |  |
-| 2 | C06 | adaptive | llm_judge (LLM judge) | ['acknowledge the page within 5 minutes', 'open an incident channel', 'check ... | **SEV1 – FleetHub Down: Quick‑Start Checklist** \| Step \| Action \| Time‑frame / Note \| \|------\|--------\|-------------------\| \| 1 \| **Acknowledge** the page in... | correct |  |  |
-| 3 | M05 | baseline_small | exact_number | 415 | There were \(14 \times 36 = 504\) boxes in total. After shipping out 89 boxes, the remaining number is \[ 504 - 89 = 415. \] So **415 boxes are left**. | correct |  |  |
-| 4 | R08 | baseline_small | exact_number | 48.6 | Kestrel Robotics reported revenue of **EUR 48.6 million** for 2025. | correct |  |  |
-| 5 | S03 | adaptive | contains_any | ['hot', 'warm'] | Hot. | correct |  |  |
-| 6 | S04 | adaptive | contains_any | ['gracias'] | "Thank you" in Spanish is **gracias**. | correct |  |  |
-| 7 | S05 | adaptive | exact_number | 7 | 7 | correct |  |  |
-| 8 | S08 | baseline_small | llm_judge (LLM judge) | ['thanks the colleague', 'mentions the help with moving desks', 'about two se... | Thank you so much for helping me move my desk; your support made the whole process smooth and stress‑free. I truly appreciate your time and effort, and I’m g... | correct |  |  |
-| 9 | S08 | baseline_strong | llm_judge (LLM judge) | ['thanks the colleague', 'mentions the help with moving desks', 'about two se... | Thank you so much for lending a hand with the desk move—you made the whole process smooth and stress‑free. I really appreciate your teamwork and the extra ef... | correct |  |  |
-| 10 | V05 | adaptive | contains_all | ['europe', '64'] | Europe has the largest share, at 64%. | correct |  |  |
+| 1 | C04 | adaptive | contains_any | ['statutory'] | Under Kestrel's policy, the employee is entitled to 0 weeks of fully paid parental leave. | WRONG | y |  |
+| 2 | C06 | adaptive | llm_judge (LLM judge) | ['acknowledge the page within 5 minutes', 'open an incident channel', 'check ... | **SEV1 – FleetHub Down: Quick‑Start Checklist** \| Step \| Action \| Time‑frame / Note \| \|------\|--------\|-------------------\| \| 1 \| **Acknowledge** the page in... | correct | y |  |
+| 3 | M05 | baseline_small | exact_number | 415 | There were \(14 \times 36 = 504\) boxes in total. After shipping out 89 boxes, the remaining number is \[ 504 - 89 = 415. \] So **415 boxes are left**. | correct | y |  |
+| 4 | R08 | baseline_small | exact_number | 48.6 | Kestrel Robotics reported revenue of **EUR 48.6 million** for 2025. | correct | y |  |
+| 5 | S03 | adaptive | contains_any | ['hot', 'warm'] | Hot. | correct | y |  |
+| 6 | S04 | adaptive | contains_any | ['gracias'] | "Thank you" in Spanish is **gracias**. | correct | y |  |
+| 7 | S05 | adaptive | exact_number | 7 | 7 | correct | y |  |
+| 8 | S08 | baseline_small | llm_judge (LLM judge) | ['thanks the colleague', 'mentions the help with moving desks', 'about two se... | Thank you so much for helping me move my desk; your support made the whole process smooth and stress‑free. I truly appreciate your time and effort, and I’m g... | correct | y |  |
+| 9 | S08 | baseline_strong | llm_judge (LLM judge) | ['thanks the colleague', 'mentions the help with moving desks', 'about two se... | Thank you so much for lending a hand with the desk move—you made the whole process smooth and stress‑free. I really appreciate your teamwork and the extra ef... | correct | y |  |
+| 10 | V05 | adaptive | contains_all | ['europe', '64'] | Europe has the largest share, at 64%. | correct | y |  |
 
 ## Result (fill in)
 
 - Rows checked: 10
-- Agree: __ / 10
-- LLM-judge rows agree: __ / 3
-- Grader problems found (and fixed?):
+- Agree: 10 / 10
+- LLM-judge rows agree: 3 / 3
+- Grader problems found (and fixed?): None
 
 ## Details (full question, expected answer, full model answer, grader's reason)
 

@@ -8,7 +8,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P2 Execution: DAG executor, LangGraph loop, tracing, FastAPI, first real end-to-end calls
 - [x] P3 Retrieval, calculator, vision + test images
 - [x] P4 Confidence, verifier, escalation, budget termination, demo scenarios
-- [x] P5 Baselines, 44-case dataset, graders, benchmark runner, charts, full real run (hand audit: pending, user)
+- [x] P5 Baselines, 44-case dataset, graders, benchmark runner, charts, full real run, hand audit (10/10)
 - [ ] P6 Streamlit dashboard
 - [ ] P7 Hardening, README, demo script, final benchmark
 
@@ -296,12 +296,12 @@ Command (NOT started):
 then `scripts\make_charts.py results\full-1` and `scripts\audit_sample.py results\full-1` (fill in AUDIT.md by hand).
 
 **Doesn't / open:**
-- The full real run and the hand audit (AUDIT.md) are not done yet (user starts them).
+- (Resolved 2026-12-03: full real run done, see below; hand audit 10/10 agree.)
 - Daily token limits per model are unknown (not reported in headers); the runner stops and resumes if one is hit.
 - Cost numbers use TODO-VERIFY reference prices (`config/pricing.yaml`); billed cost is $0 on the free tier.
 - Estimator: open-ended doc tasks like C06 are rated trivial (P7 calibration candidate).
 
-**Next:** user does the hand audit (results/full-1/AUDIT.md); then P6 (Streamlit dashboard) after approval.
+**Next:** P6 (Streamlit dashboard) after user approval.
 
 ### P5 — Full real benchmark run `results/full-1` (2026-12-02, user approved)
 44 cases x 3 modes = 132 pairs, all `ok`, mock=no. Groq free tier, $0 billed. The first pass stopped cleanly at pair
@@ -348,3 +348,10 @@ F08 small (thousands written with a narrow no-break space: "300 000 km/s"), C01 
 hyphen "kestrel‑robotics"), C05 adaptive + strong ("I don't have access to Kestrel's internal procedures" is the
 expected "not in the documents" answer; the small model's invented "generic procedure" stays wrong). 365 tests pass.
 Audit tool: `audit_sample.py --include CASE:mode` forces borderline rows into the sample; judge rows up to a third.
+
+### P5 — Hand audit (2026-12-03, done by the user)
+`results/full-1/AUDIT.md`: 10 rows (C04 adaptive forced in as borderline; 3 LLM-judge rows; 6 random, seed 7).
+**Agree 10/10; LLM-judge rows agree 3/3; no grader problems found.** The user agreed that C04 ("0 weeks of fully
+paid leave", no mention of the statutory minimum) is correctly graded WRONG. P5 is complete.
+
+**Next:** P6 (Streamlit dashboard) in a new session, after the user pastes the P6 prompt.
