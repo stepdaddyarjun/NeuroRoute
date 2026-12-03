@@ -99,3 +99,21 @@ def test_keys_in_user_text_are_redacted_everywhere(client, tracer):
 def test_traces_limit_validation(client):
     assert client.get("/traces?limit=0").status_code == 422
     assert client.get("/traces?limit=500").status_code == 422
+
+
+def test_health_reports_confidence_thresholds(tracer):
+    s = load_settings(env())
+    body = TestClient(create_app(s, trace_logger=tracer)).get("/health").json()
+    assert body["confidence_thresholds"]["default"] == s.app.confidence.threshold["default"]
+    assert body["confidence_thresholds"]["high_risk"] == s.app.confidence.threshold["high_risk"]
+
+
+def test_one_trace_by_request_id(client):
+    rid = client.post("/route", json={"text": "What is 2 + 2?"}).json()["request_id"]
+    client.post("/route", json={"text": "Hello"})
+    got = client.get(f"/traces/{rid}")
+    assert got.status_code == 200
+    rec = got.json()["trace"]
+    assert rec["request_id"] == rid and rec["input_text"] == "What is 2 + 2?" and rec["mock"] is True
+    missing = client.get("/traces/does_not_exist")
+    assert missing.status_code == 404 and missing.json()["error"] == "not_found"

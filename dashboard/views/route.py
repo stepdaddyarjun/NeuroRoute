@@ -1,0 +1,486 @@
+"""VIEW 1 - ROUTE: input, then the result told as numbered chapters 01..07."""
+from __future__ import annotations
+
+import base64
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import streamlit as st
+
+from dashboard import viewmodel as vm
+from dashboard.api_client import START_COMMAND, ApiError
+from dashboard.components import ui
+from dashboard.components.flow import build_pathway
+
+ROOT = Path(__file__).resolve().parents[2]
+IMAGES = ROOT / "data" / "images"
+IMAGE_TYPES = ["png", "jpg", "jpeg", "webp", "gif"]
+
+
+# ---------------------------------------------------------------- demo scenarios (read from the P4 script)
+
+def scenarios() -> list[dict[str, Any]]:
+    """The demo requests of scripts/demo_scenarios.py, never retyped here."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scripts.demo_scenarios import SCENARIOS
+    by_name = {name: text for name, text, _, _ in SCENARIOS if text}
+    handbook = by_name.get("handbook (2 docs)", "")
+    return [{"name": name, "text": text or handbook, "image": image, "preset": preset}
+            for name, text, image, preset in SCENARIOS]
+
+
+# ---------------------------------------------------------------- state helpers
+
+def _ss() -> Any:
+    return st.session_state
+
+
+def _default_threshold(health: dict | None) -> float:
+    th = (health or {}).get("confidence_thresholds") or {}
+    return float(th.get("default", 0.6))
+
+
+def _init_state(health: dict | None) -> None:
+    ss = _ss()
+    ss.setdefault("prompt", "")
+    ss.setdefault("image", None)          # {"name", "bytes"}
+    ss.setdefault("uploader_n", 0)
+    ss.setdefault("preset", (health or {}).get("default_budget_preset", "normal"))
+    if "threshold" not in ss:
+        ss.threshold = _default_threshold(health)
+    for k in ("pending", "result", "result_req", "baseline", "error", "baseline_error", "hint"):
+        ss.setdefault(k, None)
+    ss.setdefault("needs_image", False)
+    ss.setdefault("pending_baseline", False)
+
+
+def _pick_scenario(sc: dict[str, Any], default_preset: str) -> None:
+    ss = _ss()
+    ss.prompt = sc["text"]
+    ss.preset = sc["preset"] or default_preset
+    ss.hint = None
+    ss.needs_image = bool(sc["image"])
+    if sc["image"]:
+        path = IMAGES / sc["image"]
+        ss.image = {"name": sc["image"], "bytes": path.read_bytes()} if path.exists() else None
+        if not path.exists():
+            ss.hint = f"The scenario image data/images/{sc['image']} is missing. Run scripts/make_test_images.py."
+    else:
+        ss.image = None
+        ss.uploader_n += 1
+
+
+def _uploaded(key: str) -> None:
+    f = _ss().get(key)
+    if f is not None:
+        _ss().image = {"name": f.name, "bytes": f.getvalue()}
+        _ss().hint = None
+
+
+def _remove_image() -> None:
+    ss = _ss()
+    ss.image = None
+    ss.uploader_n += 1
+
+
+def _submit(compare: bool, health: dict | None) -> None:
+    ss = _ss()
+    text = (ss.prompt or "").strip()
+    ss.hint = None
+    if not text and not ss.image:
+        ss.hint = "Type a question or attach an image first."
+        return
+    if ss.needs_image and not ss.image:
+        ss.hint = "This scenario asks about an image: attach one with [ + IMAGE ] or pick the scenario again."
+        return
+    payload: dict[str, Any] = {"text": text, "budget_preset": ss.preset}
+    if ss.image:
+        payload["image_b64"] = base64.b64encode(ss.image["bytes"]).decode("ascii")
+    if abs(float(ss.threshold) - _default_threshold(health)) > 1e-9:
+        payload["confidence_threshold"] = round(float(ss.threshold), 2)
+    ss.pending = {"payload": payload, "text": text, "image": ss.image, "compare": compare}
+    ss.error = None
+
+
+def _retry() -> None:
+    ss = _ss()
+    if ss.get("last_pending"):
+        ss.pending = ss.last_pending
+        ss.error = None
+
+
+def _ask_baseline() -> None:
+    _ss().pending_baseline = True
+    _ss().baseline_error = None
+
+
+# ---------------------------------------------------------------- input area
+
+TIER_COLOR = {"small": "c-small", "medium": "c-medium", "strong": "c-strong", "vision": "c-vision", "tool": "c-tool",
+              "verify": "c-verify", "ok": "c-ok", "warn": "c-warn", "esc": "c-esc", "stage": "ink"}
+
+
+def _swatch(tier: str) -> str:
+    return f'<b class="sw" style="background:var(--{TIER_COLOR.get(tier, "c-tool")})"></b>'
+
+
+def _hero() -> None:
+    theme = ui.current_theme()
+    steps = "".join(f'<span>{s}</span>' + ('<span class="arrow">→</span>' if i < 4 else "")
+                    for i, s in enumerate(["Estimate", "Plan", "Execute", "Check", "Escalate"]))
+    st.html(f'<div class="nr-heroblock nr-fade"><div>'
+            '<span class="nr-kicker">Adaptive inference router</span>'
+            '<h1 class="nr-hero">Every input gets <em>its own pathway.</em></h1>'
+            '<p class="nr-lede">NeuroRoute <b>estimates</b> how hard a request is, <b>plans</b> a small graph of '
+            'models and tools, <b>checks</b> its confidence and <b>escalates</b> only when it must.</p>'
+            f'<div class="nr-steps">{steps}</div></div>'
+            '<div class="nr-art"><div class="bar"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i>'
+            '<i style="background:#28C840"></i><span class="t">neuroroute.route(x)</span></div>'
+            f'<img src="{ui.hero_art(theme)}" alt="animated network: the router sends each input to one of three '
+            'model tiers">'
+            '<div class="foot"><span><b style="background:var(--c-small)"></b>small</span>'
+            '<span><b style="background:var(--c-medium)"></b>medium</span>'
+            '<span><b style="background:var(--c-strong)"></b>strong</span>'
+            '<span class="r">the three model tiers</span></div></div></div>')
+
+
+def _offline(message: str) -> None:
+    st.html('<div class="nr-sec first"><div class="nr-kick"><span class="n">!!</span><span class="k">API OFFLINE</span>'
+            '<span class="r"></span></div><h2 class="nr-h2">The router is <em>not answering</em> yet.</h2>'
+            '<p class="nr-body">The dashboard cannot reach the NeuroRoute API, so it cannot route anything. '
+            'Start the API in a second terminal (repo root), then reload this page.</p></div>')
+    ui.mono_block(START_COMMAND)
+    st.html(f'<div class="nr-caption">{ui.esc(message)}</div>')
+
+
+def _input_area(health: dict) -> None:
+    ss = _ss()
+    with st.container(key="nr_input"):
+        st.text_area("Request", key="prompt", placeholder="Ask anything…", label_visibility="collapsed",
+                     height=104)
+    with st.container(key="nr_controls", horizontal=True, vertical_alignment="center", gap="small"):
+        if ss.image:
+            st.image(ss.image["bytes"], width=44)
+            st.button("× Remove image", key="rm_image", type="tertiary", on_click=_remove_image)
+        else:
+            with st.popover("+ Image"):
+                key = f"uploader_{ss.uploader_n}"
+                st.file_uploader("Image (PNG, JPG, WEBP, GIF · max 3 MB)", type=IMAGE_TYPES, key=key,
+                                 on_change=_uploaded, args=(key,))
+        with st.popover("Settings"):
+            presets = health.get("budget_presets") or ["normal"]
+            st.segmented_control("Budget preset", presets, key="preset", required=True)
+            st.slider("Confidence threshold", 0.30, 0.95, step=0.05, key="threshold", format="%.2f")
+            th = health.get("confidence_thresholds") or {}
+            st.html(f'<div class="nr-caption">THRESHOLD {float(ss.threshold):.2f} · CONFIG DEFAULT '
+                    f'{th.get("default", "?")}, HIGH-RISK {th.get("high_risk", "?")} (USED WHEN UNCHANGED)</div>')
+        st.space("stretch")
+        st.button("Compare with fixed pipeline", key="go_compare", on_click=_submit, args=(True, health))
+        st.button("Route →", key="go_route", type="primary", on_click=_submit, args=(False, health))
+    if ss.hint:
+        ui.hint(ss.hint)
+    default_preset = health.get("default_budget_preset", "normal")
+    with st.container(key="nr_chips", horizontal=True, vertical_alignment="center", gap="small"):
+        st.html('<span class="nr-label accent">Try →</span>', width="content")
+        for i, sc in enumerate(scenarios()):
+            st.button(sc["name"].upper(), key=f"chip_{i}", on_click=_pick_scenario, args=(sc, default_preset))
+
+
+def _run_pending(client: Any) -> None:
+    ss = _ss()
+    pend = ss.pending
+    if not pend:
+        return
+    ss.pending = None
+    ss.last_pending = pend
+    slot = st.empty()
+    slot.html(ui.routing_line("Routing"))
+    try:
+        res = vm.normalize(client.route(pend["payload"]))
+        res["input_text"] = pend["text"]
+        ss.result, ss.result_req = res, pend
+        ss.baseline, ss.baseline_error = None, None
+        ss.pending_baseline = bool(pend.get("compare"))
+    except ApiError as exc:
+        ss.error = {"kind": exc.kind, "message": exc.message}
+    finally:
+        slot.empty()
+
+
+def _error_block() -> None:
+    err = _ss().error
+    if not err:
+        return
+    title = {"offline": "API OFFLINE", "timeout": "REQUEST TIMED OUT"}.get(err["kind"], "REQUEST FAILED")
+    st.html(f'<div class="nr-errhead">■ {title}</div><p class="nr-body">The request did not complete. The previous '
+            'result (if any) is kept below.</p>')
+    ui.mono_block(err["message"])
+    st.button("Try again", key="retry", on_click=_retry)
+
+
+# ---------------------------------------------------------------- result chapters
+
+def _mime(data: bytes) -> str:
+    if data[:4] == bytes([0x89, 0x50, 0x4E, 0x47]):
+        return "image/png"
+    if data[:3] == bytes([0xFF, 0xD8, 0xFF]):
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:4] == b"GIF8":
+        return "image/gif"
+    return "application/octet-stream"
+
+
+def _request_section(res: dict, req: dict | None) -> None:
+    ui.section(1, "Request", "", first=True)
+    tv = vm.title_view(res.get("input_text") or "")
+    img = (req or {}).get("image")
+    pic = ""
+    if img:
+        b64 = base64.b64encode(img["bytes"]).decode("ascii")
+        pic = f'<img src="data:{_mime(img["bytes"])};base64,{b64}" alt="attached image">'
+    st.html(f'<div class="nr-req"><h2 class="nr-title{" italic" if tv["question"] else ""}">'
+            f'{ui.esc(tv["text"] or "(image only)")}</h2>{pic}</div>')
+    ev = vm.final_evaluation(res)
+    cx = res.get("complexity") or {}
+    a_type, _ = vm.answer_model(res)
+    meters = {"COMPLEXITY": {"value": cx.get("score"), "color": TIER_COLOR.get(vm.TIER.get(a_type, ""), "accent")},
+              "CONFIDENCE": {"value": res.get("confidence"), "tick": (ev or {}).get("threshold"),
+                             "color": "c-warn" if res.get("low_confidence") else "c-ok"}}
+    metrics = vm.metric_strip(res)
+    for m in metrics:
+        if m["label"] == "CONFIDENCE" and res.get("low_confidence"):
+            m["tone"] = "warn"
+        if m["label"] == "ESCALATIONS" and res.get("escalation_count"):
+            m["tone"] = "warn"
+    ui.metric_strip(metrics, meters)
+
+
+def _pathway_section(res: dict, models: dict) -> None:
+    ui.section(2, "Pathway", vm.pathway_headline(res))
+    doc, height = build_pathway(res, models, ui.current_theme())
+    st.iframe(doc, height=height)      # fixed height computed from the layout: never clipped, never a gap
+
+
+def _answer_section(res: dict) -> None:
+    a_type, a_model = vm.answer_model(res)
+    av = vm.answer_view(res)
+    ui.section(3, "Answer", {"lead": "Answered by ", "emph": a_model or "-", "tail": ""})
+    tier = vm.TIER.get(a_type, "tool")
+    key = "nr_answer_card_warn" if av["warning"] else f"nr_answer_card_{tier if tier in TIER_COLOR else 'small'}"
+    with st.container(key=key):
+        pills = [f'<span class="nr-pill">{_swatch(tier)}{ui.esc(vm.TIER_LABEL.get(a_type, a_type or "model"))}</span>']
+        if a_model:
+            pills.append(f'<span class="nr-pill quiet">{ui.esc(a_model)}</span>')
+        if res.get("escalation_count"):
+            pills.append('<span class="nr-pill warn">after 1 escalation</span>')
+        if av["mock"]:
+            pills.append('<span class="nr-pill warn">MOCK OUTPUT</span>')
+        head = '<div class="nr-anshead">' + "".join(pills) + "</div>"
+        if av["warning"]:
+            head += f'<div class="nr-warn">▲ {ui.esc(av["warning"])}</div>'
+        st.html(head)
+        st.markdown(av["text"] or "_No answer text was returned._")
+        if av["tools"]:
+            st.html('<div class="nr-tools">' + "".join(f'<div class="nr-tool">{ui.esc(t)}</div>' for t in av["tools"])
+                    + "</div>")
+
+
+def _why_section(res: dict, models: dict) -> None:
+    cards = vm.why_cards(res, models)
+    if not cards:
+        return
+    ui.section(4, "Why this path", {"lead": "Why it took ", "emph": "this path", "tail": ""})
+    out = []
+    for i, c in enumerate(cards):
+        tone = TIER_COLOR.get(c["tone"], "accent")
+        body = f'<p>{ui.esc(c["text"])}</p>' if c["text"] else ""
+        for it in c["items"]:
+            rule = f'<div class="rule"><span>RULE · </span>{ui.esc(it["rule"])}</div>' if it.get("rule") else ""
+            body += f'<div class="item"><div class="t">{ui.esc(it["title"])}</div><p>{ui.esc(it["text"])}</p>{rule}</div>'
+        rule = f'<div class="rule"><span>RULE · </span>{ui.esc(c["rule"])}</div>' if c.get("rule") else ""
+        sub = f'<div class="sub">{ui.esc(c["sub"])}</div>' if c.get("sub") else ""
+        out.append(f'<div class="nr-card" style="--tone:var(--{tone});animation-delay:{i * 90}ms">'
+                   f'<div class="stripe"></div><div class="in"><div class="kk"><b></b>{ui.esc(c["kicker"])}</div>'
+                   f'<h3>{ui.esc(c["headline"])}</h3>{sub}{body}{rule}</div></div>')
+    st.html('<div class="nr-cards">' + "".join(out) + "</div>")
+
+
+def _confidence_section(res: dict) -> None:
+    cv = vm.confidence_view(res)
+    if not cv:
+        return
+    ui.section(5, "Confidence", vm.confidence_headline(cv))
+    score, thr = cv["score"] or 0.0, cv["threshold"] or 0.0
+    ring_col = "var(--c-ok)" if cv["accepted"] else "var(--c-warn)"
+    verdict = ('<span class="nr-pill ok">ACCEPTED</span>' if cv["accepted"]
+               else '<span class="nr-pill warn">NOT ACCEPTED</span>')
+    ring = (f'<div class="nr-ringbox"><div class="nr-ring"><div class="donut" style="--p:{score:.4f};--rc:{ring_col}">'
+            f'</div><b class="tick" style="transform:rotate({thr * 360:.1f}deg)" title="threshold {thr:.2f}"></b>'
+            f'<div class="mid"><span class="score"{ui.count_attrs(score, 2)}>{score:.2f}</span>'
+            f'<span class="of">THRESHOLD {thr:.2f}</span></div></div>{verdict}</div>')
+    rows = []
+    for e in cv["earlier"]:
+        rows.append(f'<div class="nr-earlier"><b>FIRST ATTEMPT · {e["score"]:.2f}</b> · {ui.esc(e["reason"])}</div>')
+    for i, s in enumerate(cv["signals"]):
+        v = s["value"] or 0.0
+        failed = s["passed"] is False
+        flag = ""
+        if failed:
+            flag = f'<span class="flag">{"BLOCKING · " if s["blocking"] else ""}FAILED</span>'
+        rows.append(f'<div class="nr-sig{" fail" if failed else ""}" style="animation-delay:{i * 50}ms">'
+                    f'<span class="nm">{ui.esc(s["name"])}{flag}</span>'
+                    f'<div class="track"><i class="nr-grow" style="width:{v * 100:.1f}%;animation-delay:{i * 50}ms"></i></div>'
+                    f'<span class="v">{v:.2f} <small>× {s["weight"]:g}</small></span>'
+                    f'<span class="dt">{ui.esc(s["detail"])}</span></div>')
+    na = ""
+    if cv["not_applicable"]:
+        na = ('<div class="nr-na"><span class="lbl">NOT APPLICABLE HERE ·</span>'
+              + "".join(f'<span class="nr-pill quiet">{ui.esc(n)}</span>' for n in cv["not_applicable"]) + "</div>")
+    st.html(f'<div class="nr-conf">{ring}<div><div class="nr-sigs">{"".join(rows)}</div>{na}'
+            f'<p class="nr-note" style="margin:18px 0 0 0">Heuristic confidence, not a calibrated probability.</p>'
+            f'<div class="nr-caption" style="margin-top:4px">{ui.esc(cv["reason"])}</div></div></div>'
+            + ui.COUNT_UP_JS, unsafe_allow_javascript=True)
+
+
+def _model_chips(r: dict) -> str:
+    seen, chips = set(), []
+    for x in r.get("node_results") or []:
+        if x["status"] == "executed" and x.get("model"):
+            name = vm.short_model(x["model"])
+            if (name, x["type"]) in seen:
+                continue
+            seen.add((name, x["type"]))
+            chips.append(f'<span class="nr-pill">{_swatch(vm.TIER.get(x["type"], "tool"))}{ui.esc(name)}'
+                         f'<span style="opacity:.6">{ui.esc(x["type"])}</span></span>')
+    return "".join(chips) or '<span class="nr-pill quiet">no model</span>'
+
+
+def _contender(r: dict, us: bool) -> str:
+    m = r.get("metrics") or {}
+    who = 'Neuro<em>Route</em>' if us else "Fixed pipeline"
+    how = (f"adaptive · {((r.get('plan') or {}).get('budget') or {}).get('preset', '?')} budget" if us
+           else "always retrieve → strong model")
+    return (f'<div class="nr-contender{" us" if us else ""}"><div class="who">{who}</div>'
+            f'<div class="how">{ui.esc(how)}</div><div class="chips">{_model_chips(r)}</div><div class="big">'
+            f'<div><span>LATENCY</span><strong>{ui.esc(vm.fmt_ms(m.get("total_latency_ms")))}</strong></div>'
+            f'<div><span>EST. COST</span><strong>{ui.esc(vm.fmt_usd(m.get("estimated_cost_usd")))}</strong></div>'
+            f'<div><span>MODEL CALLS</span><strong>{ui.esc(vm.fmt_int(m.get("model_calls")))}</strong></div>'
+            f'</div></div>')
+
+
+def _compare_section(res: dict, client: Any) -> None:
+    ss = _ss()
+    if not (ss.baseline or ss.pending_baseline or ss.baseline_error):
+        st.html('<div style="margin-top:44px"></div>')
+        st.button("Compare with fixed pipeline", key="go_compare_under", on_click=_ask_baseline)
+        return
+    if ss.pending_baseline:
+        ss.pending_baseline = False
+        slot = st.empty()
+        slot.html(ui.routing_line("Running the fixed pipeline (retrieve → strong model)"))
+        try:
+            payload = dict((ss.result_req or {}).get("payload") or {"text": res.get("input_text", "")})
+            payload.pop("confidence_threshold", None)
+            payload.pop("budget_preset", None)       # the fixed pipeline runs on the default budget
+            ss.baseline = vm.normalize(client.baseline(payload, "baseline_strong"))
+        except ApiError as exc:
+            ss.baseline_error = {"kind": exc.kind, "message": exc.message}
+        finally:
+            slot.empty()
+    if ss.baseline_error and not ss.baseline:
+        ui.section(6, "Versus the fixed pipeline", {"lead": "", "emph": "The fixed pipeline failed", "tail": ""})
+        ui.mono_block(ss.baseline_error["message"])
+        st.button("Try again", key="retry_baseline", on_click=_ask_baseline)
+        return
+    base = ss.baseline
+    ui.section(6, "Versus the fixed pipeline", vm.compare_headline(res, base))
+    rows = []
+    for i, r in enumerate(vm.compare_rows(res, base)):
+        cls = "nr-delta better" if r["better"] else "nr-delta"
+        rows.append(f'<div class="nr-row"><span class="lbl">{r["label"]}</span><div class="bars">'
+                    f'<div class="b us"><span class="who">NR</span><div class="tr"><i class="nr-grow" '
+                    f'style="width:{r["a_frac"] * 100:.1f}%;animation-delay:{i * 70}ms"></i></div>'
+                    f'<span class="num">{ui.esc(r["a_text"])}</span></div>'
+                    f'<div class="b them"><span class="who">FIXED</span><div class="tr"><i class="nr-grow" '
+                    f'style="width:{r["b_frac"] * 100:.1f}%;animation-delay:{i * 70 + 40}ms"></i></div>'
+                    f'<span class="num">{ui.esc(r["b_text"])}</span></div></div>'
+                    f'<span class="{cls}">{ui.esc(r["delta"])}</span></div>')
+    st.html(f'<div class="nr-vs">{_contender(res, True)}{_contender(base, False)}</div>'
+            f'<div class="nr-cmp">{"".join(rows)}</div>'
+            '<div class="nr-caption">Fixed pipeline = always retrieve → strong model, default budget. '
+            'Green = NeuroRoute lower; outlined = same or higher. Cost = estimated cost at reference prices.</div>')
+    with st.container(key="nr_compare_answers"):
+        st.html('<div class="nr-label" style="margin:26px 0 10px 0">The two answers, side by side</div>')
+        c1, c2 = st.columns(2, gap="medium")
+        for col, label, r, k in ((c1, "NEUROROUTE", res, "us"), (c2, "FIXED PIPELINE", base, "them")):
+            with col, st.container(key=f"nr_cmp_ans_{k}"):
+                st.html(f'<div class="nr-anshead"><span class="nr-pill">{label}</span></div>')
+                st.markdown(vm.CITATION.sub(lambda m: f"`[{m.group(1)}]`", r.get("final_answer") or "_No answer._"))
+
+
+def _details_section(res: dict) -> None:
+    ui.section(7, "Node details", {"lead": "Every node, ", "emph": "every token", "tail": ""})
+    rows = vm.node_rows(res)
+    num = {"tokens in", "tokens out", "latency ms", "est. cost $"}
+    head = "".join(f'<th class="{"num" if c in num else ""}">{ui.esc(c)}</th>' for c in rows[0]) if rows else ""
+    body = []
+    for r in rows:
+        cells = []
+        for c, v in r.items():
+            if c == "type":
+                cells.append(f'<td>{_swatch(vm.TIER.get(v, "tool"))}{ui.esc(v)}</td>')
+            elif c == "status":
+                cells.append(f'<td><span class="nr-st {ui.esc(v)}">{ui.esc(v)}</span></td>')
+            elif c == "est. cost $":
+                cells.append(f'<td class="num">{v:.6f}</td>')
+            elif c == "latency ms":
+                cells.append(f'<td class="num">{v:,.1f}</td>')
+            elif c in num:
+                cells.append(f'<td class="num">{v:,}</td>')
+            else:
+                cells.append(f'<td>{ui.esc(v)}</td>')
+        body.append(f'<tr class="{"esc" if r["plan"] == "escalation" else ""}">' + "".join(cells) + "</tr>")
+    st.html(f'<div class="nr-tablewrap"><table class="nr-table"><thead><tr>{head}</tr></thead>'
+            f'<tbody>{"".join(body)}</tbody></table></div>')
+    st.html('<div style="height:14px"></div>')
+    with st.expander("Raw plan JSON"):
+        plans = {"plan": res.get("plan") or {}}
+        if res.get("amended_plan"):
+            plans["amended_plan (escalation)"] = res["amended_plan"]
+        st.html(f'<pre class="nr-json">{ui.esc(json.dumps(plans, indent=2, ensure_ascii=False))}</pre>')
+
+
+def render_result(res: dict, models: dict, req: dict | None = None, client: Any = None) -> None:
+    """Chapters 01-07. Reused by the Traces view (client=None hides the compare chapter)."""
+    _request_section(res, req)
+    _pathway_section(res, models)
+    _answer_section(res)
+    _why_section(res, models)
+    _confidence_section(res)
+    if client is not None:
+        _compare_section(res, client)
+    _details_section(res)
+
+
+# ---------------------------------------------------------------- page
+
+def render(ctx: dict[str, Any]) -> None:
+    health, client = ctx.get("health"), ctx["client"]
+    _init_state(health)
+    ss = _ss()
+    if ss.result is None and ss.pending is None:
+        _hero()
+    if health is None:
+        _offline(ctx.get("health_error") or "")
+    else:
+        st.html('<div style="margin-top:30px"></div>')
+        _input_area(health)
+        _run_pending(client)
+        _error_block()
+    if ss.result:
+        render_result(ss.result, ctx.get("models") or {}, ss.result_req, client if health else None)

@@ -5,6 +5,7 @@
   POST /route                   adaptive routing: answer + plan + node results + metrics + trace id
   POST /baseline?mode=...       fixed pipeline (baseline_strong | baseline_small)
   GET  /traces?limit=20         newest traces first
+  GET  /traces/{request_id}     one recorded trace (dashboard: benchmark case -> its pathway)
 
 Start (PowerShell, repo root):
   .\\.venv\\Scripts\\python.exe -m uvicorn neuroroute.api.main:app --port 8000
@@ -113,6 +114,8 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
                           "relevance_threshold": settings.app.retrieval.relevance_threshold},
             "budget_presets": sorted(settings.app.budgets),
             "default_budget_preset": settings.default_budget_preset,
+            # heuristic confidence thresholds from config/confidence.yaml (dashboard settings slider default)
+            "confidence_thresholds": dict(settings.app.confidence.threshold),
         })
 
     @app.post("/plan")
@@ -135,6 +138,13 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
     @app.get("/traces")
     def traces(limit: int = Query(20, ge=1, le=200)) -> JSONResponse:
         return _json({"traces": tracer.recent(limit)})
+
+    @app.get("/traces/{request_id}")
+    def trace(request_id: str) -> JSONResponse:
+        rec = tracer.find(request_id)
+        if rec is None:
+            return _json({"error": "not_found", "detail": f"no trace with request_id {request_id!r}"}, 404)
+        return _json({"trace": rec})
 
     return app
 

@@ -9,7 +9,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P3 Retrieval, calculator, vision + test images
 - [x] P4 Confidence, verifier, escalation, budget termination, demo scenarios
 - [x] P5 Baselines, 44-case dataset, graders, benchmark runner, charts, full real run, hand audit (10/10)
-- [ ] P6 Streamlit dashboard
+- [x] P6 Streamlit dashboard: Route (animated pathway), Benchmark (results files), Traces; day/night; 444 tests
 - [ ] P7 Hardening, README, demo script, final benchmark
 
 ## Log
@@ -355,3 +355,41 @@ Audit tool: `audit_sample.py --include CASE:mode` forces borderline rows into th
 paid leave", no mention of the statutory minimum) is correctly graded WRONG. P5 is complete.
 
 **Next:** P6 (Streamlit dashboard) in a new session, after the user pastes the P6 prompt.
+
+### P6 — Dashboard (2026-12-03)
+Streamlit dashboard over the FastAPI API (`dashboard/`). No new Python packages (streamlit, altair, pandas, httpx,
+pyyaml were already installed); fonts are local woff2 with their OFL licences; no CDN.
+
+**What works**
+- **Route view:** hero with an animated network card, input with + IMAGE / SETTINGS popovers, the 7 demo chips
+  (read from `scripts/demo_scenarios.py`), then chapters 01 Request (metric cards), 02 Pathway (vertical graph in one
+  iframe: stage pills, the plan's nodes in tier colours, escalation lane, a terminal that types the real trace, a node
+  inspector, particles along the path that ran; fixed iframe height, so no clipping or empty gap), 03 Answer,
+  04 Why this path (3 cards), 05 Confidence (ring + signals, "heuristic confidence, not a calibrated probability"),
+  06 Versus the fixed pipeline (on demand), 07 Node details (always-visible table + raw plan JSON).
+- **Benchmark view:** reads `results/<run>/` files; picker defaults to the newest REAL run (mock runs listed, labelled
+  MOCK, never the default, banner when opened). Lead sentence built from summary.json (says plainly when NeuroRoute is
+  worse), 6 metric cards with the fixed-pipeline value under each, 4 Altair charts in the design system with data-written
+  takeaway headlines (accuracy vs cost with the hollow oracle point, latency distribution, cost by category,
+  escalation outcomes), per-category table, per-case table with filters (mode, category, correct/incorrect, escalated),
+  each mode's answer side by side and [ OPEN PATHWAY ] = the recorded trace replayed in the same pathway component.
+  Footnotes: reference-price note (5 of 5 prices still TODO-VERIFY), free tier ($0 billed), LLM-judge rows and the
+  hand audit result read from AUDIT.md.
+- **Traces view:** the last 50 traces (time, request, complexity, nodes, latency, cost, confidence, mode, MOCK/ESC/IMG
+  tags), search box, opening one renders the Route chapters (no live compare). Works as the offline demo fallback when
+  the model provider is rate-limited.
+- **Night mode** (button in the top bar, kept in `?theme=dark`), animated logo, reduced-motion support.
+- **API addition (read-only, tested):** `GET /traces/{request_id}` (+ `TraceLogger.find`) so a benchmark case can open
+  its recorded trace; `/health` returns `confidence_thresholds` (slider default). Engine unchanged.
+- Tests: 444 pass (mock, no network): layout, replay, deltas incl. zero/negative, lead sentence better/worse/tied,
+  escalation outcomes (incl. resumed rows), filters, footnotes, trace search, AppTest smoke tests for all three views,
+  offline state, mock banners, a guard that the theme CSS survives Streamlit's HTML sanitiser.
+- Checked in a headless browser at 1920x1080 and 1366x768, day and night, mock API: all demo scenarios + a compare,
+  the Benchmark view against `results/full-1`, 3 traces opened; no horizontal scroll, no clipped iframe. 0 real calls.
+
+**What doesn't / notes**
+- Mock traces from dashboard testing are in `data/traces/` (git-ignored, marked mock in the Traces list).
+- Altair chart axis labels come from Vega (canvas); hover tooltips are styled, but charts are not keyboard-navigable.
+- Real-mode dashboard run not done in this phase (would cost free-tier calls; planned for the P7 demo rehearsal).
+
+**Next:** P7 (hardening, README, demo script, final benchmark) in a new session, after the user pastes the P7 prompt.

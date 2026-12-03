@@ -1,0 +1,70 @@
+"""All HTTP calls from the dashboard to the NeuroRoute API (httpx). The dashboard never imports the engine.
+
+Errors become ApiError with a kind the UI can design for:
+  offline  - nothing listening at the API URL
+  timeout  - the API did not answer in time
+  http     - the API answered with an error status (its JSON detail is kept)
+"""
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import httpx
+
+DEFAULT_URL = "http://127.0.0.1:8000"
+START_COMMAND = r".\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000"
+
+
+class ApiError(Exception):
+    def __init__(self, kind: str, message: str, status: int | None = None):
+        super().__init__(message)
+        self.kind, self.message, self.status = kind, message, status
+
+
+class ApiClient:
+    def __init__(self, base_url: str | None = None, *, health_timeout: float = 2.0, route_timeout: float = 150.0):
+        self.base_url = (base_url or os.environ.get("NEUROROUTE_API_URL") or DEFAULT_URL).rstrip("/")
+        self.health_timeout, self.route_timeout = health_timeout, route_timeout
+
+    def _request(self, method: str, path: str, timeout: float, **kw: Any) -> dict[str, Any]:
+        url = self.base_url + path
+        try:
+            r = httpx.request(method, url, timeout=timeout, **kw)
+        except httpx.ConnectError:
+            raise ApiError("offline", f"No API is answering at {self.base_url}.") from None
+        except httpx.TimeoutException:
+            raise ApiError("timeout", f"The API did not answer within {timeout:.0f} s ({path}).") from None
+        except httpx.HTTPError as exc:
+            raise ApiError("offline", f"Could not reach the API at {self.base_url}: {type(exc).__name__}.") from None
+        try:
+            body = r.json()
+        except ValueError:
+            body = {"detail": r.text[:500]}
+        if r.status_code >= 400:
+            detail = body.get("detail") if isinstance(body, dict) else body
+            if isinstance(detail, list):    # FastAPI validation errors
+                detail = "; ".join(str(d.get("msg", d)) for d in detail)
+            raise ApiError("http", f"HTTP {r.status_code}: {detail}", status=r.status_code)
+        return body
+
+    def health(self) -> dict[str, Any]:
+        return self._request("GET", "/health", self.health_timeout)
+
+    def route(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/route", self.route_timeout, json=payload)
+
+    def baseline(self, payload: dict[str, Any], mode: str = "baseline_strong") -> dict[str, Any]:
+        return self._request("POST", "/baseline", self.route_timeout, params={"mode": mode}, json=payload)
+
+    def traces(self, limit: int = 50) -> list[dict[str, Any]]:
+        return self._request("GET", "/traces", 10.0, params={"limit": limit}).get("traces", [])
+
+    def trace(self, request_id: str) -> dict[str, Any]:
+        """One recorded trace (raises ApiError kind=http, status 404, if there is none)."""
+        return self._request("GET", f"/traces/{request_id}", 10.0)["trace"]
+
+
+def get_client() -> ApiClient:
+    """Factory (tests replace it with a fake client)."""
+    return ApiClient()

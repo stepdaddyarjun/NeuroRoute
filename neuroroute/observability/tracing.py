@@ -52,3 +52,21 @@ class TraceLogger:
                 if len(out) >= limit:
                     return out
         return out
+
+    def find(self, request_id: str) -> dict | None:
+        """One trace by request id (newest day file first), or None. Read-only."""
+        if not self.dir.exists() or not request_id:
+            return None
+        needle = json.dumps(request_id)            # the id as it appears in the JSON line
+        for path in sorted(self.dir.glob("*.jsonl"), reverse=True):
+            with open(path, encoding="utf-8") as fh:
+                for ln in fh:
+                    if needle not in ln:
+                        continue
+                    try:
+                        rec = json.loads(ln)
+                    except json.JSONDecodeError:
+                        continue
+                    if rec.get("request_id") == request_id:
+                        return rec
+        return None

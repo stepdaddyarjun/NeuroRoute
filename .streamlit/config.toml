@@ -1,0 +1,33 @@
+# NeuroRoute dashboard (P6). Base colours = the light palette in dashboard/components/brand.py; night mode and
+# every custom colour are applied by the app's own CSS. Fonts are inlined by the app.
+[theme]
+base = "light"
+primaryColor = "#2D5BFF"
+backgroundColor = "#EDEBE6"
+secondaryBackgroundColor = "#F8F7F3"
+textColor = "#0A0A0A"
+redColor = "#D92D20"
+orangeColor = "#F2711C"
+greenColor = "#0E9F5A"
+linkColor = "#2D5BFF"
+borderColor = "#0A0A0A"
+dataframeBorderColor = "#C9C4BA"
+dataframeHeaderBackgroundColor = "#E2DFD8"
+codeBackgroundColor = "#F8F7F3"
+font = "'Newsreader', Georgia, serif"
+headingFont = "'Instrument Serif', Georgia, serif"
+codeFont = "'JetBrains Mono', ui-monospace, Menlo, monospace"
+baseRadius = "0px"
+buttonRadius = "0px"
+showWidgetBorder = true
+
+[client]
+toolbarMode = "minimal"
+showSidebarNavigation = false
+showErrorDetails = "none"
+
+[server]
+maxUploadSize = 3   # MB; the API rejects images over 3 MB (config/settings.yaml max_image_bytes)
+
+[browser]
+gatherUsageStats = false
