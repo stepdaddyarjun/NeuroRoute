@@ -11,6 +11,11 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P5 Baselines, 44-case dataset, graders, benchmark runner, charts, full real run, hand audit (10/10)
 - [x] P6 Streamlit dashboard: Route (animated pathway), Benchmark (results files), Traces; day/night; 444 tests
 - [x] P7 Hardening: 15 real pathway checks, 2 bugs fixed + 6 regression tests, DoD 12/12, README, DEMO.md, fresh-clone check; 450 tests
+- [x] P8 Real prices + cost-ordered ladder with reasoning effort + baseline_medium; full-1 repriced (adaptive 4.6% MORE than strong); 471 tests
+- [ ] P9 Frozen held-out cases + pathway repair + fast paths
+- [ ] P10 Routing memory (self-optimization from its own traces, no labels)
+- [ ] P11 Learning curve, confidence quality, router overhead, dev/held-out split
+- [ ] P12 Final results write-up, dashboard touches, DEMO.md, SLIDES.md
 
 ## Log
 
@@ -483,3 +488,69 @@ not touched), so the clone's API failed to bind. Fixed in the README: a Troubles
   the README does not reference it.
 
 **Next:** submission (record the backup video, rehearse DEMO.md, make the repo public when ready).
+
+### P8 — Real prices, cost-ordered ladder, reasoning effort, baseline_medium (2026-12-05)
+Why: `config/pricing.yaml` had unverified placeholders. With Groq's real prices (https://console.groq.com/docs/models,
+checked 2026-12-04) the old MEDIUM tier (qwen3.8-27b, $0.80 / $4.00 per 1M) was the most expensive text model, so the
+ladder was not ordered by cost and the README's "13% cheaper" was not valid.
+
+**What works (471 tests pass, mock, no network; +21 new: `tests/test_p8_ladder.py` 18, dashboard viewmodel 3):**
+- `config/pricing.yaml`: gpt-oss-20b $0.17/$0.36, gpt-oss-120b $0.33/$0.71, qwen3.8-27b $0.80/$4.00, source URL +
+  "checked: 2026-12-04", TODO-VERIFY removed for these 3. No llama entries ("Contact Sales"). Still TODO-VERIFY (not
+  used by default): allam-2-7b, gemini-3-flash-preview, the default price.
+- Reasoning effort per role: `*_REASONING_EFFORT` (empty = not sent; a value outside none/default/low/medium/high is a
+  ConfigError naming the variable; a value the model family doesn't accept, e.g. `none` for gpt-oss, is reported by
+  `role_problems` before any real call). The adapter sends `reasoning_effort` only when set; gpt-oss calls get
+  `extra_body={"include_reasoning": false}`; Qwen `<think>` stripping kept.
+- Reasoning tokens from `usage.completion_tokens_details.reasoning_tokens` (null when not reported, never 0) in
+  LLMCallResult, NodeResult, Trace (sum), API metrics and benchmark rows. Cost stays billed tokens (`usage`).
+- New default ladder in `.env.example`, README and the test env: small gpt-oss-20b·low, medium gpt-oss-120b·low,
+  strong gpt-oss-120b·high, vision/verifier qwen3.8-27b·none. Roles are shown as "model · effort"
+  (`NodeResult.model_label`, `Trace.roles_invoked`, `/health` roles `label`, dashboard pathway/terminal/node table/
+  compare chips/benchmark side-by-side). Pricing lookup stays by model id. Strong `max_tokens` 2048 -> 4096;
+  truncation still flagged.
+- `baseline_medium` (retrieve -> llm_medium): schema enum, router, API `/baseline?mode=baseline_medium`, runner
+  (default modes now 4), metrics (`cost_reduction_pct_vs_baseline_strong` AND `_vs_baseline_medium`, avg reasoning
+  tokens), CSV, printed table, charts (4th colour), dashboard mode lists. Dashboard tables only show the modes a run has.
+- Every new run records the prices it used in `run.json` (`prices`, verified yes/no per model); the dashboard footnote
+  reads them. Runs without that record (full-1) say "predates the verified prices; costs use the placeholder prices".
+- `scripts/reprice_run.py` + `neuroroute/benchmark/reprice.py`: recompute a run's costs from recorded tokens, per node
+  from the saved traces (rows that used two models are priced exactly), never touching the source; rows that can't be
+  priced exactly are listed and left out (never guessed).
+- Smoke test: sends each role's effort and configured output limit; text roles get "What is 17 * 23?" (so effort
+  shows up as reasoning tokens); columns effort, reasoning (n/a when not reported), TRUNCATED.
+
+**Repriced v1 (`results/full-1-repriced/`, no new calls, $0):** 133 raw rows, 133 traces found, 132/132 ok rows
+repriced from per-node trace tokens, 0 rows missing. `results/full-1/` untouched (files still dated 2026-12-02).
+
+| mode | accuracy | avg est. cost (real prices) | vs strong | (old placeholder: avg / vs strong) |
+|---|---|---|---|---|
+| adaptive | 42/44 | $0.000494 | **−4.6%** (costs MORE) | $0.000187 / +13.0% |
+| baseline_strong | 41/44 | $0.000472 | 0% | $0.000215 / 0% |
+| baseline_small | 37/44 | $0.000366 | +22.5% | $0.000140 / +34.8% |
+| oracle (computed) | 43/44 | $0.000396 | +16.1% | $0.000149 / +30.7% |
+
+Why adaptive costs more at real prices: adaptive's text calls went 6x to qwen as MEDIUM ($0.0038) and 1x as verifier
+($0.0010); images ($0.0118 of adaptive's $0.0217 total) cost the same in every mode (all use qwen vision). The
+"13% cheaper" claim is withdrawn in README and DEMO.md. P8's ladder (medium = gpt-oss-120b·low) is not benchmarked yet.
+
+**Other changes (with reasons):**
+- `config/settings.yaml` budgets `tight` and `minimal`: `max_cost_usd` 0.0015 -> 0.004. Those presets limit model
+  calls; their cost cap was sized for the placeholder prices, and at the real qwen price the high-risk verifier no
+  longer fit (2 tests failed). The `normal` preset ($0.01) is unchanged.
+- Chart label placement (`neuroroute/benchmark/charts.py`): the repriced accuracy-vs-cost chart had two overlapping
+  labels; more candidate spots + a thin leader line for labels moved away from their dot. Checked by eye.
+- DEMO.md: only the benchmark lines were corrected (the 13% claim); the full rewrite is P12.
+
+**Doesn't / open:**
+- **Your local `.env` still has the OLD ladder** (I can't read or edit it). A mock check showed MEDIUM is still qwen
+  there. Update these lines by hand (see the end of this phase report / `.env.example`).
+- ~~Smoke test not run~~ **Run 2026-12-05 after the user updated `.env` (5 chat calls + 2 free model lists, $0): 5/5 OK.**
+  small 20b·low 774 ms out 19 (reasoning 9); medium 120b·low 1945 ms out 22 (12); strong 120b·high 2704 ms out 89 (79);
+  vision qwen·none "Red" (reasoning n/a); verifier qwen·none 391 (n/a). No truncation; all answers correct (391 / Red).
+- Planner pre-run token estimates (`planner.token_estimates`, strong 400 output tokens) don't account for high-effort
+  reasoning tokens yet: budget checks before a call underestimate strong. Measured usage is still exact. Candidate
+  for P9/P11 once real numbers with the new ladder exist.
+- No new benchmark with the P8 ladder (later phase).
+
+**Next:** P9 (frozen held-out cases + pathway repair + fast paths) after approval and the P9 prompt.

@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from neuroroute.adapters.base import ModelAdapter, build_messages
 from neuroroute.adapters.factory import create_adapter
-from neuroroute.core.config import Settings
+from neuroroute.core.config import Settings, model_label
 from neuroroute.core.pricing import PriceTable
 from neuroroute.core.redact import redact
 from neuroroute.core.schemas import (LLM_NODE_TYPES, CallStatus, Condition, ExecutionPlan, InputAnalysis, LLMTask,
@@ -57,6 +57,7 @@ class ExecutionResult(BaseModel):
     answer: str | None
     answer_node: str | None
     models_invoked: list[str]
+    roles_invoked: list[str] = Field(default_factory=list)   # model + effort labels (display)
     stopped_reason: str | None = None   # set when execution stopped early (budget / deadline)
     # data of every executed node (retrieval scores, calculator result, verdict, ...) for the confidence check.
     # The retrieved context text itself is left out (it is large and already summarised in node_results).
@@ -192,8 +193,11 @@ class Executor:
             messages = self._messages(node, analysis, outputs)
         result = adapter.complete(messages, max_tokens=node.params.get("max_tokens"))
         cost = budget.charge(result)
-        common = dict(node_id=node.id, type=node.type, model=result.model, input_tokens=result.input_tokens,
-                      output_tokens=result.output_tokens, latency_ms=result.latency_ms, cost_usd=round(cost, 8))
+        common = dict(node_id=node.id, type=node.type, model=result.model,
+                      model_label=model_label(result.model, result.reasoning_effort),
+                      reasoning_effort=result.reasoning_effort, input_tokens=result.input_tokens,
+                      output_tokens=result.output_tokens, reasoning_tokens=result.reasoning_tokens,
+                      latency_ms=result.latency_ms, cost_usd=round(cost, 8))
         if node.type == NodeType.verify and result.status == CallStatus.ok:
             v = parse_verdict(result.text)
             if v.verdict is None:
@@ -223,6 +227,7 @@ class Executor:
         outputs: dict[str, NodeOutput] = {}
         results: list[NodeResult] = []
         models: list[str] = []
+        labels: list[str] = []
         stopped: str | None = None
 
         for node_id in plan.order():
@@ -298,12 +303,14 @@ class Executor:
             outputs[node.id] = output
             if result.model and result.model not in models:
                 models.append(result.model)
+            if result.model_label and result.model_label not in labels:
+                labels.append(result.model_label)
 
         answer, answer_node = self._resolve_answer(plan, outputs)
         node_data = {nid: {k: v for k, v in out.data.items() if k != "context"}
                      for nid, out in outputs.items() if out.status == NodeStatus.executed}
         return ExecutionResult(plan_id=plan.plan_id, node_results=results, answer=answer, answer_node=answer_node,
-                               models_invoked=models, stopped_reason=stopped, node_data=node_data)
+                               models_invoked=models, roles_invoked=labels, stopped_reason=stopped, node_data=node_data)
 
     @staticmethod
     def _resolve_answer(plan: ExecutionPlan, outputs: dict[str, NodeOutput]) -> tuple[str | None, str | None]:

@@ -23,8 +23,8 @@ sys.path.insert(0, str(ROOT))
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--modes", nargs="+", default=["adaptive", "baseline_strong", "baseline_small"],
-                    choices=["adaptive", "baseline_strong", "baseline_small"])
+    modes = ["adaptive", "baseline_strong", "baseline_medium", "baseline_small"]
+    ap.add_argument("--modes", nargs="+", default=modes, choices=modes)
     ap.add_argument("--cases", type=Path, default=ROOT / "data" / "eval" / "cases.jsonl")
     ap.add_argument("--out", type=Path, help="run directory (default results/<timestamp>); reuse it to resume")
     ap.add_argument("--limit", type=int, help="only the first N cases (after --ids)")

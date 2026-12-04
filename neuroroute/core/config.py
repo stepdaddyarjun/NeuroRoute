@@ -74,14 +74,51 @@ class ProviderConfig(_Strict):
     api_key: SecretStr | None = None
 
 
+# Groq reasoning efforts (https://console.groq.com/docs/reasoning, checked 2026-12-04).
+REASONING_EFFORTS = ("none", "default", "low", "medium", "high")
+# Families with a narrower set. Any other model: the value is sent as is (the provider decides).
+EFFORTS_BY_FAMILY = {"gpt-oss": ("low", "medium", "high"),
+                     "qwen3": ("none", "default", "low", "medium", "high")}
+
+
+def is_gpt_oss(model: str) -> bool:
+    return "gpt-oss" in model.lower()
+
+
+def short_model_name(model: str) -> str:
+    """'mock:openai/gpt-oss-120b' -> 'gpt-oss-120b'."""
+    return model.removeprefix("mock:").rsplit("/", 1)[-1]
+
+
+def model_label(model: str, effort: str | None) -> str:
+    """Display name of a role: model + effort, e.g. 'gpt-oss-120b · high' (pricing stays by model id)."""
+    name = short_model_name(model)
+    return f"{name} · {effort}" if effort else name
+
+
 class RoleConfig(_Strict):
     role: ModelRole
     provider: str
     model: str
+    reasoning_effort: str | None = None   # *_REASONING_EFFORT; None/empty = not sent
 
     @property
     def env_prefix(self) -> str:
         return ROLE_ENV_PREFIX[self.role]
+
+    @property
+    def label(self) -> str:
+        return model_label(self.model, self.reasoning_effort)
+
+    def effort_problem(self) -> str | None:
+        e = self.reasoning_effort
+        if e is None:
+            return None
+        allowed = next((v for fam, v in EFFORTS_BY_FAMILY.items() if fam in self.model.lower()), REASONING_EFFORTS)
+        if e not in allowed:
+            return (f"{self.env_prefix}_REASONING_EFFORT={e!r} is not accepted for {self.model} "
+                    f"(use one of: {', '.join(allowed)}, or leave it empty)")
+        return None
 
 
 # ---------------------------------------------------------------- settings.yaml sections
@@ -211,6 +248,8 @@ class Settings(_Strict):
         if not rc.model or rc.model == UNSET_MODEL:
             problems.append(f"{rc.env_prefix}_MODEL is not set (still {UNSET_MODEL!r}). "
                             f"Run scripts/smoke_test_models.py, pick a model and set it in .env")
+        if (p := rc.effort_problem()) is not None:
+            problems.append(p)
         pc = self.providers[rc.provider]
         if pc.api_key is None:
             problems.append(f"Missing {pc.key_env} (needed because {rc.env_prefix}_PROVIDER={rc.provider}). "
@@ -232,6 +271,9 @@ class Settings(_Strict):
 
     def model_for(self, role: ModelRole) -> str:
         return self.roles[role].model
+
+    def label_for(self, role: ModelRole) -> str:
+        return self.roles[role].label
 
 
 def _truthy(value: str | None) -> bool:
@@ -283,10 +325,15 @@ def load_settings(env: Mapping[str, str] | None = None, *,
 
     roles: dict[ModelRole, RoleConfig] = {}
     for role, prefix in ROLE_ENV_PREFIX.items():
+        effort = (get(f"{prefix}_REASONING_EFFORT") or "").lower() or None
+        if effort is not None and effort not in REASONING_EFFORTS:
+            raise ConfigError(f"{prefix}_REASONING_EFFORT={effort!r} must be one of {', '.join(REASONING_EFFORTS)} "
+                              "or empty (not sent)")
         roles[role] = RoleConfig(
             role=role,
             provider=(get(f"{prefix}_PROVIDER") or "groq").lower(),
             model=get(f"{prefix}_MODEL") or UNSET_MODEL,
+            reasoning_effort=effort,
         )
 
     app = load_app_settings(settings_path)

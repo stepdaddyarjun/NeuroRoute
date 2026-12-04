@@ -86,6 +86,7 @@ class StoppingCondition(StrEnum):
 class Mode(StrEnum):
     adaptive = "adaptive"
     baseline_strong = "baseline_strong"
+    baseline_medium = "baseline_medium"   # P8: same fixed pipeline with MEDIUM_LLM
     baseline_small = "baseline_small"
 
 
@@ -117,7 +118,9 @@ class LLMCallResult(Strict):
     status: CallStatus
     text: str | None = None
     input_tokens: int = 0
-    output_tokens: int = 0
+    output_tokens: int = 0              # billed completion tokens (include hidden reasoning tokens)
+    reasoning_tokens: int | None = None  # usage.completion_tokens_details.reasoning_tokens; None = not reported
+    reasoning_effort: str | None = None  # what was sent (None = not sent)
     usage_reported: bool = False
     finish_reason: str | None = None   # from the API: "stop", "length", ...
     truncated: bool = False             # True when the answer hit max_tokens (finish_reason == "length")
@@ -410,8 +413,11 @@ class NodeResult(Strict):
     reason: str = ""
     output_summary: str = ""
     model: str | None = None
+    model_label: str | None = None        # P8: model + effort for display, e.g. "gpt-oss-120b · high"
+    reasoning_effort: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    reasoning_tokens: int | None = None   # None = the provider did not report it
     latency_ms: float = 0.0
     cost_usd: float = 0.0
     truncated: bool = False   # the model hit its output-token limit (answer is cut off)
@@ -491,9 +497,11 @@ class Trace(Strict):
     nodes_selected: list[str] = Field(default_factory=list)
     nodes_executed: list[str] = Field(default_factory=list)
     node_results: list[NodeResult] = Field(default_factory=list)
-    models_invoked: list[str] = Field(default_factory=list)
+    models_invoked: list[str] = Field(default_factory=list)       # model ids (pricing is looked up by id)
+    roles_invoked: list[str] = Field(default_factory=list)        # P8: model + effort labels, e.g. "gpt-oss-120b · high"
     input_tokens: int = 0
     output_tokens: int = 0
+    reasoning_tokens: int | None = None    # sum over calls that reported it; None = no call reported it
     total_latency_ms: float = 0.0
     estimated_cost_usd: float = 0.0        # at reference prices
     billed_cost_usd: float = 0.0           # 0 on free tiers

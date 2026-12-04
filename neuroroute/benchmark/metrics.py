@@ -19,7 +19,9 @@ from neuroroute.benchmark.runner import RUN_FILE, latest_rows, read_rows
 
 COST_LABEL = "estimated cost at reference prices"
 CATEGORIES = ["simple", "factual", "retrieval", "math", "vision", "complex"]
-MODE_ORDER = ["adaptive", "baseline_strong", "baseline_small"]
+MODE_ORDER = ["adaptive", "baseline_strong", "baseline_medium", "baseline_small"]
+# Cost reduction is reported against each of these fixed pipelines (when the run has it).
+COST_REFERENCES = ["baseline_strong", "baseline_medium"]
 
 
 def percentile(values: list[float], q: float) -> float | None:
@@ -62,6 +64,9 @@ def mode_metrics(rows: list[dict]) -> dict:
         "avg_output_tokens": _avg([r["output_tokens"] for r in rows]),
         "total_input_tokens": sum(r["input_tokens"] for r in rows),
         "total_output_tokens": sum(r["output_tokens"] for r in rows),
+        # included in output tokens (billed); None when no row reported it (older runs, mock)
+        "avg_reasoning_tokens": _avg([r["reasoning_tokens"] for r in rows if r.get("reasoning_tokens") is not None]),
+        "reasoning_tokens_reported_rows": sum(1 for r in rows if r.get("reasoning_tokens") is not None),
         "avg_estimated_cost_usd": _avg([r["estimated_cost_usd"] for r in rows]),
         "total_estimated_cost_usd": sum(r["estimated_cost_usd"] for r in rows),
         "total_billed_usd": sum(r.get("billed_cost_usd") or 0 for r in rows),
@@ -121,10 +126,11 @@ def summarize(out_dir: Path) -> dict:
         orc["picks"] = dict(picks)
         per_mode["oracle"] = orc
 
-    base = per_mode.get("baseline_strong", {}).get("avg_estimated_cost_usd")
-    for m in per_mode.values():
-        c = m.get("avg_estimated_cost_usd")
-        m["cost_reduction_pct_vs_baseline_strong"] = (100 * (base - c) / base) if (base and c is not None) else None
+    for ref in COST_REFERENCES:
+        base = per_mode.get(ref, {}).get("avg_estimated_cost_usd")
+        for m in per_mode.values():
+            c = m.get("avg_estimated_cost_usd")
+            m[f"cost_reduction_pct_vs_{ref}"] = (100 * (base - c) / base) if (base and c is not None) else None
 
     status_counts = Counter((r["mode"], r["status"]) for r in latest.values())
     return {
@@ -143,7 +149,8 @@ def summarize(out_dir: Path) -> dict:
 
 CSV_COLS = ["mode", "n", "accuracy", "graded", "ungraded", "llm_judge_rows", "avg_latency_ms", "p50_latency_ms",
             "p95_latency_ms", "avg_input_tokens", "avg_output_tokens", "avg_estimated_cost_usd",
-            "total_estimated_cost_usd", "cost_reduction_pct_vs_baseline_strong", "total_billed_usd", "avg_model_calls",
+            "total_estimated_cost_usd", "cost_reduction_pct_vs_baseline_strong", "cost_reduction_pct_vs_baseline_medium",
+            "total_billed_usd", "avg_model_calls", "avg_reasoning_tokens",
             "escalation_rate", "escalations", "unnecessary_escalations", "unnecessary_escalation_rate",
             "escalation_fixed_answer", "escalations_refused", "low_confidence_rate", "abstained", "truncated_rows",
             "verifier_supported", "verifier_unsupported", "verifier_unsure", "verifier_missing"]
@@ -172,10 +179,13 @@ def write_summary(out_dir: Path) -> dict:
 def format_table(s: dict) -> str:
     def f(v, spec):
         return "-" if v is None else format(v, spec)
+
+    def pct(v):
+        return "-" if v is None else f"{v:8.1f}%"
     lines = [f"run {s['run_id']}  mock={'yes' if s['mock'] else 'no'}  paired cases {s['paired_cases']}/"
              f"{s['total_cases']}  cost = {COST_LABEL}",
              f"{'mode':16s} {'acc':>6s} {'avg s':>6s} {'p50 s':>6s} {'p95 s':>6s} {'in tok':>7s} {'out tok':>7s} "
-             f"{'avg cost $':>11s} {'vs strong':>9s} {'esc':>5s} {'unnec':>5s}"]
+             f"{'avg cost $':>11s} {'vs strong':>9s} {'vs medium':>9s} {'esc':>5s} {'unnec':>5s}"]
     for mode, m in s["metrics"].items():
         lines.append(
             f"{mode:16s} {f(m['accuracy'] and 100 * m['accuracy'] if m['accuracy'] is not None else None, '5.1f'):>6s}"
@@ -184,7 +194,7 @@ def format_table(s: dict) -> str:
             f" {f(m['p95_latency_ms'] and m['p95_latency_ms'] / 1000, '6.2f'):>6s}"
             f" {f(m['avg_input_tokens'], '7.0f'):>7s} {f(m['avg_output_tokens'], '7.0f'):>7s}"
             f" {f(m['avg_estimated_cost_usd'], '11.6f'):>11s}"
-            f" {f(m.get('cost_reduction_pct_vs_baseline_strong'), '8.1f') + '%' if m.get('cost_reduction_pct_vs_baseline_strong') is not None else '-':>9s}"
+            f" {pct(m.get('cost_reduction_pct_vs_baseline_strong')):>9s} {pct(m.get('cost_reduction_pct_vs_baseline_medium')):>9s}"
             f" {f(m.get('escalation_rate') and 100 * m['escalation_rate'] if m.get('escalation_rate') is not None else None, '4.0f'):>5s}"
             f" {f(m.get('unnecessary_escalation_rate') and 100 * m['unnecessary_escalation_rate'] if m.get('unnecessary_escalation_rate') is not None else None, '4.0f'):>5s}")
     if s["excluded_cases"]:

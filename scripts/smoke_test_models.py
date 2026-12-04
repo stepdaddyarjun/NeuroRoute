@@ -8,8 +8,12 @@ Examples (PowerShell, repo root):
   .\\.venv\\Scripts\\python.exe scripts\\smoke_test_models.py --list-models groq
 
 Step 1 lists the model ids of every provider that has a key (GET /models, free).
-Step 2 sends one tiny chat call per role; VISION also gets a generated red-square image.
-Cost: each call uses roughly 20-1300 tokens. On free tiers that is $0.
+Step 2 sends one tiny chat call per role with the role's reasoning effort (*_REASONING_EFFORT) and its configured
+output limit (config/settings.yaml); text roles get a one-line arithmetic question (so the effort shows up as
+reasoning tokens), VISION gets a generated red-square image. The table shows effort, reasoning tokens (when the
+provider reports them) and whether the reply was cut off (TRUNCATED).
+Cost: 5 chat calls (one per role), each roughly 50-1500 tokens, plus 1 free model-list request per provider with a
+key. On free tiers that is $0.
 """
 from __future__ import annotations
 
@@ -53,9 +57,11 @@ def apply_overrides(settings: Settings, tries: list[str]) -> Settings:
         role = ModelRole(role_name.strip().lower())
         provider, colon, model = target.partition(":")
         if colon and provider in PROVIDER_SPECS:
-            roles[role] = RoleConfig(role=role, provider=provider, model=model)
+            roles[role] = RoleConfig(role=role, provider=provider, model=model,
+                                     reasoning_effort=roles[role].reasoning_effort)
         else:
-            roles[role] = RoleConfig(role=role, provider=roles[role].provider, model=target)
+            roles[role] = RoleConfig(role=role, provider=roles[role].provider, model=target,
+                                     reasoning_effort=roles[role].reasoning_effort)
     return settings.model_copy(update={"roles": roles})
 
 
@@ -109,6 +115,8 @@ def run(settings: Settings, roles: list[ModelRole]) -> int:
     print("\n=== Step 2: one tiny chat call per role (VISION gets a generated red-square image) ===")
     print("MODE:", "MOCK (no real calls; outputs start with [MOCK])" if settings.mock
           else f"REAL - up to {len(roles)} tiny API call(s) (free tier: $0); roles with config errors are skipped")
+    print("reasoning = reasoning tokens reported by the provider (part of 'out'; n/a = not reported). "
+          "TRUNCATED = the reply hit the output limit.")
     rows = []
     failures = 0
     for role in roles:
@@ -116,7 +124,8 @@ def run(settings: Settings, roles: list[ModelRole]) -> int:
         try:
             adapter = create_adapter(role, settings)
         except ConfigError as exc:
-            rows.append((role.value, rc.provider, rc.model, "CONFIG ERROR", "-", "-", str(exc)))
+            rows.append((role.value, rc.provider, rc.model, rc.reasoning_effort or "-", "CONFIG ERROR", "-", "-", "-",
+                         str(exc)))
             failures += 1
             continue
         if role == ModelRole.vision:
@@ -124,20 +133,25 @@ def run(settings: Settings, roles: list[ModelRole]) -> int:
                                   image_data_url=red_square_data_url())
             expect = "red"
         else:
-            msgs = build_messages("Reply with exactly the word: OK")
-            expect = "ok"
-        res = adapter.complete(msgs, max_tokens=200, temperature=0)
+            msgs = build_messages("What is 17 * 23? Reply with just the number.")
+            expect = "391"
+        # the role's own output limit (max_tokens=None), so a high effort is tested with the limit it really gets
+        res = adapter.complete(msgs, temperature=0)
         if res.status == CallStatus.ok and res.text:
             verdict = "OK" if expect in res.text.lower() else "OK (unexpected reply)"
+            if res.truncated:
+                verdict += " TRUNCATED"
             detail = res.text.replace("\n", " ")[:60]
         else:
-            verdict = "FAIL"
+            verdict = "FAIL" + (" TRUNCATED" if res.truncated else "")
             failures += 1
-            detail = (res.error or "empty reply")[:160]
-        rows.append((role.value, rc.provider, adapter.model, verdict, f"{res.latency_ms:.0f}",
-                     f"{res.input_tokens}/{res.output_tokens}", detail))
+            detail = (res.error or ("empty reply (cut off at the output limit)" if res.truncated
+                                    else "empty reply"))[:160]
+        rows.append((role.value, rc.provider, adapter.model, res.reasoning_effort or "-", verdict,
+                     f"{res.latency_ms:.0f}", f"{res.input_tokens}/{res.output_tokens}",
+                     "n/a" if res.reasoning_tokens is None else str(res.reasoning_tokens), detail))
 
-    headers = ("role", "provider", "model", "status", "ms", "tok in/out", "reply / error")
+    headers = ("role", "provider", "model", "effort", "status", "ms", "tok in/out", "reasoning", "reply / error")
     widths = [max(len(str(r[i])) for r in [headers, *rows]) for i in range(len(headers) - 1)]
     for r in [headers, *rows]:
         print("  ".join(str(c).ljust(w) for c, w in zip(r, widths)) + "  " + redact(str(r[-1])))

@@ -179,7 +179,7 @@ def test_finish_reason_stop_is_not_truncated():
 
 
 @pytest.mark.parametrize("role,expected", [(ModelRole.small, 512), (ModelRole.medium, 1024),
-                                           (ModelRole.strong, 2048), (ModelRole.verifier, 512)])
+                                           (ModelRole.strong, 4096), (ModelRole.verifier, 512)])
 def test_max_tokens_per_role(role, expected, settings):
     client = FakeClient([ok_response()])
     adapter = OpenAICompatAdapter(role=role, provider="groq", model="m", base_url="http://unused", api_key=FAKE_KEY,

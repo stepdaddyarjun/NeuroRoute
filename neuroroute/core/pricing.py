@@ -26,6 +26,14 @@ class ProviderBilling(_Strict):
     free_tier: bool = True
 
 
+def unverified_models(path: Path = DEFAULT_PRICING_PATH) -> list[str]:
+    """Model ids whose price line in pricing.yaml is marked TODO-VERIFY (never checked on a pricing page)."""
+    text = Path(path).read_text(encoding="utf-8")
+    models = (yaml.safe_load(text) or {}).get("models") or {}
+    lines = [ln for ln in text.splitlines() if "TODO-VERIFY" in ln and not ln.lstrip().startswith("#")]
+    return sorted(m for m in models if any(ln.lstrip().startswith(f"{m}:") for ln in lines))
+
+
 class PriceTable(_Strict):
     providers: dict[str, ProviderBilling]
     models: dict[str, ModelPrice]
@@ -35,6 +43,16 @@ class PriceTable(_Strict):
     def load(cls, path: Path = DEFAULT_PRICING_PATH) -> "PriceTable":
         with open(path, encoding="utf-8") as fh:
             return cls.model_validate(yaml.safe_load(fh))
+
+    def snapshot(self, models: list[str], path: Path = DEFAULT_PRICING_PATH) -> dict:
+        """The prices a run used, written into run.json, so its costs can be read (and re-checked) later."""
+        todo = set(unverified_models(path))
+        out = {}
+        for m in sorted(set(models)):
+            price, known = self.lookup(m)
+            out[m] = {"input_per_1m": price.input_per_1m, "output_per_1m": price.output_per_1m,
+                      "listed": known, "verified": known and m not in todo}
+        return out
 
     def lookup(self, model: str) -> tuple[ModelPrice, bool]:
         name = model.removeprefix("mock:")

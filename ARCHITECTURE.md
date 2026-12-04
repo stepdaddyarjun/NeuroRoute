@@ -112,7 +112,7 @@ is rejected.
 - `request_id`: the request this plan belongs to.
 - `amends_plan_id`: `null` for the first plan. For an escalation plan, the ID of the plan it replaces
   (the original plan is kept in the trace).
-- `mode`: `adaptive`, `baseline_strong` or `baseline_small`.
+- `mode`: `adaptive`, `baseline_strong`, `baseline_medium` (P8) or `baseline_small`.
 - `complexity`: `{score, category, task_type}`, copied from the estimator.
 - `routing_decisions`: a list of `{decision, choice, reason}`, one for each choice the planner made
   (which model, retrieval yes/no, tool yes/no, verifier yes/no, which budget).
@@ -386,7 +386,7 @@ they turn out to be.
 | 10 | Weighted multi-signal heuristic confidence, labelled as such | 4J multiple signals, not self-reported only, heuristic vs calibrated |
 | 11 | Escalation: signals → fix → budget → amended plan → re-evaluate; budget_exhausted stop | 4K steps 1–7, no infinite loops; 4C stop when budget exhausted |
 | 12 | JSONL trace with all 4L fields + plans, mode and mock flag | 4L observability, benchmarkable traces |
-| 13 | baseline_strong (fixed strong pipeline), baseline_small | 6 baseline vs adaptive on the same cases |
+| 13 | baseline_strong (fixed strong pipeline), baseline_medium (P8), baseline_small | 6 baseline vs adaptive on the same cases |
 | 14 | FastAPI endpoints incl. dry-run `/plan` | 5 stack; 10 startable with documented commands |
 | 15 | Streamlit dashboard via HTTP | 7 dashboard (planned vs executed graph, reasons, comparison) |
 | 16 | pytest in mock mode, no network | 8 unit tests for estimator, planner, budget, executor, escalation |

@@ -22,10 +22,11 @@ from neuroroute.adapters.factory import create_adapter
 from neuroroute.benchmark.dataset import IMAGES_DIR, Case, GraderName
 from neuroroute.benchmark.graders import Grade, Judge, grade
 from neuroroute.core.config import ConfigError, Settings
+from neuroroute.core.pricing import PriceTable
 from neuroroute.core.schemas import ModelRole, Mode, NodeStatus, NodeType, RouteRequest, Trace
 from neuroroute.planning.planner import dry_run
 
-ALL_MODES = [Mode.adaptive, Mode.baseline_strong, Mode.baseline_small]
+ALL_MODES = [Mode.adaptive, Mode.baseline_strong, Mode.baseline_medium, Mode.baseline_small]
 RAW_FILE = Path("raw") / "results.jsonl"
 RUN_FILE = "run.json"
 MODEL_NODES = {NodeType.llm_small, NodeType.llm_medium, NodeType.llm_strong, NodeType.vision, NodeType.verify}
@@ -82,7 +83,11 @@ def write_run_meta(out_dir: Path, settings: Settings, cases_path: Path, modes: l
         "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "cases_file": str(cases_path), "modes": sorted(set(meta.get("modes", [])) | {m.value for m in modes}),
         "models": {r.value: settings.model_for(r) for r in ModelRole},
+        "reasoning_effort": {r.value: settings.roles[r].reasoning_effort for r in ModelRole},
+        "role_labels": {r.value: settings.label_for(r) for r in ModelRole},
         "judge": f"llm_judge uses the VERIFIER_LLM role ({settings.model_for(ModelRole.verifier)})",
+        "prices": PriceTable.load(settings.pricing_path).snapshot([settings.model_for(r) for r in ModelRole],
+                                                                  settings.pricing_path),
         "labels": {"cost": "estimated cost at reference prices",
                    "confidence": "heuristic confidence (not a calibrated probability)"},
     })
@@ -135,9 +140,10 @@ def build_row(case: Case, mode: Mode, trace: Trace, final: Grade, pre: Grade | N
         "pre_escalation_correct": pre.correct if pre else None,
         "pre_escalation_detail": pre.detail if pre else None,
         "latency_ms": trace.total_latency_ms, "input_tokens": trace.input_tokens, "output_tokens": trace.output_tokens,
+        "reasoning_tokens": trace.reasoning_tokens,
         "estimated_cost_usd": trace.estimated_cost_usd, "billed_cost_usd": trace.billed_cost_usd,
         "model_calls": trace.budget.model_calls_used if trace.budget else None,
-        "models": trace.models_invoked,
+        "models": trace.models_invoked, "roles": trace.roles_invoked,
         "planned": ",".join(n.type.value for n in trace.initial_plan.nodes) if trace.initial_plan else None,
         "complexity": trace.complexity.category.value if trace.complexity else None,
         "complexity_score": trace.complexity.score if trace.complexity else None,

@@ -54,11 +54,13 @@ def _isolate(monkeypatch: pytest.MonkeyPatch) -> None:
 def env(**overrides: str) -> dict[str, str]:
     base = {
         "NEUROROUTE_MOCK": "true",
-        "SMALL_LLM_PROVIDER": "groq", "SMALL_LLM_MODEL": "openai/gpt-oss-20b",
-        "MEDIUM_LLM_PROVIDER": "groq", "MEDIUM_LLM_MODEL": "qwen/qwen3.8-27b",
-        "STRONG_LLM_PROVIDER": "groq", "STRONG_LLM_MODEL": "openai/gpt-oss-120b",
-        "VISION_LLM_PROVIDER": "groq", "VISION_LLM_MODEL": "qwen/qwen3.8-27b",
+        # the P8 default ladder (.env.example)
+        "SMALL_LLM_PROVIDER": "groq", "SMALL_LLM_MODEL": "openai/gpt-oss-20b", "SMALL_LLM_REASONING_EFFORT": "low",
+        "MEDIUM_LLM_PROVIDER": "groq", "MEDIUM_LLM_MODEL": "openai/gpt-oss-120b", "MEDIUM_LLM_REASONING_EFFORT": "low",
+        "STRONG_LLM_PROVIDER": "groq", "STRONG_LLM_MODEL": "openai/gpt-oss-120b", "STRONG_LLM_REASONING_EFFORT": "high",
+        "VISION_LLM_PROVIDER": "groq", "VISION_LLM_MODEL": "qwen/qwen3.8-27b", "VISION_LLM_REASONING_EFFORT": "none",
         "VERIFIER_LLM_PROVIDER": "groq", "VERIFIER_LLM_MODEL": "qwen/qwen3.8-27b",
+        "VERIFIER_LLM_REASONING_EFFORT": "none",
     }
     base.update(overrides)
     return base

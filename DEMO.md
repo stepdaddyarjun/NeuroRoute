@@ -83,12 +83,15 @@ trace ids in `PROGRESS.md`). Rehearse the clicks in the dashboard once yourself 
   missing fact."
 
 ### 4:10 – 4:50 · BENCHMARK view: real numbers
-- Open the **Benchmark** view (run `full-1`, real, 2026-12-02, 44 cases × 3 modes, Groq free tier).
-- **Say exactly what the numbers say:** adaptive **42/44** vs always-strong **41/44** (one case = same accuracy)
-  at **13% lower estimated cost**; always-small **37/44**. 4 escalations, 0 unnecessary, 2 fixed a wrong answer.
+> P8 note: this section is rewritten in P12 with the final run. Until then it uses v1 (old ladder) repriced.
+- Open the **Benchmark** view (run `full-1-repriced`: the real 2026-12-02 run, 44 cases × 3 modes, Groq free tier,
+  costs recomputed at real Groq prices, no new calls).
+- **Say exactly what the numbers say:** adaptive **42/44** vs always-strong **41/44** (one case = same accuracy),
+  but at real prices adaptive cost **4.6% more** (the old medium tier was the most expensive model; P8 fixed the
+  ladder). Always-small **37/44**. 4 escalations, 0 unnecessary, 2 fixed a wrong answer.
 - **Point out:** the accuracy-vs-cost chart (the hollow *oracle* point is computed, not run: the best a router could
-  do with these modes), and the footnotes: cost = estimated cost at **reference prices** (placeholders, not yet
-  verified), **$0 billed** on the free tier, 2 LLM-judged cases, hand audit 10/10.
+  do with these modes), and the footnotes: cost = estimated cost at **reference prices** (real Groq prices, checked
+  2026-12-04), **$0 billed** on the free tier, 2 LLM-judged cases, hand audit 10/10.
 
 ### 4:50 – 5:00 · Close
 > "Different graph per request, tools and vision only when needed, escalation only when the answer is weak, a hard

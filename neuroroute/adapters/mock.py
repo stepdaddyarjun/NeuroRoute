@@ -23,9 +23,11 @@ class MockAdapter:
     provider = "mock"
 
     def __init__(self, role: ModelRole, configured_model: str, *,
-                 fixed_text: str | None = None, fail_with: str | None = None) -> None:
+                 fixed_text: str | None = None, fail_with: str | None = None,
+                 reasoning_effort: str | None = None) -> None:
         self.role = role
         self.model = f"mock:{configured_model}"
+        self.reasoning_effort = reasoning_effort or None   # recorded only; a mock has no reasoning tokens
         self._fixed_text = fixed_text   # for tests that need a specific answer
         self._fail_with = fail_with     # for tests that need a failed call
 
@@ -42,6 +44,7 @@ class MockAdapter:
         start = time.perf_counter()
         prompt = message_text(messages)
         common = dict(role=self.role, provider=self.provider, model=self.model, mock=True,
+                      reasoning_effort=self.reasoning_effort,
                       input_tokens=_approx_tokens(prompt), usage_reported=False)
         if self._fail_with:
             return LLMCallResult(status=CallStatus.error, error=f"{MOCK_PREFIX} {self._fail_with}",

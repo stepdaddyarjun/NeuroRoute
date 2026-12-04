@@ -1,6 +1,6 @@
 # NeuroRoute — Project Plan
 
-A 4-day hackathon MVP built in 7 phases, one session per phase. Each phase ends with: run the tests,
+A 4-day hackathon MVP built in 7 phases (P0-P7), then extended with P8-P12, one session per phase. Each phase ends with: run the tests,
 update `PROGRESS.md`, report, and suggest a commit. **Stop and wait for approval before starting
 the next phase.**
 
@@ -124,3 +124,33 @@ final real benchmark.
 - [x] Full `pytest` run passes
 - [x] Final benchmark is run with real calls, and its numbers are copied into the README unchanged
 - [x] Every MASTER_PROMPT section 10 "Definition of Done" item is checked off
+
+---
+
+# Extension (P8-P12)
+
+## P8 — Real prices + cost-ordered ladder with reasoning effort + baseline_medium
+Real Groq prices in `config/pricing.yaml` (source URL + checked date). Optional `*_REASONING_EFFORT` per role, sent
+only when set (gpt-oss also gets `include_reasoning=false`). Reasoning tokens recorded (NodeResult, traces,
+benchmark rows). New default ladder: small gpt-oss-20b·low, medium gpt-oss-120b·low, strong gpt-oss-120b·high
+(max_tokens 4096), vision/verifier qwen3.8-27b·none. Roles shown as model + effort. New mode `baseline_medium`.
+Reprice `results/full-1` at real prices without new calls. Smoke test sends each role's effort.
+
+**Acceptance**
+- [x] pricing.yaml: gpt-oss-20b, gpt-oss-120b, qwen3.8-27b at the real prices, source URL, "checked: 2026-12-04", no TODO-VERIFY for them; no llama entries
+- [x] `*_REASONING_EFFORT` per role (empty = not sent; invalid value = ConfigError naming the variable); adapter sends `reasoning_effort` only when set; gpt-oss gets `extra_body={"include_reasoning": false}`; Qwen `<think>` stripping kept
+- [x] Reasoning tokens from `usage.completion_tokens_details.reasoning_tokens` (else null) in NodeResult, traces and benchmark rows; cost stays billed tokens
+- [x] New ladder in `.env.example` and README; roles shown as "model · effort" in traces, API and dashboard; pricing lookup by model id; strong max_tokens 4096, truncation still flagged
+- [x] `baseline_medium` in the runner, metrics (cost reduction vs baseline_strong AND vs baseline_medium), charts, API (`/baseline?mode=baseline_medium`) and dashboard mode lists
+- [x] `results/full-1-repriced/` written from recorded tokens (per node, from traces), `full-1` untouched; adaptive vs baseline_strong at real prices reported (−4.6%, i.e. 4.6% MORE expensive)
+- [x] Smoke test sends each role's effort and reports reasoning tokens + truncation (command + call count given; not run)
+- [x] README labels full-1 "v1: old ladder, placeholder prices"
+- [x] pytest (mock, no network) passes
+
+## P9 — Frozen held-out cases + pathway repair + fast paths
+
+## P10 — Routing memory (self-optimization from its own traces, no labels)
+
+## P11 — Learning curve, confidence quality, router overhead, dev/held-out split
+
+## P12 — Final results write-up, dashboard touches, DEMO.md, SLIDES.md

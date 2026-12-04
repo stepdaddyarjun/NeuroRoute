@@ -351,7 +351,7 @@ def _model_chips(r: dict) -> str:
     seen, chips = set(), []
     for x in r.get("node_results") or []:
         if x["status"] == "executed" and x.get("model"):
-            name = vm.short_model(x["model"])
+            name = vm.model_label(x)
             if (name, x["type"]) in seen:
                 continue
             seen.add((name, x["type"]))

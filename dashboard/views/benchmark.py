@@ -107,14 +107,15 @@ def _swatch(mode: str) -> str:
 
 def _category_table(summary: dict[str, Any]) -> None:
     rows = vm.category_rows(summary)
+    modes = vm.run_modes(summary)
     head = ('<tr><th>CATEGORY</th><th class="num">CASES</th>'
-            + "".join(f'<th class="num">{_swatch(m)}{ui.esc(vm.MODE_LABEL[m]).upper()} ACC.</th>' for m in vm.MODE_ORDER)
+            + "".join(f'<th class="num">{_swatch(m)}{ui.esc(vm.MODE_LABEL[m]).upper()} ACC.</th>' for m in modes)
             + '<th class="num">NEUROROUTE COST</th><th class="num">FIXED COST</th><th class="num">COST Δ</th></tr>')
     body = []
     for r in rows:
         cells = [f'<td><b>{ui.esc(r["category"])}</b></td>', f'<td class="num">{r["n"] if r["n"] is not None else "-"}</td>']
         best = max((v for v in r["acc"].values() if v is not None), default=None)
-        for m in vm.MODE_ORDER:
+        for m in modes:
             v = r["acc"][m]
             mark = " top" if v is not None and v == best else ""
             cells.append(f'<td class="num{mark}">{vm.pct(v)}</td>')
@@ -138,9 +139,10 @@ def _grade_cell(r: dict | None) -> str:
     return f'<td class="c"><span class="nr-mark {"ok" if ok else "bad"}">{"✓" if ok else "✗"}</span></td>'
 
 
-def _case_table(cases: list[dict[str, Any]], selected: str | None) -> None:
+def _case_table(cases: list[dict[str, Any]], selected: str | None, modes: list[str] | None = None) -> None:
+    modes = modes or list(vm.MODE_ORDER)
     head = ('<tr><th>CASE</th><th>CATEGORY</th><th>REQUEST</th>'
-            + "".join(f'<th class="c">{_swatch(m)}{ui.esc(vm.MODE_LABEL[m]).upper()}</th>' for m in vm.MODE_ORDER)
+            + "".join(f'<th class="c">{_swatch(m)}{ui.esc(vm.MODE_LABEL[m]).upper()}</th>' for m in modes)
             + '<th class="num">NEUROROUTE COST</th><th class="num">LATENCY</th><th>ESCALATED</th></tr>')
     body = []
     for c in cases:
@@ -154,7 +156,7 @@ def _case_table(cases: list[dict[str, Any]], selected: str | None) -> None:
         cls = ' class="sel"' if c["case_id"] == selected else ""
         body.append(f'<tr{cls}><td><b>{ui.esc(c["case_id"])}</b></td><td>{ui.esc(c["category"])}</td>'
                     f'<td class="wrap">{ui.esc(text)}</td>'
-                    + "".join(_grade_cell(c["modes"].get(m)) for m in vm.MODE_ORDER)
+                    + "".join(_grade_cell(c["modes"].get(m)) for m in modes)
                     + f'<td class="num">{vm.fmt_usd(ad.get("estimated_cost_usd"))}</td>'
                     f'<td class="num">{vm.fmt_ms(ad.get("latency_ms"))}</td>'
                     f'<td>{esc_cell}</td></tr>')
@@ -189,7 +191,7 @@ def _case_detail(case: dict[str, Any], client: Any, models: dict) -> None:
                 st.html(f'<div class="nr-side {s["mode"]}"><div class="hd">{_swatch(s["mode"])}<b>{ui.esc(s["label"]).upper()}</b>'
                         f'<span class="nr-grade {tone}">{ui.esc(s["grade"]).upper()}{" · LLM JUDGE" if s["judge"] else ""}</span></div>'
                         f'<div class="nums"><span>{vm.fmt_usd(s["cost"])}</span><span>{vm.fmt_ms(s["latency_ms"])}</span>'
-                        f'<span>{ui.esc(" → ".join(vm.short_model(x) for x in s["models"]) or "-")}</span></div>'
+                        f'<span>{ui.esc(" → ".join(s["models"]) or "-")}</span></div>'
                         f'<div class="ans">{ui.esc(s["answer"]) or "<i>(no answer)</i>"}</div>'
                         f'<div class="why">{ui.esc(s["detail"])}</div></div>')
                 if s["request_id"]:
@@ -243,7 +245,8 @@ def render(ctx: dict[str, Any]) -> None:
     # 01 lead + metrics
     ui.section(1, "Benchmark", vm.bench_lead(summary), first=True)
     st.html(f'<p class="nr-meta">{ui.esc(vm.run_label(by_id[ss.bench_run]))} · MODELS: '
-            + ui.esc(" · ".join(f"{k} {vm.short_model(v)}" for k, v in (run.get("models") or {}).items()))
+            + ui.esc(" · ".join(f"{k} {v}" for k, v in (run.get("role_labels") or {k: vm.short_model(v) for k, v in
+                                                                         (run.get("models") or {}).items()}).items()))
             + "</p>")
     ui.metric_strip(vm.bench_metrics(summary), cls="six")
 
@@ -272,7 +275,7 @@ def render(ctx: dict[str, Any]) -> None:
     cases = vm.case_table(rows)
     ui.section(4, "Cases", {"lead": f"All {len(cases)} cases, ", "emph": "every answer", "tail": " side by side"})
     with st.container(key="nr_filters", horizontal=True, vertical_alignment="bottom", gap="medium"):
-        st.segmented_control("Grade of", list(vm.MODE_ORDER), key="bench_mode", default="adaptive",
+        st.segmented_control("Grade of", vm.run_modes(summary), key="bench_mode", default="adaptive",
                              format_func=lambda m: vm.MODE_LABEL[m], required=True)
         st.selectbox("Category", [ALL, *[r["category"] for r in vm.category_rows(summary)]], key="bench_cat")
         st.segmented_control("Result", [ALL, "correct", "incorrect"], key="bench_outcome", default=ALL, required=True)
@@ -284,7 +287,7 @@ def render(ctx: dict[str, Any]) -> None:
     ids = [c["case_id"] for c in shown]
     if ss.get("bench_case") not in ids:
         ss.bench_case = ids[0] if ids else None
-    _case_table(shown, ss.bench_case)
+    _case_table(shown, ss.bench_case, vm.run_modes(summary))
     if ids:
         by_case = {c["case_id"]: c for c in shown}
         with st.container(key="nr_casepick"):

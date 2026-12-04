@@ -2,7 +2,8 @@
 same fonts and palette as the rest of the app, hairline axes, no default Altair look.
 
 Colour follows the entity: NeuroRoute = accent blue, fixed strong = rose, fixed small = teal (the logo's tier
-colours). The three were checked with a colour-blind validator; teal vs rose is in the 6-8 dE "floor" band in
+colours), fixed medium = amber (P8; light #8A5A00 / dark #C08D12, validated all-pairs with the other three).
+The three original colours were checked with a colour-blind validator; teal vs rose is in the 6-8 dE "floor" band in
 light mode, so every chart also names each mode directly (axis labels, point labels, legend) - colour is never
 the only cue.
 """
@@ -17,11 +18,14 @@ from dashboard.components.brand import PALETTES
 
 # chart-only steps of the tier hues (validated: lightness band, chroma, CVD, contrast on the card surface)
 MODE_COLORS = {
-    "light": {"adaptive": "#2D5BFF", "baseline_strong": "#E0446A", "baseline_small": "#0A8A7A"},
-    "dark": {"adaptive": "#4C7DFF", "baseline_strong": "#FB5C86", "baseline_small": "#12A594"},
+    "light": {"adaptive": "#2D5BFF", "baseline_strong": "#E0446A", "baseline_medium": "#8A5A00",
+              "baseline_small": "#0A8A7A"},
+    "dark": {"adaptive": "#4C7DFF", "baseline_strong": "#FB5C86", "baseline_medium": "#C08D12",
+             "baseline_small": "#12A594"},
 }
-MODES = ("adaptive", "baseline_strong", "baseline_small")
-LABELS = {"adaptive": "NeuroRoute", "baseline_strong": "Fixed · strong", "baseline_small": "Fixed · small"}
+MODES = ("adaptive", "baseline_strong", "baseline_medium", "baseline_small")
+LABELS = {"adaptive": "NeuroRoute", "baseline_strong": "Fixed · strong", "baseline_medium": "Fixed · medium",
+          "baseline_small": "Fixed · small"}
 MONO = "JetBrains Mono, ui-monospace, Menlo, monospace"
 SERIF = "Newsreader, Georgia, serif"
 HEIGHT = 280

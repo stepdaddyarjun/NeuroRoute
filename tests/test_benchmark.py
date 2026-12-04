@@ -71,9 +71,9 @@ def test_mock_run_writes_rows_summary_and_resumes(router, settings, tmp_path):
     out = tmp_path / "run"
     cases = some_cases("S01", "R07", "M01", "V02", "C01")
     res = run_benchmark(router, cases, list(Mode), out, cases_path=CASES, judge=make_judge(settings), log=lambda s: None)
-    assert res["counts"]["ok"] == 15 and res["stopped"] is None
+    assert res["counts"]["ok"] == 20 and res["stopped"] is None      # 5 cases x 4 modes (P8: + baseline_medium)
     rows = read_rows(out)
-    assert len(rows) == 15 and all(r["mock"] is True and r["status"] == "ok" for r in rows)
+    assert len(rows) == 20 and all(r["mock"] is True and r["status"] == "ok" for r in rows)
     meta = json.loads((out / "run.json").read_text(encoding="utf-8"))
     assert meta["mock"] is True and "estimated cost at reference prices" in meta["labels"]["cost"]
     # the 2-document question escalates in mock mode; the pre-escalation answer is stored AND graded
@@ -83,11 +83,18 @@ def test_mock_run_writes_rows_summary_and_resumes(router, settings, tmp_path):
     assert all(not r["escalated"] and r["pre_escalation_correct"] is None for r in rows if r["mode"] != "adaptive")
     # resume: nothing left to run
     res2 = run_benchmark(router, cases, list(Mode), out, cases_path=CASES, log=lambda s: None)
-    assert res2["ran"] == 0 and len(read_rows(out)) == 15
+    assert res2["ran"] == 0 and len(read_rows(out)) == 20
     s = write_summary(out)
     assert s["mock"] is True and s["paired_cases"] == 5 and set(s["metrics"]) == {*[m.value for m in Mode], "oracle"}
     assert (out / "summary.csv").read_text(encoding="utf-8").splitlines()[0].startswith("mode,n,accuracy")
     assert s["metrics"]["baseline_strong"]["cost_reduction_pct_vs_baseline_strong"] == 0
+    assert s["metrics"]["baseline_medium"]["cost_reduction_pct_vs_baseline_medium"] == 0
+    assert "cost_reduction_pct_vs_baseline_medium" in s["metrics"]["adaptive"]
+    # P8: every row says which model + effort ran; mock has no reasoning tokens (None, never invented)
+    med = next(r for r in rows if r["case_id"] == "S01" and r["mode"] == "baseline_medium")
+    assert med["models"] == ["mock:qwen/qwen3.8-27b"] or med["models"][0].startswith("mock:")
+    assert all(r["reasoning_tokens"] is None for r in rows)
+    assert "baseline_medium" in meta["modes"] and "reasoning_effort" in meta
 
 
 def test_mock_and_real_rows_are_never_mixed(router, settings, tmp_path):

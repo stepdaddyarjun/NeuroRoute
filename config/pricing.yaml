@@ -3,7 +3,10 @@
 # free_tier: true  -> calls are billed $0 (that is what you actually pay on a free key).
 # If you move a provider to a paid plan (budget: max $1-3 total), set free_tier: false.
 #
-# ALL VALUES ARE PLACEHOLDERS until checked on the provider's pricing page (TODO-VERIFY).
+# Cost = billed tokens from the API's `usage` (input + output; output INCLUDES hidden reasoning tokens).
+# Lookup is by model id only: the same model at a different reasoning effort has the same price per token
+# (high effort costs more because it writes more tokens).
+# Values marked TODO-VERIFY are placeholders that were never checked on a pricing page.
 
 providers:
   groq: {free_tier: true}
@@ -11,12 +14,13 @@ providers:
   openai_compatible: {free_tier: false}
 
 models:
-  # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
-  qwen/qwen3.8-27b: {input_per_1m: 0.29, output_per_1m: 0.59}           # TODO-VERIFY (price not known yet)
-  # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
-  openai/gpt-oss-20b: {input_per_1m: 0.075, output_per_1m: 0.30}        # TODO-VERIFY
-  # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
-  openai/gpt-oss-120b: {input_per_1m: 0.15, output_per_1m: 0.60}        # TODO-VERIFY
+  # source: https://console.groq.com/docs/models, checked: 2026-12-04
+  openai/gpt-oss-20b: {input_per_1m: 0.17, output_per_1m: 0.36}
+  # source: https://console.groq.com/docs/models, checked: 2026-12-04
+  openai/gpt-oss-120b: {input_per_1m: 0.33, output_per_1m: 0.71}
+  # source: https://console.groq.com/docs/models, checked: 2026-12-04
+  qwen/qwen3.8-27b: {input_per_1m: 0.80, output_per_1m: 4.00}
+  # (Llama models on that page say "Contact Sales": no public price, so none is listed here.)
   # source: https://groq.com/pricing, checked: never (TODO-VERIFY)
   allam-2-7b: {input_per_1m: 0.10, output_per_1m: 0.10}                 # TODO-VERIFY (not used by default)
   # source: https://ai.google.dev/gemini-api/docs/pricing, checked: never (TODO-VERIFY)

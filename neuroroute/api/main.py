@@ -3,7 +3,7 @@
   GET  /health                  roles, providers (key set yes/no - never the key), mode
   POST /plan                    dry run: analysis + complexity + plan, no model call
   POST /route                   adaptive routing: answer + plan + node results + metrics + trace id
-  POST /baseline?mode=...       fixed pipeline (baseline_strong | baseline_small)
+  POST /baseline?mode=...       fixed pipeline (baseline_strong | baseline_medium | baseline_small)
   GET  /traces?limit=20         newest traces first
   GET  /traces/{request_id}     one recorded trace (dashboard: benchmark case -> its pathway)
 
@@ -63,6 +63,8 @@ def route_response(trace: Trace) -> dict[str, Any]:
             "output_tokens": t["output_tokens"],
             "model_calls": budget.get("model_calls_used", 0),
             "models_invoked": t["models_invoked"],
+            "roles_invoked": t.get("roles_invoked", []),
+            "reasoning_tokens": t.get("reasoning_tokens"),
             "estimated_cost_usd": t["estimated_cost_usd"],
             "billed_cost_usd": t["billed_cost_usd"],
             "cost_note": COST_NOTE,
@@ -109,8 +111,9 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
         for role in ModelRole:
             rc = settings.roles[role]
             problems = [] if settings.mock else settings.role_problems(role)
-            roles[role.value] = {"provider": rc.provider, "model": rc.model, "ready": not problems,
-                                 "problems": problems}
+            roles[role.value] = {"provider": rc.provider, "model": rc.model,
+                                 "reasoning_effort": rc.reasoning_effort, "label": rc.label,
+                                 "ready": not problems, "problems": problems}
         return _json({
             "status": "ok" if all(r["ready"] for r in roles.values()) else "degraded",
             "mode": "mock" if settings.mock else "real",
@@ -140,7 +143,8 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
     @app.post("/baseline")
     def baseline(req: RouteRequest, mode: Mode = Query(Mode.baseline_strong)) -> JSONResponse:
         if mode == Mode.adaptive:
-            return _json({"error": "bad_request", "detail": "mode must be baseline_strong or baseline_small"}, 400)
+            return _json({"error": "bad_request",
+                          "detail": "mode must be baseline_strong, baseline_medium or baseline_small"}, 400)
         return _json(route_response(router.baseline(req, mode)))
 
     @app.get("/traces")

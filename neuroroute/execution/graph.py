@@ -51,6 +51,9 @@ ABSTAIN_HINTS = {   # what the user can do about it, by termination reason
 }
 ABSTAIN_HINT_DEFAULT = "please try again or raise the budget"
 RECURSION_LIMIT = 25      # LangGraph safety net on top of the 1-escalation cap
+# Fixed pipelines: always retrieve -> this answer node (VISION_LLM for images).
+BASELINE_NODE = {Mode.baseline_strong: NodeType.llm_strong, Mode.baseline_medium: NodeType.llm_medium,
+                 Mode.baseline_small: NodeType.llm_small}
 
 
 class RouteState(TypedDict, total=False):
@@ -246,8 +249,11 @@ class NeuroRouter:
                                                 hint=ABSTAIN_HINTS.get(reason.value, ABSTAIN_HINT_DEFAULT))
 
         models: list[str] = []
+        labels: list[str] = []
         for e in execs:
             models += [m for m in e.models_invoked if m not in models]
+            labels += [m for m in e.roles_invoked if m not in labels]
+        reported = [r.reasoning_tokens for r in node_results if r.reasoning_tokens is not None]
 
         if adaptive:
             signals: dict[str, Any] = {
@@ -281,8 +287,9 @@ class NeuroRouter:
             complexity=state["estimate"] if adaptive else None,
             initial_plan=state["initial_plan"], amended_plan=state.get("amended_plan"),
             nodes_selected=[n.id for n in state["initial_plan"].nodes],
-            nodes_executed=executed, node_results=node_results, models_invoked=models,
+            nodes_executed=executed, node_results=node_results, models_invoked=models, roles_invoked=labels,
             input_tokens=snap.input_tokens_used, output_tokens=snap.output_tokens_used,
+            reasoning_tokens=sum(reported) if reported else None,
             total_latency_ms=round((time.perf_counter() - state["started"]) * 1000, 1),
             estimated_cost_usd=snap.estimated_cost_usd, billed_cost_usd=snap.billed_cost_usd,
             confidence=report.score if report else None, confidence_signals=signals,
@@ -302,7 +309,7 @@ class NeuroRouter:
 
     def baseline_plan(self, mode: Mode, analysis: InputAnalysis, est: ComplexityEstimate, req: RouteRequest) -> ExecutionPlan:
         """Fixed pipeline: always retrieve top-k -> STRONG_LLM (VISION_LLM for images); no tool/verifier/escalation.
-        baseline_small is the same with SMALL_LLM."""
+        baseline_medium / baseline_small are the same with MEDIUM_LLM / SMALL_LLM."""
         cfg = self.settings.app
         preset = req.budget_preset or self.settings.default_budget_preset
         if preset not in cfg.budgets:
@@ -310,7 +317,7 @@ class NeuroRouter:
         if analysis.has_image:
             answer_type = NodeType.vision
         else:
-            answer_type = NodeType.llm_strong if mode == Mode.baseline_strong else NodeType.llm_small
+            answer_type = BASELINE_NODE[mode]
         nodes = [
             PlanNode(id="n1", type=NodeType.retrieve, params={"top_k": cfg.planner.retrieval_top_k["default"]}),
             PlanNode(id="n2", type=answer_type, depends_on=["n1"], condition=Condition.always,
@@ -332,7 +339,7 @@ class NeuroRouter:
 
     def baseline(self, req: RouteRequest, mode: Mode) -> Trace:
         if mode == Mode.adaptive:
-            raise ValueError("baseline mode must be baseline_strong or baseline_small")
+            raise ValueError("baseline mode must be one of " + ", ".join(m.value for m in BASELINE_NODE))
         state: RouteState = {"request": req, "mode": mode, "started": time.perf_counter()}
         state.update(self._analyze(state))
         plan = self.baseline_plan(mode, state["analysis"], state["estimate"], req)

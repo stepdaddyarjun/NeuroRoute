@@ -3,7 +3,10 @@
 - 30 s timeout per call
 - at most 2 retries, ONLY on 429 / 5xx, exponential backoff that honours Retry-After
 - a Retry-After longer than backoff_max_s (e.g. a free-tier daily limit) is reported, not waited for
-- tokens come from the API's `usage` field; latency is measured here
+- tokens come from the API's `usage` field (reasoning tokens from usage.completion_tokens_details when reported);
+  latency is measured here
+- reasoning_effort is sent only when the role sets *_REASONING_EFFORT. gpt-oss models also get
+  include_reasoning=false, so reasoning text never enters the answer (Qwen's <think> blocks are stripped)
 - errors are returned as status="error" with text=None (never an invented answer), redacted
 """
 from __future__ import annotations
@@ -18,7 +21,7 @@ import openai
 
 from neuroroute.adapters.base import Message, clean_output, guard_image
 from neuroroute.adapters.throttle import Throttle
-from neuroroute.core.config import AdapterSettings
+from neuroroute.core.config import AdapterSettings, is_gpt_oss
 from neuroroute.core.redact import redact
 from neuroroute.core.schemas import CallStatus, LLMCallResult, ModelRole
 
@@ -47,6 +50,14 @@ def _retry_after_seconds(exc: Exception) -> float | None:
         return None
 
 
+def _reasoning_tokens(usage: Any) -> int | None:
+    details = getattr(usage, "completion_tokens_details", None)
+    if details is None and isinstance(usage, dict):
+        details = usage.get("completion_tokens_details")
+    value = details.get("reasoning_tokens") if isinstance(details, dict) else getattr(details, "reasoning_tokens", None)
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
 def _is_retryable(exc: Exception) -> bool:
     code = _status_code(exc)
     return code is not None and (code == 429 or 500 <= code < 600)
@@ -57,11 +68,13 @@ class OpenAICompatAdapter:
 
     def __init__(self, *, role: ModelRole, provider: str, model: str, base_url: str, api_key: str,
                  settings: AdapterSettings, throttle: Throttle, client: Any | None = None,
+                 reasoning_effort: str | None = None,
                  sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.perf_counter) -> None:
         self.role = role
         self.provider = provider
         self.model = model
+        self.reasoning_effort = reasoning_effort or None
         self.settings = settings
         self.throttle = throttle
         self._sleep = sleep
@@ -72,7 +85,7 @@ class OpenAICompatAdapter:
 
     def _result(self, status: CallStatus, start: float, attempts: int, **kw: Any) -> LLMCallResult:
         return LLMCallResult(role=self.role, provider=self.provider, model=self.model, status=status,
-                             latency_ms=round((self._clock() - start) * 1000, 1), attempts=attempts, **kw)
+                             reasoning_effort=self.reasoning_effort, latency_ms=round((self._clock() - start) * 1000, 1), attempts=attempts, **kw)
 
     def complete(self, messages: list[Message], *, max_tokens: int | None = None,
                  temperature: float | None = None, json_mode: bool = False) -> LLMCallResult:
@@ -85,6 +98,10 @@ class OpenAICompatAdapter:
         }
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
+        if self.reasoning_effort:
+            kwargs["reasoning_effort"] = self.reasoning_effort
+        if is_gpt_oss(self.model):
+            kwargs["extra_body"] = {"include_reasoning": False}
 
         start = self._clock()
         attempts = 0
@@ -116,5 +133,6 @@ class OpenAICompatAdapter:
                 finish_reason=finish, truncated=finish == "length",
                 input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
                 output_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+                reasoning_tokens=_reasoning_tokens(usage) if usage is not None else None,
                 usage_reported=usage is not None,
             )

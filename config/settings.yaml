@@ -12,7 +12,8 @@ adapter:
   max_tokens_by_role:
     small: 512
     medium: 1024
-    strong: 2048   # gpt-oss-120b writes long, table-heavy answers; 1024 was still cut off (P2 real run)
+    strong: 4096   # P8: strong = gpt-oss-120b at HIGH reasoning effort; reasoning tokens count here too
+                   # (2048 was enough at default effort in P2; truncation is still flagged)
     vision: 512
     verifier: 512
   temperature: 0.2
@@ -108,11 +109,11 @@ budgets:
     max_model_calls: 3
     max_escalations: 1
     max_total_tokens: 4000
-    max_cost_usd: 0.0015
+    max_cost_usd: 0.004    # P8: was 0.0015 at placeholder prices; real qwen price is ~3-7x higher
     latency_deadline_ms: 20000
   minimal:           # 1 model call: enough for a first answer, never for an escalation (demo: budget stop)
     max_model_calls: 1
     max_escalations: 1
     max_total_tokens: 4000
-    max_cost_usd: 0.0015
+    max_cost_usd: 0.004    # P8: was 0.0015 at placeholder prices; real qwen price is ~3-7x higher
     latency_deadline_ms: 20000

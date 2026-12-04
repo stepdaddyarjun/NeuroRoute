@@ -288,7 +288,7 @@ def test_headlines_use_real_values(data):
 
 def test_answer_model_is_the_node_that_answered(data):
     assert vm.answer_model(route(data, "handbook (2 docs)"))[0] == "llm_medium"     # after the escalation
-    assert vm.answer_model(route(data, "greeting")) == ("llm_small", "gpt-oss-20b")
+    assert vm.answer_model(route(data, "greeting")) == ("llm_small", "gpt-oss-20b · low")   # P8: model + effort
     assert vm.answer_model(route(data, "image"))[0] == "vision"
 
 
@@ -394,12 +394,40 @@ def test_category_rows_and_footnotes():
     notes = vm.bench_footnotes(s, {"mock": False}, {"model_count": 5, "todo_verify": 5, "free_providers": ["groq"]},
                                {"agree": "10/10", "judge": "3/3"})
     text = " ".join(notes)
-    assert "estimated cost at reference prices" in text and "5 of 5 model prices" in text
+    # a run without a price snapshot (before P8) says its costs used the placeholder prices of that time
+    assert "estimated cost at reference prices" in text and "predates the verified prices" in text
     assert "groq" in text and "billed for this run: $0.00" in text
     assert "3 rows were graded by an LLM judge (the VERIFIER_LLM role, judge/model)" in text
     assert "10/10" in text and "3/3" in text
     assert "No hand audit" in " ".join(vm.bench_footnotes(s, {"mock": False}, {}, None))
     assert "MOCK RUN" in " ".join(vm.bench_footnotes(s, {"mock": True}, {}, None))
+
+
+def test_footnote_reads_the_prices_the_run_recorded():
+    s = bench_summary()
+    checked = {"openai/gpt-oss-20b": {"verified": True}, "openai/gpt-oss-120b": {"verified": True}}
+    text = " ".join(vm.bench_footnotes(s, {"mock": False, "prices": checked}, {}, None))
+    assert "all 2 model prices checked" in text and "placeholder" not in text
+    mixed = {**checked, "gemini-3-flash-preview": {"verified": False}}
+    text = " ".join(vm.bench_footnotes(s, {"mock": False, "prices": mixed}, {}, None))
+    assert "1 of 3 model prices are unverified placeholders: gemini-3-flash-preview" in text
+
+
+def test_run_modes_only_lists_modes_the_run_has():
+    old = {"modes": ["adaptive", "baseline_strong", "baseline_small"]}
+    assert vm.run_modes(old) == ["adaptive", "baseline_strong", "baseline_small"]
+    new = {"modes": ["adaptive", "baseline_small", "baseline_medium", "baseline_strong"]}
+    assert vm.run_modes(new) == ["adaptive", "baseline_strong", "baseline_medium", "baseline_small"]
+
+
+def test_model_label_shows_effort_and_falls_back_for_old_traces():
+    assert vm.model_label({"model": "openai/gpt-oss-120b", "model_label": "gpt-oss-120b · high"}) == "gpt-oss-120b · high"
+    assert vm.model_label({"model": "mock:openai/gpt-oss-20b"}) == "gpt-oss-20b"
+    assert vm.model_label(None) == ""
+    health = {"roles": {"strong": {"model": "openai/gpt-oss-120b", "label": "gpt-oss-120b · high"},
+                        "small": {"model": "openai/gpt-oss-20b"}}}
+    rm = vm.role_models(health)
+    assert rm["llm_strong"] == "gpt-oss-120b · high" and rm["llm_small"] == "gpt-oss-20b"
 
 
 def test_audit_result_reads_only_a_filled_in_audit():

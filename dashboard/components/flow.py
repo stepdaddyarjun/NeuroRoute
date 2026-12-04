@@ -91,7 +91,7 @@ def _inspector_data(result: dict[str, Any], layout: dict[str, Any]) -> dict[str,
         k = n["key"]
         if n["kind"] == "node":
             r = res_by_key.get(k) or {}
-            rows = [["status", n["status"]], ["model", vm.short_model(r.get("model")) or n["sub"] or "-"]]
+            rows = [["status", n["status"]], ["model", vm.model_label(r) or n["sub"] or "-"]]
             if n["status"] == "executed":
                 rows += [["latency", vm.fmt_ms(r.get("latency_ms")) if r.get("latency_ms") else "-"],
                          ["tokens", f"{r.get('input_tokens', 0)} → {r.get('output_tokens', 0)}"],

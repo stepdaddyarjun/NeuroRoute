@@ -32,11 +32,11 @@ def reset_throttles() -> None:
 
 def create_adapter(role: ModelRole, settings: Settings) -> ModelAdapter:
     if settings.mock:
-        return MockAdapter(role, settings.model_for(role))
+        return MockAdapter(role, settings.model_for(role), reasoning_effort=settings.roles[role].reasoning_effort)
     rc, pc = settings.require_role(role)  # raises ConfigError naming the env var
     assert pc.api_key is not None and pc.base_url is not None
     return OpenAICompatAdapter(
         role=role, provider=pc.name, model=rc.model, base_url=pc.base_url,
         api_key=pc.api_key.get_secret_value(), settings=settings.app.adapter,
-        throttle=provider_throttle(pc.name, pc.rpm),
+        throttle=provider_throttle(pc.name, pc.rpm), reasoning_effort=rc.reasoning_effort,
     )

@@ -48,6 +48,8 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
                 "input_tokens": data.get("input_tokens", 0), "output_tokens": data.get("output_tokens", 0),
                 "model_calls": budget.get("model_calls_used", 0),
                 "models_invoked": data.get("models_invoked") or [],
+                "roles_invoked": data.get("roles_invoked") or [],
+                "reasoning_tokens": data.get("reasoning_tokens"),
                 "estimated_cost_usd": data.get("estimated_cost_usd", 0.0),
                 "billed_cost_usd": data.get("billed_cost_usd", 0.0),
             },
@@ -73,10 +75,19 @@ def short_model(model: str | None) -> str:
     return m.rsplit("/", 1)[-1]
 
 
+def model_label(res: dict[str, Any] | None) -> str:
+    """A node result's model as shown in the UI: model + reasoning effort, e.g. 'gpt-oss-120b · high' (P8).
+    Older traces have no model_label: the short model name."""
+    if not res:
+        return ""
+    return res.get("model_label") or short_model(res.get("model"))
+
+
 def role_models(health: dict[str, Any] | None) -> dict[str, str]:
-    """node type -> short model name, from /health (used only for nodes that never ran)."""
+    """node type -> model + effort label, from /health (used only for nodes that never ran)."""
     roles = (health or {}).get("roles") or {}
-    return {t: short_model((roles.get(r) or {}).get("model")) for t, r in NODE_ROLE.items() if roles.get(r)}
+    return {t: (roles[r].get("label") or short_model(roles[r].get("model"))) for t, r in NODE_ROLE.items()
+            if roles.get(r)}
 
 
 # ---------------------------------------------------------------- formatting
@@ -193,7 +204,7 @@ def _node_sub(node: dict, res: dict | None, models: dict[str, str]) -> str:
     if t == "calculator":
         return "ast whitelist"
     if res and res.get("model"):
-        return short_model(res["model"])
+        return model_label(res)
     return models.get(t, "")
 
 
@@ -394,9 +405,11 @@ def _node_line(node: dict, res: dict, plan_node: dict, escalation: bool) -> dict
         text = reason[:90]
     elif t == "verify":
         m = re.search(r": (supported|unsupported|unsure)", reason)
-        text = f"{short_model(res.get('model'))} · verdict {m.group(1) if m else 'missing'}"
+        text = f"{model_label(res)} · verdict {m.group(1) if m else 'missing'}"
     else:
-        text = f"{short_model(res.get('model'))} · {res.get('input_tokens', 0)}→{res.get('output_tokens', 0)} tok"
+        text = f"{model_label(res)} · {res.get('input_tokens', 0)}→{res.get('output_tokens', 0)} tok"
+        if res.get("reasoning_tokens") is not None:
+            text += f" ({res['reasoning_tokens']} reasoning)"
         if res.get("truncated"):
             text += " · TRUNCATED"
     right = fmt_ms(res.get("latency_ms")) if (res.get("latency_ms") or 0) > 0 else ""
@@ -615,7 +628,7 @@ def node_rows(result: dict[str, Any]) -> list[dict[str, Any]]:
     for att in attempts(result):
         for r in att["results"]:
             rows.append({"plan": "escalation" if att["index"] else "original", "node": r["node_id"],
-                         "type": r["type"], "model": short_model(r.get("model")) or "-",
+                         "type": r["type"], "model": model_label(r) or "-",
                          "tokens in": r.get("input_tokens", 0), "tokens out": r.get("output_tokens", 0),
                          "latency ms": round(r.get("latency_ms") or 0.0, 1),
                          "est. cost $": r.get("cost_usd", 0.0), "status": r["status"]})
@@ -710,7 +723,7 @@ def why_questions(result: dict[str, Any], models: dict[str, str] | None = None) 
         ans_node = next((n for n in plan["nodes"] if n["id"] == plan.get("answer_node")), None)
         if ans_node:
             r = first_results.get(ans_node["id"])
-            model_name = short_model((r or {}).get("model")) or models.get(ans_node["type"], "")
+            model_name = model_label(r) or models.get(ans_node["type"], "")
         who = TIER_WORD.get(choice, choice.replace("_", " "))
         a = (f"The estimator scored this request {cx['score']:.2f} ({cx['category'].replace('_', ' ')}), "
              if cx else "")
@@ -857,7 +870,7 @@ def answer_model(result: dict[str, Any]) -> tuple[str, str]:
     if not r or r["status"] != "executed":
         r = next((x for x in reversed(chosen["results"]) if x["status"] == "executed" and x.get("model")
                   and x["type"] != "verify"), None)
-    return ((r or {}).get("type", ""), short_model((r or {}).get("model")))
+    return ((r or {}).get("type", ""), model_label(r))
 
 
 def pathway_headline(result: dict[str, Any]) -> dict[str, str]:
@@ -910,10 +923,16 @@ def compare_headline(adaptive: dict[str, Any], baseline: dict[str, Any]) -> dict
 # "The fixed pipeline" always means baseline_strong (one call to the strong model, no routing).
 
 FIXED = "baseline_strong"
-MODE_ORDER = ("adaptive", "baseline_strong", "baseline_small")
-MODE_LABEL = {"adaptive": "NeuroRoute", "baseline_strong": "Fixed · strong", "baseline_small": "Fixed · small",
-              "oracle": "Oracle"}
+MODE_ORDER = ("adaptive", "baseline_strong", "baseline_medium", "baseline_small")
+MODE_LABEL = {"adaptive": "NeuroRoute", "baseline_strong": "Fixed · strong", "baseline_medium": "Fixed · medium",
+              "baseline_small": "Fixed · small", "oracle": "Oracle"}
 CATEGORY_ORDER = ("simple", "factual", "retrieval", "math", "vision", "complex")
+
+
+def run_modes(summary: dict[str, Any]) -> list[str]:
+    """The modes this run has, in display order (runs before P8 have no baseline_medium)."""
+    have = set(summary.get("modes") or []) | set(summary.get("metrics") or {})
+    return [m for m in MODE_ORDER if m in have] or list(MODE_ORDER)
 
 
 def default_run(runs: list[dict[str, Any]]) -> str | None:
@@ -1190,7 +1209,7 @@ def case_side_by_side(case: dict[str, Any]) -> list[dict[str, Any]]:
                     "detail": r.get("grade_detail") or "", "judge": bool(r.get("judge_used")),
                     "cost": r.get("estimated_cost_usd"), "latency_ms": r.get("latency_ms"),
                     "request_id": r.get("request_id"), "status": r.get("status"),
-                    "escalated": bool(r.get("escalated")), "models": r.get("models") or [],
+                    "escalated": bool(r.get("escalated")), "models": [short_model(x) for x in (r.get("models") or [])] if not r.get("roles") else r["roles"],
                     "outcome": escalation_outcome(r) if mode == "adaptive" else None})
     return out
 
@@ -1211,10 +1230,17 @@ def bench_footnotes(summary: dict[str, Any], run: dict[str, Any], pricing: dict[
     notes = []
     labels = summary.get("labels") or {}
     pricing = pricing or {}
-    todo = pricing.get("todo_verify", 0)
-    notes.append(f"Cost = {labels.get('cost', 'estimated cost at reference prices')} (config/pricing.yaml)"
-                 + (f"; {todo} of {pricing.get('model_count', '?')} model prices are still unverified placeholders"
-                    " (TODO-VERIFY)." if todo else "."))
+    cost = f"Cost = {labels.get('cost', 'estimated cost at reference prices')}"
+    prices = run.get("prices")
+    if prices:      # P8+: the run recorded the prices it used
+        todo = sorted(m for m, p in prices.items() if not p.get("verified"))
+        src = run.get("prices_source") or "config/pricing.yaml at run time"
+        notes.append(f"{cost} ({src}); "
+                     + (f"{len(todo)} of {len(prices)} model prices are unverified placeholders: {', '.join(todo)}."
+                        if todo else f"all {len(prices)} model prices checked on the provider's pricing page."))
+    else:           # older runs: costs were computed with the placeholder prices of that time
+        notes.append(f"{cost}. This run predates the verified prices (P8): its costs use the placeholder prices "
+                     "of that time (TODO-VERIFY). See the repriced copy, if there is one.")
     billed = sum((_m(summary, m).get("total_billed_usd") or 0) for m in MODE_ORDER)
     free = pricing.get("free_providers") or []
     notes.append(f"Free tier: {', '.join(free) if free else 'no provider'} marked free_tier; "
@@ -1247,7 +1273,7 @@ def trace_rows(traces: list[dict[str, Any]], query: str = "") -> list[dict[str, 
     out = []
     for t in traces:
         text = t.get("input_text") or ""
-        models = t.get("models_invoked") or []
+        models = [*(t.get("models_invoked") or []), *(t.get("roles_invoked") or [])]
         hay = " ".join([text, t.get("request_id") or "", t.get("mode") or "", *models]).lower()
         if q and q not in hay:
             continue
