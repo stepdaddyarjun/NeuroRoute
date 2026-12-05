@@ -129,3 +129,46 @@ def escalation_outcomes(bars: list[dict[str, Any]], theme: str) -> alt.Chart:
         x=x, y=y, tooltip=[alt.Tooltip("outcome:N"), alt.Tooltip("count:Q", title="cases")])
     txt = alt.Chart(df).mark_text(align="left", dx=8, fontWeight=700).encode(x=x, y=y, text="count:Q")
     return _style(alt.layer(bar, txt), theme)
+
+
+# P11 learning curve: NeuroRoute with memory off (accent blue, dashed) vs memory on (magenta, solid).
+# Validated as a pair (dataviz validator, all checks pass: light #2D5BFF/#A0369E, dark #4C7DFF/#E86AB8); the dash,
+# the legend and the end labels name each line, so colour is never the only cue.
+CURVE_COLORS = {"light": {"Memory off": "#2D5BFF", "Memory on": "#A0369E"},
+                "dark": {"Memory off": "#4C7DFF", "Memory on": "#E86AB8"}}
+
+
+def learning_curve(points: list[dict[str, Any]], theme: str) -> alt.Chart:
+    """Cumulative average cost per request index, both series; dots = memory changed the plan,
+    crosses (failure colour) = that change made the case worse. Tooltips carry calls and share changed."""
+    p = _pal(theme)
+    df = pd.DataFrame(points)
+    c = CURVE_COLORS["dark" if theme == "dark" else "light"]
+    order = list(c)
+    color = alt.Color("series:N", scale=alt.Scale(domain=order, range=[c[k] for k in order]), sort=order)
+    x = alt.X("i:Q", title="REQUEST INDEX (ORDER SEEN)", axis=alt.Axis(tickMinStep=1, format="d"))
+    y = alt.Y("cum_avg_cost:Q", axis=_usd_axis("CUM. AVG EST. COST (USD)"))
+    tip = [alt.Tooltip("i:Q", title="request"), alt.Tooltip("case_id:N", title="case"),
+           alt.Tooltip("series:N"), alt.Tooltip("cum_avg_cost:Q", title="cum. avg cost", format="$.6f"),
+           alt.Tooltip("calls:Q", title="cum. calls / request", format=".2f"),
+           alt.Tooltip("share_changed:Q", title="plans changed (cum.)", format=".0%"),
+           alt.Tooltip("action:N", title="memory action"), alt.Tooltip("worse:N", title="worse")]
+    base = alt.Chart(df).encode(x=x, y=y)
+    line = base.mark_line(strokeWidth=2, interpolate="linear").encode(
+        color=color, strokeDash=alt.StrokeDash("series:N", sort=order,
+                                               scale=alt.Scale(domain=order, range=[[5, 3], [1, 0]]), legend=None))
+    hover = base.mark_point(size=80, opacity=0).encode(color=alt.Color("series:N", legend=None), tooltip=tip)
+    changed = base.transform_filter("datum.changed").mark_point(filled=True, size=70, stroke=p["bg2"],
+                                                                 strokeWidth=1.5).encode(
+        color=alt.Color("series:N", scale=alt.Scale(domain=order, range=[c[k] for k in order]), legend=None),
+        tooltip=tip)
+    worse = base.transform_filter("datum.worse != ''").mark_point(shape="cross", filled=True, size=160,
+                                                                   color=p["c-fail"]).encode(tooltip=tip)
+    last = base.transform_window(rn="rank()", sort=[alt.SortField("i", order="descending")], groupby=["series"]) \
+        .transform_filter("datum.rn == 1")
+    # two fixed offsets so the end labels never sit on each other, even when the lines end at the same value
+    end_on = last.transform_filter("datum.series == 'Memory on'").mark_text(
+        align="left", dx=8, dy=-9, fontWeight=700).encode(text="series:N")
+    end_off = last.transform_filter("datum.series == 'Memory off'").mark_text(
+        align="left", dx=8, dy=9, fontWeight=700).encode(text="series:N")
+    return _style(alt.layer(line, changed, worse, hover, end_on, end_off), theme)

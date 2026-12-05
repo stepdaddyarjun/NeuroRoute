@@ -196,4 +196,74 @@ def make_charts(out_dir: Path) -> list[Path]:
     if "adaptive" in s["modes"]:
         paths.append(charts / "escalation_breakdown.png")
         escalation_breakdown(s, rows, paths[3])
+    if s.get("learning_curve"):                 # P11: only runs with adaptive AND adaptive_memory
+        paths.append(charts / "learning_curve.png")
+        learning_curve_chart(s, s["learning_curve"], paths[-1])
     return paths
+
+
+WORSE = "#c0392b"      # status red for "memory made this worse" (always with an x marker and a text label)
+
+
+def learning_curve_chart(s: dict, lc: dict, path: Path) -> None:
+    """P11: adaptive_memory vs adaptive, cumulative per request index (4 small multiples, one shared x axis).
+    Every case where memory changed the plan and the result got worse is marked with a red x and named."""
+    pts = lc["points"]
+    xs = [p["i"] for p in pts]
+    panels = [("cum. avg cost\n(USD per 1,000 req.)", "cum_avg_cost", 1000),
+              ("cum. model calls\nper request", "cum_calls_per_request", 1),
+              ("cum. accuracy (%)", "cum_accuracy", 100)]
+    fig, axes = plt.subplots(4, 1, figsize=(8.6, 8.8), dpi=150, sharex=True,
+                             gridspec_kw={"height_ratios": [3, 2, 2, 1.6]})
+    worse = {w["i"]: w for w in lc["worse_when_changed"]}
+    # where the cases switch source (dev -> heldout)
+    bounds = [p["i"] - 0.5 for prev, p in zip(pts, pts[1:]) if p.get("source") != prev.get("source")]
+    for ax, (label, key, scale) in zip(axes, panels):
+        lasts = {}
+        # memory (solid) first, adaptive (dashed) on top so the dashes stay visible where the lines coincide
+        for mode, suffix, style in (("adaptive_memory", "memory", "-"), ("adaptive", "adaptive", "--")):
+            ys = [None if p[f"{key}_{suffix}"] is None else p[f"{key}_{suffix}"] * scale for p in pts]
+            ax.plot(xs, ys, style, color=MODE_COLORS[mode], linewidth=2, label=mode)
+            lasts[mode] = next((y for y in reversed(ys) if y is not None), None)
+        if None not in lasts.values():      # end labels: the higher value above, the lower below (never overlap)
+            hi = max(lasts, key=lambda m: (lasts[m], m == "adaptive_memory"))
+            for mode, y in lasts.items():
+                ax.annotate(f"{'memory' if mode == 'adaptive_memory' else 'adaptive'} {y:.3g}", (xs[-1], y),
+                            xytext=(6, 6 if mode == hi else -6), textcoords="offset points", fontsize=8,
+                            color=TEXT, va="center")
+        for i, w in worse.items():
+            y = pts[i - 1][f"{key}_memory"]
+            if y is not None:
+                ax.scatter([i], [y * scale], marker="x", s=60, color=WORSE, linewidths=2, zorder=4)
+        ax.set_ylabel(label, color=TEXT2, fontsize=8)
+        for b in bounds:
+            ax.axvline(b, color=TEXT2, linewidth=0.8, linestyle=":")
+        if ax is not axes[0]:
+            _style(ax, "", False)
+    share = [100 * p["cum_share_changed"] for p in pts]
+    ax = axes[3]
+    ax.plot(xs, share, "-", color=MODE_COLORS["adaptive_memory"], linewidth=2)
+    ch = [p for p in pts if p["changed"]]
+    ax.scatter([p["i"] for p in ch], [100 * p["cum_share_changed"] for p in ch], s=24,
+               color=MODE_COLORS["adaptive_memory"], edgecolors="white", linewidths=1, zorder=3)
+    ax.set_ylabel("plans changed\nby memory (cum. %)", color=TEXT2, fontsize=8)
+    ax.set_xlabel("request index (order the memory run saw the cases)", color=TEXT2, fontsize=9)
+    ax.set_ylim(bottom=0)
+    for b in bounds:
+        ax.axvline(b, color=TEXT2, linewidth=0.8, linestyle=":")
+        ax.annotate("held-out starts", (b, ax.get_ylim()[1]), xytext=(3, -10), textcoords="offset points",
+                    fontsize=7, color=TEXT2)
+    _style(ax, "", False)
+    f = lc["final"]
+    nw = len(worse)
+    title = (f"Learning curve: memory changed {f['plans_changed']} of {lc['n']} plans; "
+             f"{nw} change{'s' if nw != 1 else ''} made things worse (red x)\n"
+             f"dashed = adaptive (memory off), solid = adaptive_memory\ncost = {COST_LABEL}")
+    _style(axes[0], title, s["mock"])
+    axes[0].legend(frameon=False, fontsize=8, loc="upper left")
+    for w in worse.values():
+        axes[0].annotate(f"#{w['i']} {w['case_id']}", (w["i"], pts[w["i"] - 1]["cum_avg_cost_memory"] * 1000),
+                         xytext=(4, 8), textcoords="offset points", fontsize=7, color=WORSE)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)

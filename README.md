@@ -194,6 +194,9 @@ The 5-minute judge demo script is in [`DEMO.md`](DEMO.md).
 .\.venv\Scripts\python.exe scripts\make_charts.py results\full-2
 .\.venv\Scripts\python.exe scripts\audit_sample.py results\full-2     # 10 rows to check by hand -> AUDIT.md
 ```
+Several case files can be given, e.g. `--cases data\eval\cases.jsonl data\eval\heldout.jsonl`: every row is
+tagged `dev` or `heldout`, and `summary.json` reports dev, held-out and combined separately (plus the learning
+curve when the run has `adaptive` and `adaptive_memory`, and the confidence quality of the adaptive modes).
 If a free-tier rate limit stops the run, run the same command again: finished pairs are skipped (resume).
 Add `--pause 15` if the tokens-per-minute limit keeps tripping.
 
@@ -284,6 +287,26 @@ repriced. Numbers copied unchanged from `results/full-1-repriced/summary.csv`:
 - Charts: `results/full-1/charts/` (placeholder prices) and `results/full-1-repriced/charts/` (real prices), and the
   dashboard's Benchmark view. The per-case table in the dashboard needs the git-ignored `raw/results.jsonl` files
   (they stay on the machine that ran the benchmark).
+
+### Router overhead (`results/overhead.json`, no model calls)
+
+How long NeuroRoute's own routing decision takes, before any model is called. `scripts/bench_overhead.py`:
+all 64 eval inputs × 200 repeats, mock mode, network blocked, one Python process on one core (dev laptop,
+CPython 3.12). Memory records are **synthetic** (they measure lookup speed, not routing quality).
+
+| stage | p50 ms | p95 ms |
+|---|---|---|
+| analyzer | 0.23 | 0.60 |
+| estimator (incl. BM25 retrieval probe) | 0.86 | 2.15 |
+| planner (no memory) | 0.33 | 0.68 |
+| memory lookup: 0 / 1k / 5k records | 0.05 / 13.5 / 64.3 | 0.10 / 20.9 / 95.7 |
+| **full decision**: 0 / 1k / 5k records | **1.7 / 15.6 / 66.7** | **3.6 / 24.1 / 99.3** |
+
+Decisions per second on one core: **519** (empty memory), **61** (1k records), **14** (5k records).
+Without memory the router adds about 2 ms to a request whose model call takes about 2-3 s. Memory lookup grows
+linearly with the store (it scores every record on every lookup), so at the 5,000-record cap it costs about
+70 ms per request. That is still small next to a model call, but it is the part to fix first (an inverted index)
+if the memory is meant to grow.
 
 ### Pricing assumptions
 

@@ -1286,3 +1286,90 @@ def trace_rows(traces: list[dict[str, Any]], query: str = "") -> list[dict[str, 
                     "mode": t.get("mode"), "mock": bool(t.get("mock")),
                     "escalated": bool(t.get("escalation_count"))})
     return out
+
+
+# ================================================================ P11: splits, learning curve, confidence quality
+
+SPLIT_LABEL = {"combined": "Dev + held-out", "dev": "Dev", "heldout": "Held-out"}
+CURVE_SERIES = {"adaptive": "Memory off", "adaptive_memory": "Memory on"}
+
+
+def split_options(summary: dict[str, Any]) -> list[str]:
+    """['combined', 'dev', 'heldout'] when the run has more than one source; [] otherwise (no selector)."""
+    splits = summary.get("splits") or {}
+    srcs = [s for s in splits if s != "combined"]
+    return ["combined", *srcs] if len(srcs) > 1 else []
+
+
+def split_summary(summary: dict[str, Any], split: str | None) -> dict[str, Any]:
+    """The summary seen through one split: same shape as the run summary (metrics, paired_cases, ...)."""
+    sp = (summary.get("splits") or {}).get(split or "combined")
+    return {**summary, **sp} if sp else summary
+
+
+def split_rows(rows: list[dict[str, Any]], split: str | None, run: dict[str, Any]) -> list[dict[str, Any]]:
+    """Rows of one source. Rows written before P11 have no source: they belong to the run's cases file."""
+    if not split or split == "combined":
+        return rows
+    name = str(run.get("cases_file") or "cases.jsonl").replace("\\", "/").rsplit("/", 1)[-1]
+    default = {"cases.jsonl": "dev", "heldout.jsonl": "heldout"}.get(name, name.rsplit(".", 1)[0])
+    return [r for r in rows if (r.get("source") or default) == split]
+
+
+def learning_points(lc: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Long format for the chart: one entry per request index and series."""
+    if not lc:
+        return []
+    worse = {w["i"]: "; ".join(w["problems"]) for w in lc.get("worse_when_changed") or []}
+    out = []
+    for p in lc["points"]:
+        for mode, suffix in (("adaptive", "adaptive"), ("adaptive_memory", "memory")):
+            out.append({"i": p["i"], "series": CURVE_SERIES[mode], "case_id": p["case_id"],
+                        "cum_avg_cost": p[f"cum_avg_cost_{suffix}"],
+                        "calls": p[f"cum_calls_per_request_{suffix}"],
+                        "share_changed": p["cum_share_changed"],
+                        "changed": bool(p["changed"]) and mode == "adaptive_memory",
+                        "action": p.get("action") or "",
+                        "worse": worse.get(p["i"], "") if mode == "adaptive_memory" else ""})
+    return out
+
+
+def learning_headline(lc: dict[str, Any] | None) -> dict[str, str]:
+    """Written from the curve's numbers; a change that made things worse is always named."""
+    if not lc:
+        return {"lead": "Learning curve: ", "emph": "needs adaptive and adaptive_memory", "tail": " in the same run"}
+    f = lc["final"]
+    nw = len(lc.get("worse_when_changed") or [])
+    d = delta(f["avg_cost_memory"], f["avg_cost_adaptive"])
+    cost = ("the same average cost" if d["better"] is None else
+            f"{abs(d['pct']):.1f}% {'lower' if d['better'] else 'higher'} average cost" if d["pct"] is not None else
+            "a different average cost")
+    worse = f"; {nw} change{'s' if nw != 1 else ''} made a case worse" if nw else "; no change made a case worse"
+    return {"lead": f"Memory changed {f['plans_changed']} of {lc['n']} plans: ", "emph": cost,
+            "tail": f", {f['calls_per_request_memory']:.2f} vs {f['calls_per_request_adaptive']:.2f} calls per "
+                    f"request{worse}"}
+
+
+def confidence_rows(cq: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The 5-bin table plus the accepted / escalated lines, as display rows."""
+    if not cq:
+        return []
+    rows = [{"label": b["range"], "n": b["n"], "accuracy": b["accuracy"], "kind": "bin"} for b in cq["bins"]]
+    rows.append({"label": "accepted first time", "n": cq["accepted"]["n"], "accuracy": cq["accepted"]["accuracy"],
+                 "kind": "group"})
+    rows.append({"label": "escalated (first answer)", "n": cq["escalated"]["n"],
+                 "accuracy": cq["escalated"]["accuracy"], "kind": "group"})
+    rows.append({"label": "escalated (after escalation)", "n": cq["escalated"]["n"],
+                 "accuracy": cq["escalated"].get("accuracy_after_escalation"), "kind": "group"})
+    return rows
+
+
+def confidence_quality_headline(cq: dict[str, Any] | None) -> dict[str, str]:
+    if not cq or not cq.get("n"):
+        return {"lead": "Confidence quality: ", "emph": "no graded first-pass answers", "tail": ""}
+    auc = cq.get("auroc")
+    if auc is None:
+        return {"lead": f"{cq['n']} first answers, ", "emph": "AUROC undefined", "tail": " (all right or all wrong)"}
+    word = "better than chance" if auc > 0.5 else ("no better than chance" if auc == 0.5 else "worse than chance")
+    return {"lead": "Confidence ranks right above wrong answers ", "emph": f"AUROC {auc:.2f}",
+            "tail": f", {word} (n = {cq['n']}; small n, not a calibration)"}

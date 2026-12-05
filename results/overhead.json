@@ -1,0 +1,98 @@
+{
+  "created": "2026-12-05T10:57:57+00:00",
+  "mock": true,
+  "network": "blocked",
+  "inputs": 64,
+  "repeats": 200,
+  "machine": {
+    "python": "3.12.6",
+    "implementation": "CPython",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel",
+    "system": "Windows"
+  },
+  "label": "router decision time only (no model call); one Python process, one thread; synthetic memory records measure lookup speed, not routing quality",
+  "startup_doc_index_ms": 13.549100003729109,
+  "stages": {
+    "analyzer": {
+      "n": 12800,
+      "p50_ms": 0.23164999947766773,
+      "p95_ms": 0.601859998641884,
+      "mean_ms": 0.3003722969208411,
+      "max_ms": 13.875000004190952
+    },
+    "estimator": {
+      "n": 12800,
+      "p50_ms": 0.8555000022170134,
+      "p95_ms": 2.1467999977176078,
+      "mean_ms": 0.9949575234469421,
+      "max_ms": 30.12229999876581
+    },
+    "planner (no memory)": {
+      "n": 12800,
+      "p50_ms": 0.3315499998279847,
+      "p95_ms": 0.6843600011052322,
+      "mean_ms": 0.38828777343269394,
+      "max_ms": 18.34269999380922
+    }
+  },
+  "memory": {
+    "0": {
+      "records": 0,
+      "index_build_ms": 0.25240000104531646,
+      "memory_lookup": {
+        "n": 12800,
+        "p50_ms": 0.048099995183292776,
+        "p95_ms": 0.10119999933522195,
+        "mean_ms": 0.06007467968686342,
+        "max_ms": 6.887699993967544
+      },
+      "full_decision": {
+        "n": 12800,
+        "p50_ms": 1.7282999979215674,
+        "p95_ms": 3.6470300045039035,
+        "mean_ms": 1.9285273594056207,
+        "max_ms": 56.08059999940451
+      },
+      "decisions_per_second_one_core": 518.5303672892687
+    },
+    "1000": {
+      "records": 1000,
+      "index_build_ms": 60.43409999983851,
+      "memory_lookup": {
+        "n": 12800,
+        "p50_ms": 13.469500001519918,
+        "p95_ms": 20.860755000830974,
+        "mean_ms": 14.355599070277094,
+        "max_ms": 204.67680000001565
+      },
+      "full_decision": {
+        "n": 12800,
+        "p50_ms": 15.550399999483489,
+        "p95_ms": 24.071524994360512,
+        "mean_ms": 16.442722617211416,
+        "max_ms": 119.14029999752529
+      },
+      "decisions_per_second_one_core": 60.81717871669563
+    },
+    "5000": {
+      "records": 5000,
+      "index_build_ms": 267.6646999971126,
+      "memory_lookup": {
+        "n": 12800,
+        "p50_ms": 64.25535000380478,
+        "p95_ms": 95.74370000227646,
+        "mean_ms": 67.70047649220771,
+        "max_ms": 395.7654000041657
+      },
+      "full_decision": {
+        "n": 12800,
+        "p50_ms": 66.65519999660319,
+        "p95_ms": 99.33849499648203,
+        "mean_ms": 71.02041869531263,
+        "max_ms": 7648.865399998613
+      },
+      "decisions_per_second_one_core": 14.080457682038425
+    }
+  }
+}

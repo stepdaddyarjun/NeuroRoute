@@ -14,7 +14,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P8 Real prices + cost-ordered ladder with reasoning effort + baseline_medium; full-1 repriced (adaptive 4.6% MORE than strong); 471 tests
 - [x] P9 Frozen held-out set (20 cases, SHA-256 pinned) + pathway repair (drop context) + bare-arithmetic fast paths + generative_task; 517 tests
 - [x] P10 Routing memory: learns the starting tier from its own runtime outcomes (no labels); skip-ahead / step-down ±1; real demo: step-down fired (7 calls); 541 tests
-- [ ] P11 Learning curve, confidence quality, router overhead, dev/held-out split
+- [x] P11 dev/held-out split in every summary, learning curve, confidence quality (AUROC, bins), router overhead benchmark, dashboard additions; 555 tests
 - [ ] P12 Final results write-up, dashboard touches, DEMO.md, SLIDES.md
 
 ## Log
@@ -731,3 +731,79 @@ passes alone and in two later full runs. `demo_scenarios.py --mock` → same as 
 - `results/check-mock-5/` was already untracked before P10; I did not touch it.
 
 **Next:** P11 (learning curve, confidence quality, router overhead, dev/held-out split) after approval and the P11 prompt.
+
+### P11 — Splits, learning curve, confidence quality, router overhead (2026-12-05)
+No real model calls in this phase ($0). Everything below was checked in mock mode / offline.
+
+**What works (555 tests pass, mock, no network; +14 new in `tests/test_p11.py`):**
+1. **Several case files.** `run_benchmark.py --cases data/eval/cases.jsonl data/eval/heldout.jsonl`. Each row gets
+   `source` (`dev` = cases.jsonl, `heldout` = heldout.jsonl, otherwise the file stem). The same case id in two
+   files is refused. `run.json` records `cases_files`, `sources` and `case_order` (`cases_file` is kept for older
+   readers). `summary.json` has `splits: {combined, dev, heldout}`. Each split is paired on its own cases and has
+   its own metrics, oracle, learning curve and confidence quality. The top-level `metrics` are the combined ones,
+   as before. `summary.csv` has a `split` column with one row per split × mode. The printed table shows every
+   split. Rows written before P11 (no `source`) count as the run's cases file.
+2. **Learning curve** (`neuroroute/benchmark/curves.py`). Compares adaptive_memory with adaptive on the same cases,
+   in the order the memory run executed them (their position in the results file). Per request index it gives the
+   cumulative average cost, cumulative calls per request, cumulative accuracy and the cumulative share of plans
+   changed by memory. Problems are listed by name, never averaged away:
+   - `worse_when_changed`: cases where memory changed the plan AND the answer became wrong, cost more or made
+     more calls than plain adaptive on the same case.
+   - `unchanged_but_grade_differs`: same plan, different grade (model randomness, not memory).
+
+   Chart: `charts/learning_curve.png` in the existing matplotlib style. It has 4 panels on one x axis. Adaptive is
+   dashed and adaptive_memory solid (a validated colour pair). Every "worse" case is a red x with its id, and the
+   title states how many there were. A dotted line marks where the held-out cases start.
+3. **Confidence quality** (adaptive and adaptive_memory rows). New row fields: `first_confidence`,
+   `first_accepted` and `first_correct` (the grade of the FIRST answer: the pre-escalation grade if it escalated,
+   otherwise the final one). Measured:
+   - the AUROC of first-pass confidence for predicting correctness (pure Python, ties count 1/2, checked against
+     hand-computed values);
+   - the accuracy of accepted answers, of escalated answers (their first answer and after escalation), and of
+     answers neither accepted nor escalated;
+   - a 5-bin table (range, n, accuracy).
+
+   Labelled "small n, not a calibration". Older rows: a non-escalated row uses its final answer
+   (`derived_from_final`); an escalated one is left out and counted.
+4. **Router overhead**: `scripts/bench_overhead.py`. Mock mode, sockets blocked (any connect raises), all 64 eval
+   inputs × 200 repeats, memory stores of 0 / 1k / 5k synthetic records (fixed seed, temp folder; `data/memory`
+   is never touched). Writes `results/overhead.json`. The full run took ~30 min on the dev laptop.
+
+| stage | p50 ms | p95 ms |
+|---|---|---|
+| analyzer | 0.23 | 0.60 |
+| estimator (incl. BM25 probe) | 0.86 | 2.15 |
+| planner (no memory) | 0.33 | 0.68 |
+| memory lookup 0 / 1k / 5k | 0.05 / 13.5 / 64.3 | 0.10 / 20.9 / 95.7 |
+| full decision 0 / 1k / 5k | 1.7 / 15.6 / 66.7 | 3.6 / 24.1 / 99.3 |
+
+   Decisions/s on one core: 519 / 61 / 14. **Finding:** memory lookup is linear in the store size (rank-bm25
+   scores every record, then a Python loop over every record). At the 5,000-record cap it adds ~70 ms per
+   request. That is small next to a ~2-3 s model call, but it is the scalability limit. Not fixed in this phase
+   (out of scope). The fix would be an inverted index that scores only the records sharing a word with the query.
+5. **Dashboard, Benchmark view:**
+   - a "Cases" selector (Dev + held-out / Dev / Held-out), shown only when the run has more than one source. It
+     switches the summary, the charts, the category table and the case table to that split;
+   - a learning-curve chart (Altair): cumulative average cost, memory off vs on; dots where memory changed the
+     plan, crosses where that made things worse; tooltips with calls and share changed;
+   - a confidence-quality table.
+
+   The headlines are written from the numbers, and a worse change is always named. No other UI changes. Checked
+   with Streamlit AppTest (renders, the selector switches 6 → 3 cases). **Not checked by eye in a browser yet.**
+
+**Mock full run (pipeline check only, numbers are meaningless):** 64 cases × 5 modes = 320 rows, 0 errors. In
+mock, memory changed 0 plans, so the curves lie on top of each other. The "worse" marker was checked on a
+hand-edited scratch copy (not in results/).
+
+**Changed existing code (stated reason):** `metrics.summarize` was split into `_split` + `summarize` so every split
+uses the same code. `format_table` now prints one block per split. `run_benchmark` takes `sources=`, and
+`cases_path` may be a list. Section 02's heading counts its views. No existing test changed.
+
+**Doesn't / open:**
+- No real run with the split, adaptive_memory or the new first-pass fields yet: that is the final real run (below).
+- Memory lookup scales linearly (see 4).
+- The dashboard's learning curve shows cost only. Calls and share changed appear in its tooltip and headline. The
+  PNG has all four panels.
+- `results/check-mock-5/` is still untracked; I did not touch it.
+
+**Next:** the final real run (command in the P11 report), then P12.

@@ -128,6 +128,23 @@ def _category_table(summary: dict[str, Any]) -> None:
             f'<tbody>{"".join(body)}</tbody></table></div>')
 
 
+def _confidence_table(cq: dict[str, Any]) -> None:
+    """P11: first-pass heuristic confidence against that answer's grade (adaptive rows). Small n, not a calibration."""
+    body = []
+    for r in vm.confidence_rows(cq):
+        cls = ' class="grp"' if r["kind"] == "group" and r["label"].startswith("accepted") else ""
+        body.append(f'<tr{cls}><td><b>{ui.esc(r["label"])}</b></td><td class="num">{r["n"]}</td>'
+                    f'<td class="num">{vm.pct(r["accuracy"])}</td></tr>')
+    left = cq.get("left_out") or {}
+    foot = (f'{ui.esc(cq.get("label", ""))}. Left out: {left.get("ungraded", 0)} ungraded, '
+            f'{left.get("missing_first_pass", 0)} without a first-pass confidence.')
+    with st.container(key="nr_chart_conf"):
+        st.html(f'<h3 class="nr-h3">{ui.headline_html(vm.confidence_quality_headline(cq))}</h3>'
+                '<div class="nr-tablewrap"><table class="nr-table"><thead><tr><th>FIRST-PASS CONFIDENCE</th>'
+                '<th class="num">ANSWERS</th><th class="num">ACCURACY</th></tr></thead>'
+                f'<tbody>{"".join(body)}</tbody></table></div><p class="nr-meta">{foot}</p>')
+
+
 def _grade_cell(r: dict | None) -> str:
     if not r:
         return '<td class="c">-</td>'
@@ -230,15 +247,26 @@ def render(ctx: dict[str, Any]) -> None:
         ss.bench_run = default
     order = sorted(runs, key=lambda r: (r["mock"], r.get("created") or ""), reverse=False)
     order = [r for r in order if not r["mock"]][::-1] + [r for r in order if r["mock"]][::-1]
+    data = None
     with st.container(key="nr_runpick", horizontal=True, vertical_alignment="bottom"):
         st.selectbox("Results folder", [r["run_id"] for r in order], key="bench_run",
                      format_func=lambda rid: vm.run_label(by_id[rid]),
                      placeholder="Choose a results folder (only mock runs found)")
-    if not ss.bench_run:
+        if ss.bench_run:
+            data = load_run(by_id[ss.bench_run]["dir"])
+            splits = vm.split_options(data["summary"])          # P11: dev / held-out / combined
+            if splits:
+                if ss.get("bench_split") not in splits:
+                    ss.bench_split = "combined"
+                st.segmented_control("Cases", splits, key="bench_split", required=True,
+                                     format_func=lambda sp: vm.SPLIT_LABEL.get(sp, sp))
+    if data is None:
         ui.hint("No REAL run found in results/. A mock run can be opened but is never the default.")
         return
-    data = load_run(by_id[ss.bench_run]["dir"])
-    run, summary, rows = data["run"], data["summary"], data["rows"]
+    split = ss.get("bench_split") if vm.split_options(data["summary"]) else None
+    run = data["run"]
+    summary = vm.split_summary(data["summary"], split)
+    rows = vm.split_rows(data["rows"], split, run)
     if run.get("mock") and not ctx.get("mock_banner"):
         st.html('<div class="nr-mockbar">■ MOCK RUN: simulated outputs, excluded from benchmark claims</div>')
 
@@ -252,7 +280,11 @@ def render(ctx: dict[str, Any]) -> None:
 
     # 02 charts
     theme = ui.current_theme()
-    ui.section(2, "Charts", {"lead": "Four views of ", "emph": "the same run", "tail": ""})
+    lc = summary.get("learning_curve")
+    cq = (summary.get("confidence_quality") or {}).get("adaptive")
+    n_views = 4 + bool(lc) + bool(cq)
+    ui.section(2, "Charts", {"lead": f"{['Four', 'Five', 'Six'][n_views - 4]} views of ", "emph": "the same run",
+                             "tail": ""})
     c1, c2 = st.columns(2, gap="large")
     with c1:
         _chart_card(vm.acc_cost_headline(summary), charts.accuracy_vs_cost(vm.acc_cost_points(summary), theme), "acc")
@@ -266,6 +298,14 @@ def render(ctx: dict[str, Any]) -> None:
     with c4:
         eo = vm.escalation_outcomes(rows)
         _chart_card(vm.escalation_headline(eo), charts.escalation_outcomes(eo["bars"], theme), "esc")
+    if lc or cq:                         # P11: learning curve (adaptive_memory vs adaptive) + confidence quality
+        c5, c6 = st.columns(2, gap="large")
+        if lc:
+            with c5:
+                _chart_card(vm.learning_headline(lc), charts.learning_curve(vm.learning_points(lc), theme), "learn")
+        if cq:
+            with (c6 if lc else c5):
+                _confidence_table(cq)
 
     # 03 per category
     ui.section(3, "By category", {"lead": "Accuracy and cost ", "emph": "per category", "tail": ""})

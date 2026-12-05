@@ -84,3 +84,33 @@ def load_cases(path: Path = DEFAULT_CASES) -> list[Case]:
     if dupes:
         raise ValueError(f"{path}: duplicate case ids {dupes}")
     return cases
+
+
+# P11: every benchmark row is tagged with the file its case came from
+SOURCE_NAMES = {"cases.jsonl": "dev", "heldout.jsonl": "heldout"}
+
+
+def source_name(path: Path | str) -> str:
+    """dev = cases.jsonl (the cases the router was built on), heldout = heldout.jsonl (frozen, never tuned on);
+    any other file = its stem."""
+    p = Path(path)
+    return SOURCE_NAMES.get(p.name, p.stem)
+
+
+def load_sources(paths: list[Path]) -> tuple[list[Case], dict[str, str]]:
+    """Cases of several files in order (file by file) + {case_id: source}. Refuses a case id used twice
+    across files and two files with the same source name."""
+    cases: list[Case] = []
+    sources: dict[str, str] = {}
+    names: dict[str, Path] = {}
+    for path in paths:
+        name = source_name(path)
+        if name in names:
+            raise ValueError(f"{path} and {names[name]} have the same source name {name!r}")
+        names[name] = Path(path)
+        for c in load_cases(path):
+            if c.id in sources:
+                raise ValueError(f"case id {c.id!r} is in {path} and in the {sources[c.id]!r} file")
+            sources[c.id] = name
+            cases.append(c)
+    return cases, sources

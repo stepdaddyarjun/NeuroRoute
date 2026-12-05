@@ -4,6 +4,8 @@
   .\\.venv\\Scripts\\python.exe scripts\\run_benchmark.py --modes adaptive baseline_strong baseline_small ^
         --cases data\\eval\\cases.jsonl --out results\\<timestamp>
 
+P11: several case files, e.g. --cases data\\eval\\cases.jsonl data\\eval\\heldout.jsonl. Every row is
+tagged with its source (dev = cases.jsonl, heldout = heldout.jsonl); summaries report dev, held-out and combined.
 Resume: run the same command with the same --out. Pairs that already have an "ok" row are skipped.
 Mock and real rows are never mixed: a run directory is either mock or real.
 Before running it prints an estimate of the model calls (planner dry run, no model call).
@@ -26,7 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     modes = ["adaptive", "baseline_strong", "baseline_medium", "baseline_small"]
     # P10: adaptive_memory (adaptive + online routing memory, per-run memory.jsonl starting empty) on request
     ap.add_argument("--modes", nargs="+", default=modes, choices=modes + ["adaptive_memory"])
-    ap.add_argument("--cases", type=Path, default=ROOT / "data" / "eval" / "cases.jsonl")
+    ap.add_argument("--cases", type=Path, nargs="+", default=[ROOT / "data" / "eval" / "cases.jsonl"],
+                    help="one or more case files (rows are tagged dev / heldout / <file stem>)")
     ap.add_argument("--out", type=Path, help="run directory (default results/<timestamp>); reuse it to resume")
     ap.add_argument("--limit", type=int, help="only the first N cases (after --ids)")
     ap.add_argument("--ids", nargs="+", help="only these case ids")
@@ -43,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.mock or args.real:
         os.environ["NEUROROUTE_MOCK"] = "true" if args.mock else "false"
 
-    from neuroroute.benchmark.dataset import load_cases
+    from neuroroute.benchmark.dataset import load_sources
     from neuroroute.benchmark.metrics import format_table, write_summary
     from neuroroute.benchmark.runner import MixedRunError, estimate_calls, make_judge, regrade, run_benchmark
 
@@ -51,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.out:
             print("--regrade needs --out <run directory>")
             return 2
-        r = regrade(args.out, load_cases(args.cases))
+        r = regrade(args.out, load_sources(args.cases)[0])
         print(f"Re-graded {args.out} with the current graders (no model calls): {r['changed']} of {r['rows']} "
               "rows changed grade (llm_judge rows kept).")
         print(format_table(write_summary(args.out)))
@@ -66,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         if problems:
             print("Real mode is not ready:", problems)
             return 2
-    cases = load_cases(args.cases)
+    cases, sources = load_sources(args.cases)
     if args.ids:
         wanted = set(args.ids)
         cases = [c for c in cases if c.id in wanted]
@@ -78,7 +81,9 @@ def main(argv: list[str] | None = None) -> int:
 
     router = NeuroRouter(settings)
     est = estimate_calls(router, cases, modes)
-    print(f"{'MOCK' if settings.mock else 'REAL'} benchmark: {len(cases)} cases x {len(modes)} modes "
+    per_src = {s: sum(1 for c in cases if sources[c.id] == s) for s in dict.fromkeys(sources.values())}
+    print(f"{'MOCK' if settings.mock else 'REAL'} benchmark: {len(cases)} cases "
+          f"({', '.join(f'{n} {s}' for s, n in per_src.items())}) x {len(modes)} modes "
           f"({', '.join(m.value for m in modes)}) -> {out}")
     print(f"Estimated model calls: {est['min_calls']}-{est['max_calls']} (incl. llm_judge calls; already-done pairs "
           "are skipped, so a resume makes fewer).")
@@ -90,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     try:
-        result = run_benchmark(router, cases, modes, out, cases_path=args.cases, judge=make_judge(settings),
+        result = run_benchmark(router, cases, modes, out, cases_path=args.cases, sources=sources, judge=make_judge(settings),
                                pause_s=pause)
     except MixedRunError as exc:
         print(f"REFUSED: {exc}")

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from neuroroute.adapters.factory import create_adapter
-from neuroroute.benchmark.dataset import IMAGES_DIR, Case, GraderName
+from neuroroute.benchmark.dataset import IMAGES_DIR, Case, GraderName, source_name
 from neuroroute.benchmark.graders import Grade, Judge, grade
 from neuroroute.core.config import ConfigError, Settings
 from neuroroute.core.pricing import PriceTable
@@ -80,7 +80,12 @@ def check_run_dir(out_dir: Path, mock: bool) -> None:
                             f"add {'mock' if mock else 'real'} rows.")
 
 
-def write_run_meta(out_dir: Path, settings: Settings, cases_path: Path, modes: list[Mode]) -> dict:
+def _paths(cases_path: Path | list[Path]) -> list[Path]:
+    return [Path(p) for p in cases_path] if isinstance(cases_path, (list, tuple)) else [Path(cases_path)]
+
+
+def write_run_meta(out_dir: Path, settings: Settings, cases_path: Path | list[Path], modes: list[Mode],
+                   case_order: list[str] | None = None) -> dict:
     out_dir = Path(out_dir)
     run_file = out_dir / RUN_FILE
     meta = json.loads(run_file.read_text(encoding="utf-8")) if run_file.is_file() else {
@@ -88,7 +93,11 @@ def write_run_meta(out_dir: Path, settings: Settings, cases_path: Path, modes: l
         "mock": settings.mock}
     meta.update({
         "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "cases_file": str(cases_path), "modes": sorted(set(meta.get("modes", [])) | {m.value for m in modes}),
+        # P11: several case files; "cases_file" kept (the first file) for readers written before P11
+        "cases_file": str(_paths(cases_path)[0]),
+        "cases_files": sorted(set(meta.get("cases_files", [])) | {str(p) for p in _paths(cases_path)}),
+        "sources": sorted(set(meta.get("sources", [])) | {source_name(p) for p in _paths(cases_path)}),
+        "modes": sorted(set(meta.get("modes", [])) | {m.value for m in modes}),
         "models": {r.value: settings.model_for(r) for r in ModelRole},
         "reasoning_effort": {r.value: settings.roles[r].reasoning_effort for r in ModelRole},
         "role_labels": {r.value: settings.label_for(r) for r in ModelRole},
@@ -98,6 +107,8 @@ def write_run_meta(out_dir: Path, settings: Settings, cases_path: Path, modes: l
         "labels": {"cost": "estimated cost at reference prices",
                    "confidence": "heuristic confidence (not a calibrated probability)"},
     })
+    if case_order:
+        meta["case_order"] = case_order
     out_dir.mkdir(parents=True, exist_ok=True)
     run_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return meta
@@ -131,7 +142,7 @@ def infra_status(trace: Trace) -> tuple[str, str | None]:
 
 
 def build_row(case: Case, mode: Mode, trace: Trace, final: Grade, pre: Grade | None, status: str,
-              status_detail: str | None) -> dict:
+              status_detail: str | None, source: str | None = None) -> dict:
     first = trace.attempts[0] if trace.attempts else None
     mem = trace.initial_plan.memory if trace.initial_plan else None
     verdicts = [("missing" if a.verifier_verdict is None else a.verifier_verdict) for a in trace.attempts
@@ -139,7 +150,7 @@ def build_row(case: Case, mode: Mode, trace: Trace, final: Grade, pre: Grade | N
     judge_tokens = final.judge_input_tokens + final.judge_output_tokens + (
         (pre.judge_input_tokens + pre.judge_output_tokens) if pre else 0)
     return {
-        "case_id": case.id, "category": case.category.value, "mode": mode.value, "mock": trace.mock,
+        "case_id": case.id, "source": source, "category": case.category.value, "mode": mode.value, "mock": trace.mock,
         "status": status, "status_detail": status_detail,
         "request_id": trace.request_id, "timestamp": trace.timestamp,
         "input": case.input, "image": case.image, "expected": case.expected, "grader": case.grader.value,
@@ -159,7 +170,12 @@ def build_row(case: Case, mode: Mode, trace: Trace, final: Grade, pre: Grade | N
         "escalated": trace.escalation_count > 0,
         "escalation_refused": bool(trace.escalations) and trace.escalation_count == 0,
         "escalation_signals": [s for e in trace.escalations for s in e.failed_signals],
-        "confidence": trace.confidence, "low_confidence": trace.low_confidence, "abstained": trace.abstained,
+        "confidence": trace.confidence,
+        # P11 confidence quality: the FIRST pass (before any escalation), its confidence and that answer's grade
+        "first_confidence": first.confidence if first else None,
+        "first_accepted": first.accepted if first else None,
+        "first_correct": (pre.correct if pre else None) if trace.escalation_count else final.correct,
+        "low_confidence": trace.low_confidence, "abstained": trace.abstained,
         "termination": trace.termination_reason.value, "verifier_verdicts": verdicts,
         "truncated": any(r.truncated for r in trace.node_results),
         "judge_tokens": judge_tokens, "judge_model": final.judge_model,
@@ -170,7 +186,8 @@ def build_row(case: Case, mode: Mode, trace: Trace, final: Grade, pre: Grade | N
     }
 
 
-def run_case(router, case: Case, mode: Mode, judge: Judge | None, memory: RoutingMemory | None = None) -> dict:
+def run_case(router, case: Case, mode: Mode, judge: Judge | None, memory: RoutingMemory | None = None,
+             source: str | None = None) -> dict:
     req = _request(case, mode)
     if mode == Mode.adaptive_memory:
         if memory is None:
@@ -184,12 +201,12 @@ def run_case(router, case: Case, mode: Mode, judge: Judge | None, memory: Routin
     if status != "ok":      # a failed model call measures the provider, not the router: never graded
         final = Grade(correct=None, grader=case.grader.value, detail=f"NOT GRADED: {status}",
                       judge_used=case.grader == GraderName.llm_judge)
-        return build_row(case, mode, trace, final, None, status, detail)
+        return build_row(case, mode, trace, final, None, status, detail, source)
     final = grade(case, trace.final_answer, abstained=trace.abstained, judge=judge)
     pre = None
     if trace.escalation_count and trace.attempts and status == "ok":
         pre = grade(case, trace.attempts[0].answer, judge=judge)
-    return build_row(case, mode, trace, final, pre, status, detail)
+    return build_row(case, mode, trace, final, pre, status, detail, source)
 
 
 def regrade(out_dir: Path, cases: list[Case]) -> dict:
@@ -205,6 +222,10 @@ def regrade(out_dir: Path, cases: list[Case]) -> dict:
         g = grade(case, r.get("answer"), abstained=bool(r.get("abstained")))
         if r.get("pre_escalation_answer") is not None:
             r["pre_escalation_correct"] = grade(case, r["pre_escalation_answer"]).correct
+            if "first_correct" in r:
+                r["first_correct"] = r["pre_escalation_correct"]
+        elif "first_correct" in r and not r.get("escalated"):
+            r["first_correct"] = g.correct
         if g.correct != r.get("correct"):
             r["regraded_from"] = r.get("correct")
             changed += 1
@@ -233,12 +254,19 @@ def estimate_calls(router, cases: list[Case], modes: list[Mode]) -> dict:
     return {"min_calls": lo, "max_calls": hi}
 
 
-def run_benchmark(router, cases: list[Case], modes: list[Mode], out_dir: Path, *, cases_path: Path,
-                  judge: Judge | None = None, pause_s: float = 0.0, log: Callable[[str], None] = print) -> dict:
+def run_benchmark(router, cases: list[Case], modes: list[Mode], out_dir: Path, *, cases_path: Path | list[Path],
+                  sources: dict[str, str] | None = None, judge: Judge | None = None, pause_s: float = 0.0,
+                  log: Callable[[str], None] = print) -> dict:
+    """sources: {case_id: "dev" | "heldout" | ...}; default = the source name of the (single) cases file."""
     settings: Settings = router.settings
     out_dir = Path(out_dir)
     check_run_dir(out_dir, settings.mock)
-    write_run_meta(out_dir, settings, cases_path, modes)
+    if sources is None:
+        paths = _paths(cases_path)
+        if len(paths) != 1:
+            raise ValueError("several case files need sources={case_id: source}")
+        sources = {c.id: source_name(paths[0]) for c in cases}
+    write_run_meta(out_dir, settings, cases_path, modes, case_order=[c.id for c in cases])
     done = {k for k, r in latest_rows(read_rows(out_dir)).items() if r["status"] == "ok"}
     raw = raw_path(out_dir)
     raw.parent.mkdir(parents=True, exist_ok=True)
@@ -255,11 +283,11 @@ def run_benchmark(router, cases: list[Case], modes: list[Mode], out_dir: Path, *
     stopped = None
     for i, (case, mode) in enumerate(todo, 1):
         try:
-            row = run_case(router, case, mode, judge, memory)
+            row = run_case(router, case, mode, judge, memory, sources.get(case.id))
         except ConfigError:
             raise                       # missing key/model: a hard error, never a silent fallback
         except Exception as exc:        # noqa: BLE001 - recorded as an error row, never as an answer
-            row = {"case_id": case.id, "category": case.category.value, "mode": mode.value, "mock": settings.mock,
+            row = {"case_id": case.id, "source": sources.get(case.id), "category": case.category.value, "mode": mode.value, "mock": settings.mock,
                    "status": "error", "status_detail": f"{type(exc).__name__}: {exc}"[:500],
                    "input": case.input, "grader": case.grader.value, "answer": None, "correct": None}
         with raw.open("a", encoding="utf-8") as fh:
