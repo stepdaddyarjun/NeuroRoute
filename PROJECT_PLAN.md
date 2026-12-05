@@ -159,6 +159,16 @@ Reprice `results/full-1` at real prices without new calls. Smoke test sends each
 
 ## P10 — Routing memory (self-optimization from its own traces, no labels)
 
+**Acceptance** (from the P10 prompt)
+- [x] `neuroroute/learning/memory.py` `RoutingMemory`: append-only JSONL `data/memory/real.jsonl` / `mock.jsonl` (never mixed), one record per finished adaptive request with all listed fields; baselines and failed requests never write; `data/memory/*.jsonl` git-ignored, README kept
+- [x] Lookup: BM25 (rank-bm25) over stored queries, similarity in [0,1], same task_type + has_image, top 5, `min_similarity` 0.55; lazy rebuild when the file changes; cap 5000 (oldest dropped)
+- [x] Policy in the planner after the rule tier, before the budget fit: SKIP-AHEAD and STEP-DOWN with `min_support` 2, thresholds in settings.yaml; ±1 tier; never removes retrieve/calculator/verify; budget wins; conflict = no change; every lookup recorded as a `memory` routing decision (incl. "not enough support")
+- [x] Written in finalize after the trace; `memory.enabled` + per-request `use_memory`; benchmark mode `adaptive_memory`; plain adaptive neither reads nor writes
+- [x] Online learning in the benchmark: file order, per-run `results/<run>/memory.jsonl` starting empty; rows store `memory_influence` and `memory_changed_plan`
+- [x] API: `GET /memory/stats`, `POST /memory/reset?confirm=true`
+- [x] Offline tests (similarity/filtering, support 2 not 1, step-down blocks, ±1, conflict, baselines never write, plain adaptive never reads, mock/real apart)
+- [x] Real demo check: 7 calls; step-down fired on the 3rd similar request; skip-ahead did not fire, and the run shows why
+
 ## P11 — Learning curve, confidence quality, router overhead, dev/held-out split
 
 ## P12 — Final results write-up, dashboard touches, DEMO.md, SLIDES.md

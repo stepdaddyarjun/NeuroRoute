@@ -88,6 +88,9 @@ class Mode(StrEnum):
     baseline_strong = "baseline_strong"
     baseline_medium = "baseline_medium"   # P8: same fixed pipeline with MEDIUM_LLM
     baseline_small = "baseline_small"
+    # P10: benchmark mode only = adaptive WITH routing memory (online, per-run memory file). A trace of such a
+    # request still says mode "adaptive"; its plan's `memory` field shows what memory did.
+    adaptive_memory = "adaptive_memory"
 
 
 class NodeStatus(StrEnum):
@@ -270,6 +273,32 @@ class PlanEstimate(Strict):
     prices_known: bool = True
 
 
+class MemoryNeighbour(Strict):
+    """A similar past request found in routing memory, with the outcome NeuroRoute observed at runtime."""
+    memory_id: str
+    similarity: float = Field(ge=0.0, le=1.0)
+    first_tier: str
+    first_accepted: bool | None = None
+    first_confidence: float | None = None
+    escalated: bool = False
+    escalation_kind: str | None = None     # tier_only | tier_plus_other | pathway_repair | other
+    final_tier: str
+    final_accepted: bool = False
+
+
+class MemoryInfluence(Strict):
+    """What routing memory looked at and changed for one plan (P10). Every lookup is recorded, also 'no change'."""
+    store: str                              # mock | real | the per-run file name
+    action: str = "none"                    # skip_ahead | step_down | none
+    rule_tier: str | None = None            # tier from the rules, before memory
+    memory_tier: str | None = None          # tier memory asked for (None = no change asked)
+    planned_tier: str | None = None         # tier in the final plan (after the budget fit, which always wins)
+    changed_plan: bool = False              # the plan differs from the plan without memory
+    neighbours: list[MemoryNeighbour] = Field(default_factory=list)
+    support_ids: list[str] = Field(default_factory=list)
+    reason: str
+
+
 def topological_order(nodes: list[PlanNode]) -> list[str]:
     """Kahn's algorithm. Keeps the plan's listed order among ready nodes. Raises on cycles."""
     ids = [n.id for n in nodes]
@@ -322,6 +351,7 @@ class ExecutionPlan(Strict):
     confidence_threshold: float = Field(ge=0.0, le=1.0)
     overrides: dict[str, str | float] = Field(default_factory=dict)
     stopping_conditions: list[StoppingCondition] = Field(min_length=1)
+    memory: MemoryInfluence | None = None   # P10: None = memory was not consulted for this plan
 
     @model_validator(mode="after")
     def _validate_graph(self) -> "ExecutionPlan":
@@ -396,6 +426,7 @@ class RouteRequest(Strict):
     budget_preset: str | None = None
     confidence_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     request_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+    use_memory: bool | None = None   # P10: None = settings memory.enabled; false = neither read nor write memory
 
     @model_validator(mode="after")
     def _not_empty(self) -> "RouteRequest":

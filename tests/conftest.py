@@ -9,6 +9,9 @@ import socket
 # so the real .env is never loaded during tests.
 os.environ["NEUROROUTE_SKIP_DOTENV"] = "1"
 os.environ["NEUROROUTE_MOCK"] = "true"
+# P10: routing memory never touches data/memory/ during tests (each test also gets its own folder below).
+import tempfile  # noqa: E402
+os.environ["NEUROROUTE_MEMORY_DIR"] = tempfile.mkdtemp(prefix="nr-memory-")
 
 import pytest  # noqa: E402
 
@@ -20,8 +23,9 @@ KEY_VARS = ["GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_COMPATIBLE_API_KEY", "OPEN
 
 
 @pytest.fixture(autouse=True)
-def _isolate(monkeypatch: pytest.MonkeyPatch) -> None:
+def _isolate(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     monkeypatch.setenv("NEUROROUTE_SKIP_DOTENV", "1")
+    monkeypatch.setenv("NEUROROUTE_MEMORY_DIR", str(tmp_path / "memory"))
     monkeypatch.setenv("NEUROROUTE_MOCK", "true")
     for var in KEY_VARS:
         monkeypatch.delenv(var, raising=False)

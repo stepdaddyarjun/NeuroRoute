@@ -6,6 +6,8 @@
   POST /baseline?mode=...       fixed pipeline (baseline_strong | baseline_medium | baseline_small)
   GET  /traces?limit=20         newest traces first
   GET  /traces/{request_id}     one recorded trace (dashboard: benchmark case -> its pathway)
+  GET  /memory/stats            routing memory (P10): records, per task type, skip-aheads / step-downs applied
+  POST /memory/reset?confirm=true   delete every routing-memory record of this mode (mock or real)
 
 Start (PowerShell, repo root):
   .\\.venv\\Scripts\\python.exe -m uvicorn neuroroute.api.main:app --port 8000
@@ -121,6 +123,7 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
             "roles": roles,
             "providers": {name: {"key_set": pc.api_key is not None} for name, pc in settings.providers.items()},
             "escalation_enabled": settings.app.escalation.enabled,
+            "memory_enabled": settings.app.memory.enabled,
             "retrieval": {"documents": router.retriever.doc_count, "chunks": len(router.retriever.chunks),
                           "relevance_threshold": settings.app.retrieval.relevance_threshold},
             "budget_presets": sorted(settings.app.budgets),
@@ -131,9 +134,11 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
 
     @app.post("/plan")
     def plan(req: RouteRequest) -> JSONResponse:
+        # With memory on, the dry run READS routing memory (never writes) to show what it would change.
         result = dry_run(req.text, req.image_b64, settings=settings, prices=router.prices, probe=router.probe,
                          budget_preset=req.budget_preset, confidence_threshold=req.confidence_threshold,
-                         request_id=req.request_id)
+                         request_id=req.request_id, memory=router.memory_for(req),
+                         use_memory_override=req.use_memory)
         return _json(result)
 
     @app.post("/route")
@@ -142,7 +147,7 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
 
     @app.post("/baseline")
     def baseline(req: RouteRequest, mode: Mode = Query(Mode.baseline_strong)) -> JSONResponse:
-        if mode == Mode.adaptive:
+        if mode in (Mode.adaptive, Mode.adaptive_memory):
             return _json({"error": "bad_request",
                           "detail": "mode must be baseline_strong, baseline_medium or baseline_small"}, 400)
         return _json(route_response(router.baseline(req, mode)))
@@ -157,6 +162,19 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
         if rec is None:
             return _json({"error": "not_found", "detail": f"no trace with request_id {request_id!r}"}, 404)
         return _json({"trace": rec})
+
+    @app.get("/memory/stats")
+    def memory_stats() -> JSONResponse:
+        return _json({"enabled": settings.app.memory.enabled, **router.memory.stats(),
+                      "note": "learned only from NeuroRoute's own runtime signals (confidence, acceptance, "
+                              "escalation, cost, latency); never from benchmark labels"})
+
+    @app.post("/memory/reset")
+    def memory_reset(confirm: bool = Query(False)) -> JSONResponse:
+        if not confirm:
+            return _json({"error": "bad_request",
+                          "detail": "this deletes every routing-memory record; call again with ?confirm=true"}, 400)
+        return _json({"deleted_records": router.memory.reset(), "store": router.memory.label})
 
     return app
 

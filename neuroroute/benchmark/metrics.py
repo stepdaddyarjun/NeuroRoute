@@ -19,7 +19,7 @@ from neuroroute.benchmark.runner import RUN_FILE, latest_rows, read_rows
 
 COST_LABEL = "estimated cost at reference prices"
 CATEGORIES = ["simple", "factual", "retrieval", "math", "vision", "complex"]
-MODE_ORDER = ["adaptive", "baseline_strong", "baseline_medium", "baseline_small"]
+MODE_ORDER = ["adaptive", "adaptive_memory", "baseline_strong", "baseline_medium", "baseline_small"]
 # Cost reduction is reported against each of these fixed pipelines (when the run has it).
 COST_REFERENCES = ["baseline_strong", "baseline_medium"]
 
@@ -74,7 +74,7 @@ def mode_metrics(rows: list[dict]) -> dict:
         "truncated_rows": sum(1 for r in rows if r.get("truncated")),
         "per_category": per_cat,
     }
-    if any(r["mode"] == "adaptive" for r in rows):
+    if any(r["mode"] in ("adaptive", "adaptive_memory") for r in rows):
         esc = [r for r in rows if r.get("escalated")]
         unnecessary = [r for r in esc if r.get("pre_escalation_correct") is True]
         verdicts = Counter(v for r in rows for v in r.get("verifier_verdicts") or [])
@@ -90,6 +90,10 @@ def mode_metrics(rows: list[dict]) -> dict:
             "verifier_outcomes": {k: verdicts.get(k, 0) for k in ("supported", "unsupported", "unsure", "missing")},
             "avg_confidence": _avg([r["confidence"] for r in rows if r.get("confidence") is not None]),
         })
+    if any(r["mode"] == "adaptive_memory" for r in rows):      # P10: what routing memory changed
+        acts = Counter((r.get("memory_influence") or {}).get("action") for r in rows if r.get("memory_changed_plan"))
+        m.update({"memory_changed_plans": sum(1 for r in rows if r.get("memory_changed_plan")),
+                  "memory_skip_aheads": acts.get("skip_ahead", 0), "memory_step_downs": acts.get("step_down", 0)})
     return m
 
 
@@ -153,7 +157,8 @@ CSV_COLS = ["mode", "n", "accuracy", "graded", "ungraded", "llm_judge_rows", "av
             "total_billed_usd", "avg_model_calls", "avg_reasoning_tokens",
             "escalation_rate", "escalations", "unnecessary_escalations", "unnecessary_escalation_rate",
             "escalation_fixed_answer", "escalations_refused", "low_confidence_rate", "abstained", "truncated_rows",
-            "verifier_supported", "verifier_unsupported", "verifier_unsure", "verifier_missing"]
+            "verifier_supported", "verifier_unsupported", "verifier_unsure", "verifier_missing",
+            "memory_changed_plans", "memory_skip_aheads", "memory_step_downs"]
 
 
 def write_summary(out_dir: Path) -> dict:

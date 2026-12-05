@@ -19,7 +19,7 @@ from matplotlib.text import Text  # noqa: E402
 from neuroroute.benchmark.metrics import CATEGORIES, COST_LABEL  # noqa: E402
 from neuroroute.benchmark.runner import latest_rows, read_rows  # noqa: E402
 
-MODE_COLORS = {"adaptive": "#257de0", "baseline_strong": "#f47230", "baseline_medium": "#8a5a00",
+MODE_COLORS = {"adaptive": "#257de0", "adaptive_memory": "#1a9e77", "baseline_strong": "#f47230", "baseline_medium": "#8a5a00",
                "baseline_small": "#00b894"}
 ORACLE = "#666666"
 TEXT, TEXT2, GRID = "#191919", "#666666", "#e7e7e7"

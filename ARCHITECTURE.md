@@ -33,9 +33,10 @@ Spec sources: `docs/MASTER_PROMPT.md` (sections 4, 6, 7, 8 and 10) and the fixed
 | 15 | Verifier | `neuroroute/evaluation/verifier.py` | `VERIFIER_LLM` (different model family) returns strict JSON `{"verdict": supported/unsupported/unsure, "issues": [...]}`. Invalid JSON = verdict missing, never a pass. |
 | 16 | Escalation controller | `neuroroute/evaluation/escalation.py` | Failed signals → fix → budget check → amended plan (original kept). |
 | 17 | Tracing | `neuroroute/observability/tracing.py` | One JSON line per request in `data/traces/YYYY-MM-DD.jsonl`. |
-| 18 | API | `neuroroute/api/main.py` | FastAPI: `/health`, `/plan`, `/route`, `/baseline`, `/traces`. |
+| 18 | API | `neuroroute/api/main.py` | FastAPI: `/health`, `/plan`, `/route`, `/baseline`, `/traces`, `/memory/stats`, `/memory/reset`. |
 | 19 | Benchmark | `neuroroute/benchmark/` | Baselines, a 44-case dataset, graders, the runner and charts. |
 | 20 | Dashboard | `dashboard/app.py` | Streamlit, talks to the API over HTTP only. |
+| 21 | Routing memory (P10) | `neuroroute/learning/memory.py` | Remembers how its own past requests went (first tier, confidence, escalation, cost, latency) and lets similar past requests move the starting tier ±1. No benchmark labels. See section 9. |
 
 ### The seven registered components (MASTER_PROMPT 4E + the brief's medium tier)
 
@@ -76,6 +77,7 @@ jumps straight to strong. That matters because only 1 escalation is allowed.
                     │           ComplexityEstimator    │   score, category, flags, reasons
                     ├──────────────────────────────────┤
                     │ plan      Planner + Budget       │   ExecutionPlan (validated)
+                    │           rule tier → ROUTING MEMORY (read: ±1 tier, P10) → budget fit
                     ├──────────────────────────────────┤
                     │ execute   DAG executor           │   runs nodes in topological order
                     │             retrieve / calculator / vision / llm_* / verify
@@ -91,8 +93,11 @@ jumps straight to strong. That matters because only 1 escalation is allowed.
                     │                └───────────┬───────────┘  budget_exhausted
                     │                            │ → execute → evaluate (max 1 time)
                     ▼
-                finalize → trace line (JSONL) → response
+                finalize → trace line (JSONL) → ROUTING MEMORY (write 1 record, P10) → response
 ```
+
+Routing memory is used only when it is on for the request (`memory.enabled` in settings, or `"use_memory"` in
+the request body). Off = it is neither read nor written. Baselines never touch it.
 
 Baseline modes skip analyze/plan/escalate and run a fixed pipeline
 (`retrieve top-k → STRONG_LLM`, or `VISION_LLM` for images). They write traces in the same format, so
@@ -317,6 +322,7 @@ NeuroRoute/
 │  ├─ components/     retrieval, calculator, vision
 │  ├─ evaluation/     confidence, verifier, escalation
 │  ├─ observability/  JSONL tracing
+│  ├─ learning/       routing memory (P10)
 │  ├─ api/            FastAPI app
 │  └─ benchmark/      baselines, dataset loader, graders, runner, charts
 ├─ dashboard/         Streamlit app (P6)
@@ -326,7 +332,8 @@ NeuroRoute/
 │  ├─ docs/           8–10 fictional company documents (P3)
 │  ├─ images/         generated test images (P3)
 │  ├─ eval/           44-case dataset (P5)
-│  └─ traces/         JSONL traces (git-ignored)
+│  ├─ traces/         JSONL traces (git-ignored)
+│  └─ memory/         routing memory: real.jsonl / mock.jsonl (git-ignored, README kept)
 ├─ results/           benchmark CSV/JSON + charts (raw/ git-ignored)
 ├─ tests/             pytest, mock mode, no network
 └─ docs/              PROBLEM_STATEMENT.md, MASTER_PROMPT.md
@@ -391,3 +398,50 @@ they turn out to be.
 | 15 | Streamlit dashboard via HTTP | 7 dashboard (planned vs executed graph, reasons, comparison) |
 | 16 | pytest in mock mode, no network | 8 unit tests for estimator, planner, budget, executor, escalation |
 | 17 | Minimal dependencies | 3/5 avoid unnecessary dependencies and duplicated frameworks |
+
+---
+
+## 9. Routing memory (P10): learning from its own traces
+
+**Idea in one line:** if NeuroRoute has *already seen* similar requests, it can start them at the tier that
+worked last time instead of the tier the rules guess. It learns only from what it saw itself at runtime
+(first-pass heuristic confidence, accepted or not, escalation and what it changed, cost, latency). It never
+sees the benchmark's grades, so it can keep learning in production, where there is no answer key.
+
+**Where it sits.** In the `plan` step, after the rule-based tier and **before** the budget fit (so budget rules
+always win). After `finalize` has written the trace, one memory record is written.
+
+```
+estimate → rule tier T ──► memory lookup (BM25 over past queries, same task type + image flag, sim ≥ 0.55, top 5)
+                              │
+                              ├─ SKIP-AHEAD → T+1   ≥ 2 similar requests started at T, escalated with ONLY the
+                              │                     one-tier bump, and were accepted at T+1; none accepted at T
+                              ├─ STEP-DOWN  → T-1   ≥ 2 similar requests accepted first time at T-1 with
+                              │                     confidence ≥ 0.8; none failed at T-1. Never for high_risk,
+                              │                     images, plans with a verifier, or below code_min_tier (code)
+                              └─ otherwise / both at once (conflict) → no change
+                              ▼
+                           budget fit (may undo it) → plan  (routing_decisions has a "memory" entry every time)
+```
+
+| Rule | Why |
+|---|---|
+| At most ±1 tier | Small, explainable steps; one bad memory can't jump a request to the most expensive model. |
+| Only "tier bump was the only fix" counts for skip-ahead | When an escalation also widened retrieval, we can't tell which fix helped. Starting one tier up without the wider retrieval would probably fail again (and then escalate to strong). |
+| Conflicting evidence = no change | If similar requests disagree, the rules are as good a guess as memory. |
+| Never removes retrieve, calculator or verify | Memory only moves the model tier; safety steps stay. |
+| What tier moves | The answer model of a text/RAG plan, or the expression-extraction model of a math word problem (that is what an escalation would move). Image plans (1 vision model) and bare arithmetic (0 calls) are consulted but never changed. |
+| Failed requests are not remembered | A provider error (HTTP 500, timeout) says nothing about which tier a request needs. |
+
+**Similarity** = min(forward, backward): forward = BM25 score / the sum of the new query's word IDFs (like the
+retrieval relevance score); backward = the IDF-weighted share of the stored query's words that appear in the new
+query. Both directions must agree, so a short stored question is not "similar" to a long, different one.
+The IDF is smoothed, log((N + 100 + 1) / df), as if 100 extra records held none of the words: with plain BM25 IDF
+a few records on one topic made their shared words nearly weightless, so two fixed questions looked *less* similar
+after each new record on that topic (found in the P10 real demo: 0.80 → 0.63 → 0.48).
+
+**Stores.** `data/memory/real.jsonl` and `data/memory/mock.jsonl` (never mixed; git-ignored). The benchmark
+mode `adaptive_memory` uses `results/<run>/memory.jsonl`, starting **empty**, and runs cases in file order, so
+each request can only learn from earlier requests of the same run (online learning). Plain `adaptive` runs with
+memory off. Inspect with `GET /memory/stats`, clear with `POST /memory/reset?confirm=true`. Settings:
+`config/settings.yaml` → `memory:`.

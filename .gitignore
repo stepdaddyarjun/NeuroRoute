@@ -16,6 +16,9 @@ __pycache__/
 # --- Runtime data ---
 data/traces/
 results/**/raw/
+# P10 routing memory (query texts of real requests); the README stays
+data/memory/*.jsonl
+results/**/memory.jsonl
 
 # --- Editors / OS ---
 .vscode/

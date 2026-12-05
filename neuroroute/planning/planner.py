@@ -13,12 +13,16 @@ Policy in plain words:
 - Otherwise            -> a single tier model
 - Tier by category: trivial/simple -> small, moderate -> medium, complex/high_risk -> strong
 - Verification for high_risk (always) and complex (only if the budget allows)
+- P10 routing memory (optional): after the rule-based tier and BEFORE the budget fit, similar past requests
+  may move the starting tier one step (learning/memory.py has the policy). The budget fit always wins.
 - If the plan's estimated cost doesn't fit the budget: drop optional verification, then step the
   model down a tier (never for high_risk). Every choice is written to routing_decisions.
 """
 from __future__ import annotations
 
 import uuid
+
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -32,6 +36,9 @@ from neuroroute.core.schemas import (FALLBACK_CONDITIONS, BudgetAllocation, Comp
                                      PlanComplexity, PlanEstimate, PlanNode, RoutingDecision, StoppingCondition,
                                      TaskType)
 from neuroroute.planning.registry import TEXT_TIERS, estimate_call, max_tier, spec, tier_down, tier_up
+
+if TYPE_CHECKING:
+    from neuroroute.learning.memory import RoutingMemory
 
 STOPPING_CONDITIONS = [StoppingCondition.confidence_met, StoppingCondition.max_escalations_reached,
                        StoppingCondition.budget_exhausted, StoppingCondition.deadline_exceeded,
@@ -110,7 +117,7 @@ class Planner:
 
     # ------------------------------------------------------------ graph shapes
     def _build(self, analysis: InputAnalysis, est: ComplexityEstimate, tier: NodeType,
-               verify: bool, top_k: int) -> tuple[list[PlanNode], str]:
+               verify: bool, top_k: int, math_tier: NodeType = NodeType.llm_small) -> tuple[list[PlanNode], str]:
         b = _Builder()
         retrieve_id: str | None = None
         answer_ids: list[str] = []
@@ -133,13 +140,14 @@ class Planner:
             # extraction step read the context.
             if est.needs_retrieval:
                 retrieve_id = b.add(NodeType.retrieve, top_k=top_k)
-            extract = b.add(NodeType.llm_small, [retrieve_id] if retrieve_id else [],
+            # math_tier is llm_small unless routing memory learned that similar extractions need more (P10).
+            extract = b.add(math_tier, [retrieve_id] if retrieve_id else [],
                             task=LLMTask.extract_expression, use_context_from=retrieve_id)
             calc = b.add(NodeType.calculator, [extract], expression_from=extract)
-            answer = b.add(NodeType.llm_small, [calc], Condition.if_tool_succeeded,
+            answer = b.add(math_tier, [calc], Condition.if_tool_succeeded,
                            task=LLMTask.phrase_tool_result, tool_result_from=calc)
-            fallback = b.add(max_tier(tier, NodeType.llm_medium), [calc], Condition.if_tool_failed,
-                             task=LLMTask.answer)
+            fallback = b.add(max_tier(max_tier(tier, NodeType.llm_medium), math_tier), [calc],
+                             Condition.if_tool_failed, task=LLMTask.answer)
             answer_ids = [answer, fallback]
         elif est.needs_retrieval:
             retrieve_id = b.add(NodeType.retrieve, top_k=top_k)
@@ -161,9 +169,47 @@ class Planner:
             b.add(NodeType.verify, answer_ids, evidence_from=retrieve_id)
         return b.nodes, answer_ids[0]
 
+    def _fit(self, analysis: InputAnalysis, est: ComplexityEstimate, tier: NodeType, math_tier: NodeType,
+             verify: bool, top_k: int, budget: BudgetAllocation) -> dict:
+        """Build the plan and fit it to the budget: drop an optional verifier, then step the model down a tier
+        (never for high_risk or images). For a math plan a raised extraction tier is stepped down first."""
+        cat = est.category
+        has_image = Modality.image in est.modalities
+        math_plan = est.needs_tool and not has_image and bare_expression(analysis.text) is None
+        nodes, answer = self._build(analysis, est, tier, verify, top_k, math_tier)
+        plan_est = self.estimate_nodes(nodes)
+        problems = self.fits(plan_est, budget)
+        v_note: str | None = None
+        notes: list[str] = []
+        if problems and verify and cat != ComplexityCategory.high_risk:
+            verify = False
+            v_note = f"verifier dropped to fit the {budget.preset} budget ({'; '.join(problems)})"
+            nodes, answer = self._build(analysis, est, tier, verify, top_k, math_tier)
+            plan_est = self.estimate_nodes(nodes)
+            problems = self.fits(plan_est, budget)
+        while problems and cat != ComplexityCategory.high_risk and not has_image:
+            if math_plan and math_tier != NodeType.llm_small:
+                lower = tier_down(math_tier)
+                notes.append(f"stepped expression extraction {math_tier.value} -> {lower.value} "
+                             f"({'; '.join(problems)})")
+                math_tier = lower
+            elif tier != NodeType.llm_small:
+                lower = tier_down(tier)
+                notes.append(f"stepped {tier.value} -> {lower.value} ({'; '.join(problems)})")
+                tier = lower
+            else:
+                break
+            nodes, answer = self._build(analysis, est, tier, verify, top_k, math_tier)
+            plan_est = self.estimate_nodes(nodes)
+            problems = self.fits(plan_est, budget)
+        return {"nodes": nodes, "answer": answer, "estimate": plan_est, "problems": problems, "verify": verify,
+                "verify_note": v_note, "notes": notes, "tier": tier, "math_tier": math_tier}
+
     # ------------------------------------------------------------ main entry
     def plan(self, analysis: InputAnalysis, est: ComplexityEstimate, *, request_id: str | None = None,
-             budget_preset: str | None = None, confidence_threshold: float | None = None) -> ExecutionPlan:
+             budget_preset: str | None = None, confidence_threshold: float | None = None,
+             memory: "RoutingMemory | None" = None, use_memory_override: bool | None = None) -> ExecutionPlan:
+        """memory=None: routing memory is neither read nor written for this plan (plan.memory stays None)."""
         budgets = self.settings.app.budgets
         preset = budget_preset or self.settings.default_budget_preset
         if preset not in budgets:
@@ -179,6 +225,8 @@ class Planner:
                 raise ValueError("confidence_threshold must be between 0 and 1")
             overrides["confidence_threshold"] = confidence_threshold
             threshold = confidence_threshold
+        if use_memory_override is not None:
+            overrides["use_memory"] = "on" if use_memory_override else "off"
 
         decisions: list[RoutingDecision] = []
         cat = est.category
@@ -214,28 +262,56 @@ class Planner:
             v_reason = f"{cat.value}, not high-stakes: no verifier needed"
 
         top_k = self.cfg.retrieval_top_k.get(cat.value, self.cfg.retrieval_top_k["default"])
-        nodes, answer = self._build(analysis, est, tier, verify, top_k)
-        plan_est = self.estimate_nodes(nodes)
+        math_plan = est.needs_tool and not has_image and bare is None
+        math_tier = NodeType.llm_small
 
-        # Fit to budget: drop optional verifier, then step down tiers (never for high_risk).
-        budget_notes: list[str] = []
-        problems = self.fits(plan_est, budget)
-        if problems and verify and cat != ComplexityCategory.high_risk:
-            verify = False
-            v_reason = f"verifier dropped to fit the {preset} budget ({'; '.join(problems)})"
-            nodes, answer = self._build(analysis, est, tier, verify, top_k)
-            plan_est = self.estimate_nodes(nodes)
-            problems = self.fits(plan_est, budget)
-        while problems and cat != ComplexityCategory.high_risk and not has_image \
-                and tier != NodeType.llm_small:
-            lower = tier_down(tier)
-            budget_notes.append(f"stepped {tier.value} -> {lower.value} ({'; '.join(problems)})")
-            tier = lower
-            nodes, answer = self._build(analysis, est, tier, verify, top_k)
-            plan_est = self.estimate_nodes(nodes)
-            problems = self.fits(plan_est, budget)
-        if budget_notes:
-            tier_reason += "; " + "; ".join(budget_notes)
+        # P10 routing memory: may move the starting tier one step, BEFORE the budget fit (which always wins).
+        influence = None
+        rule_text_tier = tier
+        if memory is not None:
+            from neuroroute.learning.memory import decide
+            if has_image:
+                not_applicable, rule_tier = "image plans have one vision model; memory never changes them", None
+            elif bare is not None:
+                not_applicable, rule_tier = "bare arithmetic makes no model call; nothing to move", None
+            else:
+                not_applicable, rule_tier = None, (math_tier if math_plan else tier)
+            neighbours, facts = memory.lookup(analysis.text, est.task_type, has_image)
+            new_tier, influence = decide(
+                rule_tier, neighbours, facts, store=memory.label, cfg=memory.cfg, not_applicable=not_applicable,
+                category=cat, task_type=est.task_type, has_verifier=verify, code_min_tier=self.cfg.code_min_tier)
+            if new_tier is not None:
+                if math_plan:
+                    math_tier = new_tier
+                else:
+                    tier_reason += f"; memory {influence.action}: {tier.value} -> {new_tier.value}"
+                    tier = new_tier
+
+        fit = self._fit(analysis, est, tier, math_tier, verify, top_k, budget)
+        nodes, answer, plan_est, problems = fit["nodes"], fit["answer"], fit["estimate"], fit["problems"]
+        verify, tier, math_tier = fit["verify"], fit["tier"], fit["math_tier"]
+        if fit["verify_note"]:
+            v_reason = fit["verify_note"]
+        if fit["notes"]:
+            tier_reason += "; " + "; ".join(fit["notes"])
+
+        if influence is not None:
+            if influence.rule_tier is not None:
+                planned = math_tier if math_plan else tier
+                changed = False
+                if influence.memory_tier is not None:     # the same plan without memory, for comparison
+                    base = self._fit(analysis, est, rule_text_tier, NodeType.llm_small, est.needs_verification,
+                                     top_k, budget)
+                    changed = [n.model_dump() for n in base["nodes"]] != [n.model_dump() for n in nodes]
+                influence = influence.model_copy(update={"planned_tier": planned.value, "changed_plan": changed})
+            choice = (f"{influence.action}: {influence.rule_tier} -> {influence.memory_tier}"
+                      if influence.memory_tier else "no change")
+            reason = influence.reason
+            if influence.memory_tier and not influence.changed_plan:
+                choice += " (undone by the budget fit)"
+                reason += f"; the budget fit then planned {influence.planned_tier}, so the plan did not change"
+            decisions.append(RoutingDecision(decision="memory", choice=choice, reason=reason))
+
         if has_image:
             model_decision = RoutingDecision(decision="model", choice="vision",
                                              reason="image input: only VISION_LLM may receive images")
@@ -254,10 +330,12 @@ class Planner:
                 reason="bare computation: on success the answer is '<expression> = <result>' "
                        "(saves the LLM phrasing call)"))
         elif est.needs_tool:
+            fb = max_tier(max_tier(tier, NodeType.llm_medium), math_tier).value
+            learned = " (tier from routing memory)" if math_tier != NodeType.llm_small else ""
             model_decision = RoutingDecision(
-                decision="model", choice="llm_small + calculator",
-                reason="math detected: small model extracts the expression, the calculator computes it; "
-                       f"if the tool fails, {max_tier(tier, NodeType.llm_medium).value} answers directly")
+                decision="model", choice=f"{math_tier.value} + calculator",
+                reason=f"math detected: {math_tier.value}{learned} extracts the expression, the calculator computes "
+                       f"it; if the tool fails, {fb} answers directly")
         else:
             model_decision = RoutingDecision(decision="model", choice=tier.value, reason=tier_reason)
         decisions.insert(0, model_decision)
@@ -280,7 +358,7 @@ class Planner:
             complexity=PlanComplexity(score=est.score, category=cat, task_type=est.task_type),
             routing_decisions=decisions, nodes=nodes, answer_node=answer, budget=budget,
             estimate=plan_est, verification_required=verify, confidence_threshold=threshold,
-            overrides=overrides, stopping_conditions=STOPPING_CONDITIONS,
+            overrides=overrides, stopping_conditions=STOPPING_CONDITIONS, memory=influence,
         )
 
 
@@ -295,11 +373,14 @@ class DryRunResult(BaseModel):
 
 def dry_run(text: str, image_b64: str | None = None, *, settings: Settings, prices: PriceTable | None = None,
             probe: RetrievalProbe | None = None, budget_preset: str | None = None,
-            confidence_threshold: float | None = None, request_id: str | None = None) -> DryRunResult:
-    """Analyze -> estimate -> plan, without calling any model."""
+            confidence_threshold: float | None = None, request_id: str | None = None,
+            memory: "RoutingMemory | None" = None, use_memory_override: bool | None = None) -> DryRunResult:
+    """Analyze -> estimate -> plan, without calling any model. With `memory`, routing memory is READ (never
+    written) so the dry run shows what memory would change."""
     prices = prices or PriceTable.load(settings.pricing_path)
     analysis = analyze(text, image_b64, settings=settings.app.analyzer)
     est = estimate(analysis, settings.app.estimator, probe)
     plan = Planner(settings, prices).plan(analysis, est, request_id=request_id, budget_preset=budget_preset,
-                                          confidence_threshold=confidence_threshold)
+                                          confidence_threshold=confidence_threshold, memory=memory,
+                                          use_memory_override=use_memory_override)
     return DryRunResult(analysis=analysis, estimate=est, plan=plan)

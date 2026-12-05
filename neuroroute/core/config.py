@@ -199,6 +199,18 @@ class EscalationSettings(_Strict):
     widen_top_k: int = Field(default=6, ge=1, le=20)   # retrieval top_k after a "retrieval missed something" signal
 
 
+class MemorySettings(_Strict):
+    """P10 routing memory: learn the starting tier from NeuroRoute's own past requests (no benchmark labels)."""
+    enabled: bool = True                 # per request: RouteRequest.use_memory overrides this
+    dir: str = "data/memory"             # real.jsonl / mock.jsonl (never mixed); NEUROROUTE_MEMORY_DIR overrides
+    min_similarity: float = Field(default=0.55, ge=0, le=1)
+    top_k: int = Field(default=5, ge=1, le=50)
+    min_support: int = Field(default=2, ge=1)
+    step_down_min_confidence: float = Field(default=0.8, ge=0, le=1)
+    max_records: int = Field(default=5000, ge=10)
+    idf_prior_records: int = Field(default=100, ge=0)   # IDF smoothing: background of N pseudo-records
+
+
 class ConfidenceSettings(_Strict):
     """config/confidence.yaml - heuristic confidence (not a calibrated probability)."""
     threshold: dict[str, float]
@@ -227,6 +239,7 @@ class AppSettings(_Strict):
     retrieval: RetrievalSettings = RetrievalSettings()
     calculator: CalculatorSettings = CalculatorSettings()
     escalation: EscalationSettings = EscalationSettings()
+    memory: MemorySettings = MemorySettings()
     confidence: ConfidenceSettings
 
 

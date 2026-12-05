@@ -13,7 +13,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P7 Hardening: 15 real pathway checks, 2 bugs fixed + 6 regression tests, DoD 12/12, README, DEMO.md, fresh-clone check; 450 tests
 - [x] P8 Real prices + cost-ordered ladder with reasoning effort + baseline_medium; full-1 repriced (adaptive 4.6% MORE than strong); 471 tests
 - [x] P9 Frozen held-out set (20 cases, SHA-256 pinned) + pathway repair (drop context) + bare-arithmetic fast paths + generative_task; 517 tests
-- [ ] P10 Routing memory (self-optimization from its own traces, no labels)
+- [x] P10 Routing memory: learns the starting tier from its own runtime outcomes (no labels); skip-ahead / step-down ±1; real demo: step-down fired (7 calls); 541 tests
 - [ ] P11 Learning curve, confidence quality, router overhead, dev/held-out split
 - [ ] P12 Final results write-up, dashboard touches, DEMO.md, SLIDES.md
 
@@ -632,3 +632,102 @@ use "Please calculate 17 * 23 + 5" (still math, still extraction). No other test
 - The P8 planner token-estimate note (high-effort strong) is still open.
 
 **Next:** P10 (routing memory) after approval and the P10 prompt.
+
+### P10 — Routing memory (2026-12-05)
+NeuroRoute now remembers how its OWN past requests went and uses similar ones to choose the starting tier.
+It only uses runtime signals (first-pass heuristic confidence, accepted or not, escalation and what it changed,
+cost, latency). It never sees benchmark grades or expected answers. Real calls this phase: **7** (Groq free tier,
+$0 billed).
+
+**What works (541 tests pass, mock, no network; +24 new in `tests/test_memory.py`):**
+- `neuroroute/learning/memory.py`: `RoutingMemory` store + lookup, `record_from_trace`, `decide` (the policy).
+  Records: memory_id (= trace id), created_at, mock, normalised (lowercased, key-redacted) query, category,
+  task_type, has_image, first_tier, first_confidence, first_accepted, escalated, escalation_action,
+  escalation_kind (tier_only / tier_plus_other / pathway_repair / other), final_tier, final_accepted,
+  termination_reason, cost_usd, latency_ms, memory_influence. Not written: baselines, memory off, failed
+  requests (a model call failed, no answer, unrecoverable_error, deadline_exceeded).
+- Stores `data/memory/real.jsonl` / `mock.jsonl` (chosen by NEUROROUTE_MOCK; a line with the other `mock` flag
+  is ignored and counted; writing a record of the other mode is refused). Git-ignored, `data/memory/README.md` kept.
+  Cap 5000 records (file trimmed, oldest dropped). The index is rebuilt lazily when the file's size/mtime changes.
+- Similarity: rank-bm25 `BM25Plus(delta=0)` over stored queries, **min(forward, backward)** in [0,1] (forward =
+  BM25 / sum of the query's IDFs, as in retrieval; backward = IDF-weighted share of the record's words found in
+  the query). Same task_type + has_image, top 5, >= 0.55.
+- Policy (planner, after the rule tier, BEFORE the budget fit): skip-ahead / step-down as specified, ±1 tier,
+  conflict = no change, `memory` routing decision on every lookup (incl. "no similar past request" and
+  "consulted, not enough support: 1 of 2 needed"), with neighbour ids, similarities and outcomes in the reason.
+  The plan carries `plan.memory` (rule tier, memory tier, planned tier after budget fit, changed_plan, neighbours,
+  support ids). If the budget fit undoes the change, the decision says "(undone by the budget fit)".
+- Wiring: `memory.enabled: true` in settings.yaml, `"use_memory": true/false` in the /route (and /plan) body;
+  the plan step reads, finalize writes AFTER the trace. Off = no read, no write (tested with a spy). `/plan` reads
+  memory (never writes) so a dry run shows what memory would do.
+- Benchmark: new mode `adaptive_memory` (not in the default mode list; `--modes ... adaptive_memory`). Plain
+  `adaptive` sends `use_memory=false`. Per-run `results/<run>/memory.jsonl`, emptied when the run has no
+  adaptive_memory rows yet (a resume keeps it). Rows: `first_tier`, `memory_influence`, `memory_changed_plan`;
+  summary: `memory_changed_plans`, `memory_skip_aheads`, `memory_step_downs`.
+- API: `GET /memory/stats` (records, per task type, per first tier, escalated, skip-aheads / step-downs applied,
+  ignored lines), `POST /memory/reset?confirm=true` (400 without confirm). `/health` shows `memory_enabled`.
+- `scripts/memory_demo.py` (`--check` 0 calls, `--mock`, `--real --out ...`): fresh memory per group, prints
+  first tier / calls / latency / cost / memory reason per request; dry-runs the last request first and does not
+  send it when memory would not change its plan.
+
+**Design decisions (in simple words):**
+- *Which tier memory moves:* the one an escalation would move: the answer model of a text/RAG plan, or the
+  **expression-extraction model of a math word problem**. Image plans (one vision model) and bare arithmetic
+  (0 calls) are consulted but never changed.
+- *Skip-ahead counts only escalations whose ONLY fix was the tier bump.* If the escalation also widened retrieval,
+  we can't tell which fix helped. Starting one tier up with the same narrow retrieval would likely fail again and
+  then escalate to strong, costing more than not learning at all.
+- *Step-down "none failed at T-1"* = no similar record at T-1 failed its first pass (escalated or not).
+- *code_min_tier* is applied to code tasks (the planner only raises code tasks to it); other tasks may step down to small.
+- *IDF smoothing (`memory.idf_prior_records: 100`, NOT a threshold), found in the real demo.* With plain BM25
+  IDF the word weights come from the records alone. Records on one topic made their shared words ("tcp", "udp")
+  nearly weightless, so the same two questions scored 0.80 → 0.63 → 0.48 as TCP/UDP records were added: memory
+  would forget a topic just as evidence for it grew. Now IDF = log((N + 100 + 1)/df). A regression test fails
+  with the old IDF and passes with the fix. No threshold was changed (`min_similarity` is still 0.55).
+
+**Real demo check (`results/memory-demo-1/`, 7 calls, $0 billed; costs = estimated cost at reference prices):**
+
+| group | # | first tier | calls | latency | est. cost | first conf / accepted | what happened |
+|---|---|---|---|---|---|---|---|
+| skip-ahead | 1 | llm_small | 2 | 3.32 s | $0.000517 | 0.659 / no | escalated: widen top_k 3→6 + small→medium; accepted |
+| skip-ahead | 2 | llm_small | 2 | 4.70 s | $0.000516 | 0.881 / no (retrieval_parts) | memory: 1 record, escalated "with more than the tier bump" → no change; escalated the same way |
+| skip-ahead | 3 | (llm_small) | 0 | — | — | — | **not sent**: dry run with memory → no change: "2 escalated llm_small -> llm_medium with more than the tier bump (e.g. wider retrieval), so they do not show the tier alone was the fix" |
+| step-down | 1 | llm_small | 1 | 2.50 s | $0.000112 | 1.00 / yes | "What is the difference between TCP and UDP?" (simple) |
+| step-down | 2 | llm_small | 1 | 2.32 s | $0.000079 | 0.96 / yes | "... the TCP and UDP protocols?" (simple) |
+| step-down | 3 | **llm_small** (rules: llm_medium) | 1 | 2.74 s | $0.000140 | 0.96 / yes | "..., and how do they compare?" (moderate) → **step_down**: "learned: 2 similar requests (req_21700b53d6, req_5032ad8ce4) were accepted first time at llm_small with confidence >= 0.8 and none failed there; starting at llm_small instead of llm_medium (cheaper)" |
+
+Without memory, request 3 is planned as `llm_medium` with a planner **estimate** of $0.000409 (pre-run estimate,
+not a measured call); the measured small call cost $0.000140. The answers are not graded (this is a demo, not
+the benchmark): heuristic acceptance only. Skip-ahead's answers (150 kg, 600 requests/minute) match R07's
+expected values; the TCP/UDP answers read correctly by eye.
+The demo ran with the OLD (unsmoothed) IDF: similarities in the step-down decision were 0.63/0.57. Replayed
+offline on the recorded real records with the fix (0 calls): the same decisions, now at 0.81.
+
+**Why skip-ahead did not fire with real models (not faked, thresholds not lowered):** in all 96 real adaptive
+traces so far, every small→medium escalation also widened retrieval (the two-part handbook question, R07 family),
+except math-extraction escalations (C04, old ladder) and HTTP failures (never remembered). So with real models the
+evidence for "the tier alone was the fix" is rare. The likely real trigger is a math word problem whose small
+extraction fails. Not tried here, to stay within ~8 calls.
+
+**Changed existing tests (stated reason):** `tests/test_benchmark.py` used `list(Mode)` as "all benchmark modes";
+`Mode` now has the benchmark-only `adaptive_memory`, so those 4 places use the runner's `ALL_MODES` (the same 4
+modes as before). `tests/conftest.py` points `NEUROROUTE_MEMORY_DIR` at a temp folder (per test and at import),
+so tests never touch `data/memory/`.
+
+**Checks:** `pytest -q` → **541 passed** (49 s). One earlier full run took 13 minutes, and
+`test_route_view_renders_before_any_result` failed in it (a Streamlit timeout while the machine was busy). It
+passes alone and in two later full runs. `demo_scenarios.py --mock` → same as P9. `memory_demo.py --mock` →
+7 calls, same decisions as the real run.
+
+**Doesn't / open:**
+- No benchmark run with `adaptive_memory` yet (P11: learning curve).
+- Skip-ahead has not fired on real models (see above). Step-down fired once in the demo, on 3 hand-picked
+  similar questions; one demo is not a measured saving.
+- The dashboard does not show `adaptive_memory` rows or `plan.memory` yet (P12 dashboard touches). It ignores
+  them, so nothing breaks.
+- The store lock is per process. Several API worker processes writing the same file are not coordinated (MVP:
+  one uvicorn process).
+- `data/memory/real.jsonl` will hold real question texts (normalised, key-redacted, git-ignored).
+- `results/check-mock-5/` was already untracked before P10; I did not touch it.
+
+**Next:** P11 (learning curve, confidence quality, router overhead, dev/held-out split) after approval and the P11 prompt.

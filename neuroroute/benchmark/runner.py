@@ -6,6 +6,10 @@
 - Every number in a row is measured from the real trace; nothing is estimated after the fact except the grade.
 - Infra failures (a model call failed) are recorded with status "error"/"rate_limited" and left out of the metrics,
   because they measure the provider, not the routing. They are counted and reported.
+- P10: "adaptive" runs with routing memory OFF (no read, no write). "adaptive_memory" = adaptive with memory ON,
+  learning online: cases run in file order and each request may use records written by EARLIER requests of the
+  same run. Its memory file is per run (results/<run>/memory.jsonl) and starts EMPTY. Memory sees only runtime
+  signals (confidence, acceptance, escalation, cost, latency), never the grade.
 """
 from __future__ import annotations
 
@@ -24,11 +28,14 @@ from neuroroute.benchmark.graders import Grade, Judge, grade
 from neuroroute.core.config import ConfigError, Settings
 from neuroroute.core.pricing import PriceTable
 from neuroroute.core.schemas import ModelRole, Mode, NodeStatus, NodeType, RouteRequest, Trace
+from neuroroute.learning.memory import RoutingMemory, plan_tier
 from neuroroute.planning.planner import dry_run
 
 ALL_MODES = [Mode.adaptive, Mode.baseline_strong, Mode.baseline_medium, Mode.baseline_small]
 RAW_FILE = Path("raw") / "results.jsonl"
 RUN_FILE = "run.json"
+MEMORY_FILE = "memory.jsonl"      # P10: the adaptive_memory mode's per-run routing memory
+ADAPTIVE_MODES = {Mode.adaptive, Mode.adaptive_memory}
 MODEL_NODES = {NodeType.llm_small, NodeType.llm_medium, NodeType.llm_strong, NodeType.vision, NodeType.verify}
 _RATE_WORDS = ("429", "rate limit", "rate_limit", "too many requests", "quota")
 _INFRA = re.compile(r"HTTP \d{3}|timeout|timed out|connection|rate.?limit|too many requests|quota", re.IGNORECASE)
@@ -105,7 +112,8 @@ def make_judge(settings: Settings) -> Judge:
 def _request(case: Case, mode: Mode) -> RouteRequest:
     img = base64.b64encode((IMAGES_DIR / case.image).read_bytes()).decode() if case.image else None
     return RouteRequest(text=case.input, image_b64=img,
-                        request_id=f"bm_{case.id}_{mode.value}_{uuid.uuid4().hex[:6]}")
+                        request_id=f"bm_{case.id}_{mode.value}_{uuid.uuid4().hex[:6]}",
+                        use_memory=(mode == Mode.adaptive_memory) if mode in ADAPTIVE_MODES else None)
 
 
 def infra_status(trace: Trace) -> tuple[str, str | None]:
@@ -125,6 +133,7 @@ def infra_status(trace: Trace) -> tuple[str, str | None]:
 def build_row(case: Case, mode: Mode, trace: Trace, final: Grade, pre: Grade | None, status: str,
               status_detail: str | None) -> dict:
     first = trace.attempts[0] if trace.attempts else None
+    mem = trace.initial_plan.memory if trace.initial_plan else None
     verdicts = [("missing" if a.verifier_verdict is None else a.verifier_verdict) for a in trace.attempts
                 if a.verifier_ran]
     judge_tokens = final.judge_input_tokens + final.judge_output_tokens + (
@@ -154,12 +163,23 @@ def build_row(case: Case, mode: Mode, trace: Trace, final: Grade, pre: Grade | N
         "termination": trace.termination_reason.value, "verifier_verdicts": verdicts,
         "truncated": any(r.truncated for r in trace.node_results),
         "judge_tokens": judge_tokens, "judge_model": final.judge_model,
+        # P10 routing memory (None when memory was off for this request)
+        "first_tier": plan_tier(trace.initial_plan) if trace.initial_plan else None,
+        "memory_influence": mem.model_dump(mode="json") if mem else None,
+        "memory_changed_plan": bool(mem and mem.changed_plan) if mode == Mode.adaptive_memory else None,
     }
 
 
-def run_case(router, case: Case, mode: Mode, judge: Judge | None) -> dict:
+def run_case(router, case: Case, mode: Mode, judge: Judge | None, memory: RoutingMemory | None = None) -> dict:
     req = _request(case, mode)
-    trace = router.route(req) if mode == Mode.adaptive else router.baseline(req, mode)
+    if mode == Mode.adaptive_memory:
+        if memory is None:
+            raise ValueError("adaptive_memory needs the run's memory store")
+        trace = router.route(req, memory=memory)
+    elif mode == Mode.adaptive:
+        trace = router.route(req)                # use_memory=False in the request: no read, no write
+    else:
+        trace = router.baseline(req, mode)
     status, detail = infra_status(trace)
     if status != "ok":      # a failed model call measures the provider, not the router: never graded
         final = Grade(correct=None, grader=case.grader.value, detail=f"NOT GRADED: {status}",
@@ -201,7 +221,7 @@ def estimate_calls(router, cases: list[Case], modes: list[Mode]) -> dict:
         img = base64.b64encode((IMAGES_DIR / case.image).read_bytes()).decode() if case.image else None
         judge_calls = 1 if case.grader == GraderName.llm_judge else 0
         for mode in modes:
-            if mode == Mode.adaptive:
+            if mode in ADAPTIVE_MODES:
                 plan = dry_run(case.input, img, settings=router.settings, prices=router.prices,
                                probe=router.probe).plan
                 n = plan.estimate.model_calls
@@ -223,13 +243,19 @@ def run_benchmark(router, cases: list[Case], modes: list[Mode], out_dir: Path, *
     raw = raw_path(out_dir)
     raw.parent.mkdir(parents=True, exist_ok=True)
 
+    memory = None
+    if Mode.adaptive_memory in modes:
+        memory = RoutingMemory(out_dir / MEMORY_FILE, mock=settings.mock, cfg=settings.app.memory,
+                               label=f"run {out_dir.name}")
+        if not any(k[1] == Mode.adaptive_memory.value for k in latest_rows(read_rows(out_dir))):
+            memory.reset()       # a new adaptive_memory run starts with an EMPTY memory (a resume keeps it)
     todo = [(c, m) for c in cases for m in modes if (c.id, m.value) not in done]
     log(f"{len(cases) * len(modes) - len(todo)} pairs already done (skipped); {len(todo)} to run.")
     counts = {"ok": 0, "error": 0, "rate_limited": 0}
     stopped = None
     for i, (case, mode) in enumerate(todo, 1):
         try:
-            row = run_case(router, case, mode, judge)
+            row = run_case(router, case, mode, judge, memory)
         except ConfigError:
             raise                       # missing key/model: a hard error, never a silent fallback
         except Exception as exc:        # noqa: BLE001 - recorded as an error row, never as an answer

@@ -12,9 +12,14 @@ P4:
   can pay for it. Hard cap: 1 escalation (plus a loop guard and a LangGraph recursion limit).
 - finalize picks the best answer (highest confidence) and the termination reason. If no answer exists,
   the final answer is an abstain message (never invented content).
+
+P10 routing memory: when memory is on for a request (settings memory.enabled, or the request's use_memory),
+the plan step READS it (similar past requests may move the starting tier) and finalize WRITES one record AFTER
+the trace is written. With memory off, it is neither read nor written. Baselines never touch it.
 """
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from datetime import datetime, timezone
@@ -36,6 +41,7 @@ from neuroroute.core.schemas import (CONFIDENCE_LABEL, AttemptRecord, BudgetAllo
 from neuroroute.evaluation.confidence import ConfidenceEvaluator
 from neuroroute.evaluation.escalation import HARD_MAX_ESCALATIONS, EscalationController
 from neuroroute.execution.executor import AdapterFactory, ExecutionResult, Executor
+from neuroroute.learning.memory import RoutingMemory
 from neuroroute.observability.tracing import TraceLogger
 from neuroroute.planning.budget import BudgetManager
 from neuroroute.planning.planner import Planner
@@ -50,6 +56,7 @@ ABSTAIN_HINTS = {   # what the user can do about it, by termination reason
     "unrecoverable_error": "every model call failed (see the error field); please try again later",
 }
 ABSTAIN_HINT_DEFAULT = "please try again or raise the budget"
+log = logging.getLogger(__name__)
 RECURSION_LIMIT = 25      # LangGraph safety net on top of the 1-escalation cap
 # Fixed pipelines: always retrieve -> this answer node (VISION_LLM for images).
 BASELINE_NODE = {Mode.baseline_strong: NodeType.llm_strong, Mode.baseline_medium: NodeType.llm_medium,
@@ -72,14 +79,18 @@ class RouteState(TypedDict, total=False):
     escalation_count: int
     escalations: list[EscalationRecord]
     stop: TerminationReason | None             # set by the escalate node when it refuses to escalate
+    memory: RoutingMemory | None               # P10: None = memory off for this request (no read, no write)
     trace: Trace
 
 
 class NeuroRouter:
     def __init__(self, settings: Settings, *, prices: PriceTable | None = None,
                  trace_logger: TraceLogger | None = None, adapter_factory: AdapterFactory = create_adapter,
-                 probe: RetrievalProbe | None = None, retriever: Retriever | None = None) -> None:
+                 probe: RetrievalProbe | None = None, retriever: Retriever | None = None,
+                 memory: RoutingMemory | None = None) -> None:
         self.settings = settings
+        # P10: data/memory/mock.jsonl or real.jsonl (by settings.mock). Opened lazily; nothing is read here.
+        self.memory = memory or RoutingMemory.for_settings(settings)
         self.prices = prices or PriceTable.load(settings.pricing_path)
         self.tracer = trace_logger or TraceLogger()
         # The BM25 index is built ONCE here (at app startup) and reused for every request.
@@ -158,7 +169,8 @@ class NeuroRouter:
     def _plan(self, state: RouteState) -> dict:
         req = state["request"]
         plan = self.planner.plan(state["analysis"], state["estimate"], request_id=req.request_id,
-                                 budget_preset=req.budget_preset, confidence_threshold=req.confidence_threshold)
+                                 budget_preset=req.budget_preset, confidence_threshold=req.confidence_threshold,
+                                 memory=state.get("memory"), use_memory_override=req.use_memory)
         self._preflight(plan)
         return {"plan": plan, "initial_plan": plan, "amended_plan": None,
                 "budget": BudgetManager(plan.budget, self.prices), "executions": [], "evaluations": [],
@@ -299,11 +311,24 @@ class NeuroRouter:
             termination_reason=reason, budget=snap, error=error,
         )
         self.tracer.write(trace)
+        memory = state.get("memory")
+        if adaptive and memory is not None:       # P10: after the trace is written; failed requests are skipped
+            try:
+                memory.remember(trace)
+            except OSError as exc:                # the answer is already final; a disk problem must not lose it
+                log.warning("routing memory: could not write %s: %s", memory.path, exc)
         return {"trace": trace}
 
     # ------------------------------------------------------------ public API
-    def route(self, req: RouteRequest) -> Trace:
-        state = self.graph.invoke({"request": req, "mode": Mode.adaptive, "started": time.perf_counter()},
+    def memory_for(self, req: RouteRequest, memory: RoutingMemory | None = None) -> RoutingMemory | None:
+        """The memory store this request uses, or None when memory is off for it."""
+        use = req.use_memory if req.use_memory is not None else self.settings.app.memory.enabled
+        return (memory or self.memory) if use else None
+
+    def route(self, req: RouteRequest, *, memory: RoutingMemory | None = None) -> Trace:
+        """Adaptive routing. `memory` replaces the default store (the benchmark's per-run file)."""
+        state = self.graph.invoke({"request": req, "mode": Mode.adaptive, "started": time.perf_counter(),
+                                   "memory": self.memory_for(req, memory)},
                                   config={"recursion_limit": RECURSION_LIMIT})
         return state["trace"]
 
@@ -338,7 +363,7 @@ class NeuroRouter:
         )
 
     def baseline(self, req: RouteRequest, mode: Mode) -> Trace:
-        if mode == Mode.adaptive:
+        if mode in (Mode.adaptive, Mode.adaptive_memory):
             raise ValueError("baseline mode must be one of " + ", ".join(m.value for m in BASELINE_NODE))
         state: RouteState = {"request": req, "mode": mode, "started": time.perf_counter()}
         state.update(self._analyze(state))

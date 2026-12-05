@@ -101,6 +101,19 @@ escalation:
   enabled: true    # at most 1 escalation per request (budget presets cap it too)
   widen_top_k: 6   # retrieval top_k after a "retrieval missed part of the question" signal
 
+memory:            # P10 routing memory (learns from its OWN traces; never from benchmark labels)
+  enabled: true                 # a request can override this with "use_memory": true/false
+  dir: data/memory              # real.jsonl and mock.jsonl, never mixed (git-ignored)
+  min_similarity: 0.55          # normalised BM25 similarity a past request needs to count as "similar"
+  top_k: 5                      # at most this many similar past requests are looked at
+  min_support: 2                # this many agreeing past requests are needed before memory changes a tier
+  step_down_min_confidence: 0.8 # step-down evidence must have been accepted first time with at least this
+  max_records: 5000             # oldest records are dropped beyond this
+  # Word weights (IDF) are smoothed as if this many extra records held none of the words. Without it, a few
+  # records on one topic make their shared words nearly weightless, and the same two questions looked LESS
+  # similar after each new record on that topic (P10 real demo: 0.80 -> 0.63 -> 0.48). Not a threshold.
+  idf_prior_records: 100
+
 budgets:
   normal:
     max_model_calls: 6

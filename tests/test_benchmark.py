@@ -9,7 +9,7 @@ import pytest
 from neuroroute.adapters.mock import MockAdapter
 from neuroroute.benchmark.dataset import DETERMINISTIC, Case, load_cases
 from neuroroute.benchmark.metrics import percentile, summarize, write_summary
-from neuroroute.benchmark.runner import (MixedRunError, check_run_dir, estimate_calls, make_judge, read_rows,
+from neuroroute.benchmark.runner import (ALL_MODES, MixedRunError, check_run_dir, estimate_calls, make_judge, read_rows,
                                          run_benchmark)
 from neuroroute.core.schemas import ModelRole, Mode
 from neuroroute.execution.graph import NeuroRouter
@@ -70,7 +70,7 @@ def some_cases(*ids):
 def test_mock_run_writes_rows_summary_and_resumes(router, settings, tmp_path):
     out = tmp_path / "run"
     cases = some_cases("S01", "R07", "M01", "V02", "C01")
-    res = run_benchmark(router, cases, list(Mode), out, cases_path=CASES, judge=make_judge(settings), log=lambda s: None)
+    res = run_benchmark(router, cases, ALL_MODES, out, cases_path=CASES, judge=make_judge(settings), log=lambda s: None)
     assert res["counts"]["ok"] == 20 and res["stopped"] is None      # 5 cases x 4 modes (P8: + baseline_medium)
     rows = read_rows(out)
     assert len(rows) == 20 and all(r["mock"] is True and r["status"] == "ok" for r in rows)
@@ -82,10 +82,10 @@ def test_mock_run_writes_rows_summary_and_resumes(router, settings, tmp_path):
     # baselines never escalate and have no pre-escalation grade
     assert all(not r["escalated"] and r["pre_escalation_correct"] is None for r in rows if r["mode"] != "adaptive")
     # resume: nothing left to run
-    res2 = run_benchmark(router, cases, list(Mode), out, cases_path=CASES, log=lambda s: None)
+    res2 = run_benchmark(router, cases, ALL_MODES, out, cases_path=CASES, log=lambda s: None)
     assert res2["ran"] == 0 and len(read_rows(out)) == 20
     s = write_summary(out)
-    assert s["mock"] is True and s["paired_cases"] == 5 and set(s["metrics"]) == {*[m.value for m in Mode], "oracle"}
+    assert s["mock"] is True and s["paired_cases"] == 5 and set(s["metrics"]) == {*[m.value for m in ALL_MODES], "oracle"}
     assert (out / "summary.csv").read_text(encoding="utf-8").splitlines()[0].startswith("mode,n,accuracy")
     assert s["metrics"]["baseline_strong"]["cost_reduction_pct_vs_baseline_strong"] == 0
     assert s["metrics"]["baseline_medium"]["cost_reduction_pct_vs_baseline_medium"] == 0
@@ -151,7 +151,7 @@ def test_empty_model_answer_is_graded_wrong_not_excluded(settings, tracer, tmp_p
 
 
 def test_estimate_calls_is_a_dry_run(router):
-    est = estimate_calls(router, some_cases("S01", "C06"), list(Mode))
+    est = estimate_calls(router, some_cases("S01", "C06"), ALL_MODES)
     assert 0 < est["min_calls"] <= est["max_calls"]
 
 
@@ -229,7 +229,7 @@ def _load_script(name):
 
 def test_charts_and_audit_from_a_mock_run(router, settings, tmp_path, capsys):
     out = tmp_path / "run"
-    run_benchmark(router, some_cases("S01", "S08", "R07", "M01", "V02", "C06"), list(Mode), out, cases_path=CASES,
+    run_benchmark(router, some_cases("S01", "S08", "R07", "M01", "V02", "C06"), ALL_MODES, out, cases_path=CASES,
                   judge=make_judge(settings), log=lambda s: None)
     assert _load_script("make_charts").main([str(out)]) == 0
     names = sorted(p.name for p in (out / "charts").glob("*.png"))

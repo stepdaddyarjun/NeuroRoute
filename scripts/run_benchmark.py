@@ -24,7 +24,8 @@ sys.path.insert(0, str(ROOT))
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     modes = ["adaptive", "baseline_strong", "baseline_medium", "baseline_small"]
-    ap.add_argument("--modes", nargs="+", default=modes, choices=modes)
+    # P10: adaptive_memory (adaptive + online routing memory, per-run memory.jsonl starting empty) on request
+    ap.add_argument("--modes", nargs="+", default=modes, choices=modes + ["adaptive_memory"])
     ap.add_argument("--cases", type=Path, default=ROOT / "data" / "eval" / "cases.jsonl")
     ap.add_argument("--out", type=Path, help="run directory (default results/<timestamp>); reuse it to resume")
     ap.add_argument("--limit", type=int, help="only the first N cases (after --ids)")
