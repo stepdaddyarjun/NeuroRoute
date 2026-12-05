@@ -106,6 +106,9 @@ class LLMTask(StrEnum):
     answer = "answer"
     extract_expression = "extract_expression"   # word problem -> {"expression": "..."}
     phrase_tool_result = "phrase_tool_result"   # tool result -> final sentence
+    # P9 pathway repair: the documents were searched but were about another topic -> answer from general
+    # knowledge (no context); Kestrel-specific facts must not be guessed.
+    answer_general = "answer_general"
 
 
 # ---------------------------------------------------------------- model calls
@@ -172,7 +175,21 @@ class RetrieveParams(Strict):
 
 
 class CalculatorParams(Strict):
-    expression_from: str
+    """Exactly one source: `expression_from` (an extract_expression LLM node) or a literal `expression`
+    (P9 fast path: the user typed a bare arithmetic expression, so no extraction call is needed)."""
+    expression_from: str | None = None
+    expression: str | None = Field(default=None, min_length=1, max_length=200)
+    # P9 fast path: on success the calculator's own output is the answer ("<expression> = <result>"),
+    # so no LLM phrasing call is needed.
+    answer_template: bool | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "CalculatorParams":
+        if (self.expression_from is None) == (self.expression is None):
+            raise ValueError("calculator needs exactly one of expression_from or expression")
+        if self.answer_template and self.expression is None:
+            raise ValueError("answer_template is only allowed with a literal expression (bare computation)")
+        return self
 
 
 class LLMParams(Strict):
@@ -337,7 +354,7 @@ class ExecutionPlan(Strict):
                 ref = n.params.get(key)
                 if ref is not None and ref not in anc:
                     raise ValueError(f"node {n.id!r}: params.{key}={ref!r} must be an ancestor node")
-            if n.type == NodeType.calculator:
+            if n.type == NodeType.calculator and n.params.get("expression_from") is not None:
                 src = by_id[n.params["expression_from"]]
                 if src.type not in LLM_NODE_TYPES or src.params.get("task") != LLMTask.extract_expression:
                     raise ValueError(f"node {n.id!r}: expression_from must be an llm node with task extract_expression")

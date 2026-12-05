@@ -70,3 +70,28 @@ hedge_phrases:
   - "no information"
   - "not enough information"
   - "not in the context"
+  # P9: plural / document wording seen in real answers ("the documents do not mention ...")
+  - "do not contain"
+  - "don't contain"
+  - "do not mention"
+  - "not mentioned in the context"
+  - "documents do not"
+  - "documents don't"
+
+# P9 pathway repair. When the hedging signal failed, these phrases tell us the answer blamed the CONTEXT
+# ("the provided context does not contain ..."), not its own knowledge. Used ONLY to classify an
+# already-failed hedge (so "Based on the provided context, 25 days." is NOT a hedge on its own).
+# context-miss + retrieval relevance below retrieval_relevance_full -> escalation fix "drop context:
+# answer from general knowledge at the same tier" instead of a tier bump.
+context_miss_phrases:
+  - "context does not contain"
+  - "context doesn't contain"
+  - "context does not"
+  - "context doesn't"
+  - "the provided context"
+  - "the context provided"
+  - "not mentioned in the context"
+  - "not in the context"
+  - "documents do not"
+  - "documents don't"
+  - "provided documents"

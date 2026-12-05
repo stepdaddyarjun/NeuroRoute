@@ -8,6 +8,10 @@ Steps, in plain words:
    - retrieval missed part of the question / was weak / the answer hedged -> widen retrieval (bigger top_k)
    - math: the expression is extracted again by a stronger model
    - high_risk without a verifier -> add one (a verifier that was planned is kept)
+   - P9 pathway repair: the answer hedged because "the context does not contain it" AND retrieval relevance
+     was below retrieval_relevance_full -> drop the context, answer from general knowledge at the SAME tier
+     (recorded as a "pathway_repair" routing decision). With high relevance the fixes above apply.
+   - P9 fast path (bare expression): nothing to fix, the calculator is deterministic -> no_fix_available
 3. Price the amended plan and ask the budget manager. If it can't pay: an optional verifier is dropped
    first; if it still can't pay, we stop (termination_reason="budget_exhausted", low confidence).
 4. Return the amended plan. The original plan is never changed - both go into the trace.
@@ -65,6 +69,35 @@ class EscalationController:
         tiers = [n.type for n in plan.nodes if n.type in TEXT_TIERS]
         return max(tiers, key=TEXT_TIERS.index) if tiers else NodeType.llm_small
 
+    def context_miss(self, plan: ExecutionPlan, execution: ExecutionResult, report: ConfidenceReport
+                     ) -> RoutingDecision | None:
+        """P9 pathway repair. The answer hedged BECAUSE of the context ("the provided context does not contain
+        ...") and retrieval relevance was below retrieval_relevance_full: the documents were about another
+        topic (e.g. a general question that shares the word "policy" with a Kestrel document). A bigger model
+        with the same off-topic context would refuse again, so the fix is to drop the context and answer from
+        general knowledge at the SAME tier. Returns the routing decision, or None when the rule does not apply.
+        Not applied when retrieval_parts failed (then the documents DO have the missing part: widen instead)
+        or to vision/calculator plans."""
+        failed = set(report.failed_signals)
+        types = {n.type for n in plan.nodes}
+        retrieve = next((n for n in plan.nodes if n.type == NodeType.retrieve), None)
+        if retrieve is None or "hedging" not in failed or "retrieval_parts" in failed \
+                or types & {NodeType.vision, NodeType.calculator}:
+            return None
+        cfg = self.settings.app.confidence
+        answer = (execution.answer or "").lower()
+        hits = [p for p in cfg.context_miss_phrases if p in answer]
+        relevance = execution.node_data.get(retrieve.id, {}).get("relevance")
+        if not hits or relevance is None or float(relevance) >= cfg.retrieval_relevance_full:
+            return None
+        tier = self._answer_tier(plan, execution)
+        return RoutingDecision(
+            decision="pathway_repair", choice=f"drop context: answer from general knowledge at the same tier "
+                                              f"({tier.value})",
+            reason=f"the answer said the context lacks the answer ({hits[0]!r}) and retrieval relevance "
+                   f"{float(relevance):.2f} < retrieval_relevance_full {cfg.retrieval_relevance_full}: the "
+                   f"documents are about another topic, so a bigger model with the same context would not help")
+
     def _build(self, plan: ExecutionPlan, execution: ExecutionResult, report: ConfidenceReport
                ) -> tuple[list[PlanNode], str, list[str]]:
         failed = set(report.failed_signals)
@@ -75,6 +108,20 @@ class EscalationController:
                         if plan.node(nid).type == NodeType.verify), None)
         serious = verdict == "unsupported" or cat == ComplexityCategory.high_risk
         fixes: list[str] = []
+
+        repair = self.context_miss(plan, execution, report)
+        if repair is not None:
+            # P9: no retrieve node, same tier, general-knowledge prompt. A verifier (planned or required for
+            # high_risk) is kept; it checks the answer without document evidence.
+            b = _Builder()
+            tier = self._answer_tier(plan, execution)
+            answer = b.add(tier, task=LLMTask.answer_general)
+            fixes.append(f"{repair.choice} ({repair.reason})")
+            if NodeType.verify in types or cat == ComplexityCategory.high_risk:
+                if NodeType.verify not in types:
+                    fixes.append("add verifier (high_risk answer had no independent check)")
+                b.add(NodeType.verify, [answer])
+            return b.nodes, answer, fixes
 
         top_k = int(retrieve.params.get("top_k", 3)) if retrieve else 0
         widen_to = self.settings.app.escalation.widen_top_k
@@ -122,12 +169,13 @@ class EscalationController:
         return b.nodes, answer_ids[0], fixes
 
     def _amended(self, plan: ExecutionPlan, nodes: list[PlanNode], answer: str, est: PlanEstimate,
-                 report: ConfidenceReport, action: str) -> ExecutionPlan:
+                 report: ConfidenceReport, action: str, repair: RoutingDecision | None = None) -> ExecutionPlan:
         decisions = [
             RoutingDecision(decision="escalation", choice=action,
                             reason=f"confidence {report.score if report.score is not None else 'n/a'} "
                                    f"(threshold {report.threshold}); failed signals: "
                                    f"{', '.join(report.failed_signals) or 'none'}"),
+            *([repair] if repair is not None else []),
             RoutingDecision(decision="budget", choice=plan.budget.preset,
                             reason=f"amended plan estimate {est.model_calls} calls, "
                                    f"~{est.input_tokens + est.output_tokens} tokens, ~${est.cost_usd:.6f} at "
@@ -158,8 +206,16 @@ class EscalationController:
             return refuse("none", f"escalation limit reached ({escalations_used}/{cap})",
                           TerminationReason.max_escalations_reached)
 
+        bare = next((n for n in plan.nodes if n.type == NodeType.calculator and n.params.get("expression")), None)
+        if bare is not None:
+            # P9 fast path: the calculator read the user's own expression. Its result (or its error, e.g.
+            # division by zero) is deterministic, and there is no extraction step a stronger model could redo.
+            return refuse("none", f"bare expression {bare.params['expression']!r}: the calculator result is "
+                                  "deterministic and there is no extraction step to retry, so escalating "
+                                  "cannot change it", TerminationReason.no_fix_available)
+
         nodes, answer, fixes = self._build(plan, execution, report)
-        candidate = validate_plan(plan.model_copy(update={"nodes": nodes, "answer_node": answer,
+        candidate =validate_plan(plan.model_copy(update={"nodes": nodes, "answer_node": answer,
                                                           "verification_required": any(
                                                               n.type == NodeType.verify for n in nodes)}))
         if not fixes or plan_signature(candidate) == plan_signature(plan):
@@ -181,7 +237,8 @@ class EscalationController:
                                   f"({'; '.join(afford.reasons)})", TerminationReason.budget_exhausted,
                           fixes=fixes, estimate=est, budget_problems=afford.reasons)
 
-        amended = self._amended(plan, nodes, answer, est, report, action)
+        amended = self._amended(plan, nodes, answer, est, report, action,
+                                self.context_miss(plan, execution, report))
         return EscalationDecision(record=EscalationRecord(
             failed_signals=failed, action=action, affordable=True, fixes=fixes, estimate=est,
             reason=f"escalating once ({len(fixes)} fix{'es' if len(fixes) != 1 else ''}, budget OK)", from_plan_id=plan.plan_id, amended_plan_id=amended.plan_id),

@@ -149,6 +149,14 @@ Reprice `results/full-1` at real prices without new calls. Smoke test sends each
 
 ## P9 — Frozen held-out cases + pathway repair + fast paths
 
+**Acceptance** (from the P9 prompt)
+- [x] `data/eval/heldout.jsonl`: 20 new cases (3 simple, 4 general knowledge incl. 2 with doc words in a general sense, 4 retrieval, 4 math incl. 2 bare expressions, 2 vision, 3 complex/high-risk), all deterministic graders; committed ALONE before any code change; SHA-256 in PROGRESS.md; a test fails if it changes
+- [x] Pathway repair: context-miss hedge + relevance < `retrieval_relevance_full` -> "drop context: answer from general knowledge at the same tier" (amended plan without retrieve, `pathway_repair` routing decision); high relevance keeps widen / tier-up; tests for both branches
+- [x] `ANSWER_WITH_CONTEXT_SYSTEM`: off-topic context -> general knowledge + "documents did not cover this"; Kestrel facts only from the context
+- [x] Fast path a: bare arithmetic skips the extract_expression call; b: bare computation answer is the template `<expression> = <result>`; word problems keep LLM phrasing; reasons in the plan; tests incl. inputs that must NOT take the fast path
+- [x] Estimator `generative_task` feature (weight in settings.yaml, not tuned on eval results): checklist / steps / plan / email requests are at least simple; tests
+- [x] pytest passes; `demo_scenarios --mock` runs; `/plan` dry runs shown for 6 held-out inputs
+
 ## P10 — Routing memory (self-optimization from its own traces, no labels)
 
 ## P11 — Learning curve, confidence quality, router overhead, dev/held-out split

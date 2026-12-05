@@ -8,6 +8,10 @@ Limits: expression length, tree size, |exponent|, and |result|. Anything else ->
 
 Flow in a plan: SMALL_LLM turns a word problem into {"expression": "..."} -> this tool computes it ->
 SMALL_LLM writes the final sentence using the tool result.
+
+P9 fast path: when the user typed a BARE expression ("(1250*1.08)-300", "What is 4500 / 12 + 7.5?"),
+`bare_expression` finds it without any model, the calculator reads it from the plan directly (no extraction
+call), and on success its answer is the template "<expression> = <result>" (no phrasing call).
 """
 from __future__ import annotations
 
@@ -104,6 +108,43 @@ def safe_eval(expression: str, settings: CalculatorSettings | None = None) -> fl
     return ev(tree)
 
 
+# ---------------------------------------------------------------- P9 fast path: bare expressions
+
+_BARE_PREFIX = re.compile(r"^\s*(?:what\s+is|calculate)\b\s*", re.IGNORECASE)
+_BARE_FUNC = re.compile(r"\b(?:" + "|".join(_FUNCS) + r")\s*(?=\()")
+_BARE_CHARS = re.compile(r"[\d\s.+\-*/%()]+")
+_BARE_CHARS_FUNC = re.compile(r"[\d\s.,+\-*/%()]+")    # commas only as function-argument separators
+_BARE_OPERATOR = re.compile(r"[+\-*/%]")
+BARE_MAX_CHARS = 200
+
+
+def bare_expression(text: str | None) -> str | None:
+    """The expression, if the input is ONLY arithmetic after stripping a leading "what is" / "calculate" and
+    every "=" and "?". Only numbers, + - * / // % **, parentheses and the calculator's functions (sqrt, log,
+    exp, round, abs, min, max) may remain, with at least one operator or function. Anything else (a word, a
+    unit, "x", "^", a thousands comma like 1,200, "17%") -> None: the normal LLM extraction path is used."""
+    if not text:
+        return None
+    t = _BARE_PREFIX.sub("", text, count=1).replace("=", " ").replace("?", " ").strip()
+    if not t or len(t) > BARE_MAX_CHARS:
+        return None
+    has_func = bool(_BARE_FUNC.search(t))
+    rest = _BARE_FUNC.sub("", t)
+    if not (_BARE_CHARS_FUNC if has_func else _BARE_CHARS).fullmatch(rest) or not re.search(r"\d", rest):
+        return None
+    if not has_func and not _BARE_OPERATOR.search(rest.strip().lstrip("+-")):
+        return None                       # a lone number ("42", "-5") is not a computation
+    try:
+        ast.parse(t, mode="eval")         # syntax check only; evaluation happens in the calculator node
+    except SyntaxError:
+        return None
+    return " ".join(t.split())
+
+
+def template_answer(expression: str, result: str) -> str:
+    return f"{expression} = {result}"
+
+
 def format_number(value: float | int) -> str:
     if isinstance(value, int):
         return str(value)
@@ -133,14 +174,20 @@ def make_component(settings: CalculatorSettings):
     """Executor component: reads the expression node's text, computes it, never raises."""
     def calculator(node: PlanNode, analysis: InputAnalysis, outputs: dict):
         from neuroroute.execution.executor import NodeOutput   # local import: avoids an import cycle
-        source = outputs[node.params["expression_from"]]
         try:
-            expression = parse_expression(source.text or "")
+            if node.params.get("expression") is not None:          # P9 fast path: literal, no LLM extraction
+                expression = node.params["expression"]
+            else:
+                expression = parse_expression(outputs[node.params["expression_from"]].text or "")
             value = safe_eval(expression, settings)
         except CalculatorError as exc:
             return NodeOutput(status=NodeStatus.failed, data={"error": f"calculator: {exc}",
                                                                "reason": "calculator rejected the expression"})
         result = format_number(value)
-        return NodeOutput(status=NodeStatus.executed, text=result,
-                          data={"expression": expression, "result": result, "reason": f"{expression} = {result}"})
+        data = {"expression": expression, "result": result, "reason": f"{expression} = {result}"}
+        if node.params.get("answer_template"):
+            # P9 fast path: the calculator's output IS the final answer (no phrasing call)
+            data["reason"] += " (template answer, no LLM phrasing call)"
+            return NodeOutput(status=NodeStatus.executed, text=template_answer(expression, result), data=data)
+        return NodeOutput(status=NodeStatus.executed, text=result, data=data)
     return calculator

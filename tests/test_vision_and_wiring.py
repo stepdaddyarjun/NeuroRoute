@@ -118,7 +118,8 @@ def test_general_question_skips_retrieval(router):
 
 def test_math_takes_calculator_path(router):
     rec = Recorder(capture=True)
-    t = router(rec).route(RouteRequest(text="Calculate 17 * 23 + 5"))
+    # P9: "Calculate 17 * 23 + 5" alone is now the bare-expression fast path; "Please" keeps the extraction path
+    t = router(rec).route(RouteRequest(text="Please calculate 17 * 23 + 5"))
     st = statuses(t)
     assert st["n1"] == (T.llm_small, S.executed) and st["n2"] == (T.calculator, S.executed)
     assert st["n3"] == (T.llm_small, S.executed) and st["n4"][1] == S.skipped

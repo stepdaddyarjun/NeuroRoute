@@ -77,6 +77,10 @@ def estimate(analysis: InputAnalysis, settings: EstimatorSettings,
         hit("high_stakes_intent", w["high_stakes_intent"], _ev(m["high_stakes_intent"]))
     if is_code:
         hit("code", w["code"], _ev(m["code"]))
+    if "generative_task" in m:
+        # P9: open-ended generation (checklist, steps, plan, email) is never trivial. The weight equals the
+        # trivial bound, so this feature alone lands the request in "simple".
+        hit("generative_task", w["generative_task"], _ev(m["generative_task"]))
     if "ambiguity" in m:
         hit("ambiguity", w["ambiguity"], _ev(m["ambiguity"]))
         flags.append(f"vague wording: {_ev(m['ambiguity'])}")
@@ -114,6 +118,11 @@ def estimate(analysis: InputAnalysis, settings: EstimatorSettings,
         category = ComplexityCategory.moderate
     else:
         category = ComplexityCategory.complex
+    floor_note = None
+    if "generative_task" in m and category == ComplexityCategory.trivial:
+        # guarantee even if the weight is lowered in settings.yaml
+        category = ComplexityCategory.simple
+        floor_note = "generative task: raised from trivial to simple (floor)"
     high_risk = domain and (intent or category == ComplexityCategory.complex)
     if high_risk:
         category = ComplexityCategory.high_risk
@@ -145,6 +154,8 @@ def estimate(analysis: InputAnalysis, settings: EstimatorSettings,
     if domain and not high_risk:
         reasons.append("high-stakes word present but no advice/decision request -> not high_risk")
     reasons.append(f"score {score:.2f} -> {category.value}")
+    if floor_note:
+        reasons.append(floor_note)
     if high_risk:
         reasons.append("high_risk: high-stakes domain + advice/decision request -> verification required")
     if analysis.word_count >= settings.length_long_words and score < b["moderate"]:

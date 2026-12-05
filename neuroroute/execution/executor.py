@@ -130,7 +130,8 @@ class Executor:
         def ok(nid: str | None) -> bool:
             return nid is not None and outputs.get(nid) is not None and outputs[nid].status == NodeStatus.executed
 
-        if node.type == NodeType.calculator and not ok(node.params.get("expression_from")):
+        if node.type == NodeType.calculator and node.params.get("expression") is None \
+                and not ok(node.params.get("expression_from")):
             return f"expression source {node.params.get('expression_from')} did not execute"
         if node.params.get("task") == LLMTask.phrase_tool_result and not ok(node.params.get("tool_result_from")):
             return f"tool result {node.params.get('tool_result_from')} not available"
@@ -165,6 +166,10 @@ class Executor:
         if task == LLMTask.phrase_tool_result:
             result = outputs[node.params["tool_result_from"]].text
             return build_messages(analysis.text, system=prompts.PHRASE_TOOL_RESULT_SYSTEM.format(result=result))
+        if task == LLMTask.answer_general:
+            # P9 pathway repair: the retrieved documents were about another topic -> no context at all
+            return build_messages(analysis.text or "(the user sent only an image)",
+                                  system=prompts.GENERAL_KNOWLEDGE_SYSTEM)
         ctx_id = node.params.get("use_context_from")
         ctx = outputs.get(ctx_id) if ctx_id else None
         if ctx and ctx.status == NodeStatus.executed and ctx.data.get("relevant") and ctx.data.get("context"):
@@ -318,8 +323,11 @@ class Executor:
         def answers(nid: str) -> bool:
             n = plan.node(nid)
             out = outputs.get(nid)
-            return (out is not None and out.status == NodeStatus.executed and bool(out.text)
-                    and n.type in (LLM_NODE_TYPES | {NodeType.vision})
+            if out is None or out.status != NodeStatus.executed or not out.text:
+                return False
+            if n.type == NodeType.calculator:        # P9 fast path: "<expression> = <result>" is the answer
+                return bool(n.params.get("answer_template"))
+            return (n.type in (LLM_NODE_TYPES | {NodeType.vision})
                     and n.params.get("task") != LLMTask.extract_expression)
 
         if answers(plan.answer_node):

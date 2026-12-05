@@ -211,6 +211,8 @@ class ConfidenceSettings(_Strict):
     overlap_min_terms: int = Field(ge=1)
     overlap_full: float = Field(gt=0, le=1)
     hedge_phrases: list[str]
+    # P9: hedges that blame the retrieved context (classify a failed hedge for the pathway repair)
+    context_miss_phrases: list[str] = Field(default_factory=list)
 
     def threshold_for(self, category: str) -> float:
         return self.threshold.get(category, self.threshold["default"])

@@ -48,6 +48,14 @@ MARKERS: dict[str, re.Pattern[str]] = {
     "document": _rx(r"\bpolic(y|ies)\b", r"\bhandbook\b", r"\bour (company|team|office)\b", r"\bemployees?\b",
                     r"\bbenefits?\b", r"\bonboarding\b", r"\binternal\b", r"\bper the (doc|docs|document|guide)\b",
                     r"\baccording to (the|our)\b", r"\bleave\b", r"\breimburse\w*", r"\bexpense\w*", r"\bHR\b"),
+    # P9: open-ended generative requests ("give me a checklist", "list the steps", "draft a plan",
+    # "write an email"). The answer is produced, not looked up, so it is never "trivial".
+    "generative_task": re.compile(
+        r"\b(?:write|draft|compose|create|make|prepare|give\s+me|put\s+together|outline)\b"
+        r"(?:\s+\w+){0,4}?\s+(?:checklist|plan|e-?mails?|letter|memo|outline|agenda|proposal|steps|"
+        r"to-?do\s+list|list\s+of\s+steps|step-?by-?step\s+guide)\b"
+        r"|\blist\s+(?:the|all|some|a\s+few)?\s*(?:main\s+|key\s+|next\s+)?(?:steps|actions|tasks|things\s+to\s+do)\b",
+        re.I),
     "knowledge": _rx(r"\bwhy\b", r"\bhow does\b", r"\bhow do\b", r"\bhistory\b", r"\bexplain\b", r"\bdescribe\b",
                      r"\bwhat causes\b", r"\bdefine\b", r"\bmeaning of\b"),
 }

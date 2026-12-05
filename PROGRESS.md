@@ -12,7 +12,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P6 Streamlit dashboard: Route (animated pathway), Benchmark (results files), Traces; day/night; 444 tests
 - [x] P7 Hardening: 15 real pathway checks, 2 bugs fixed + 6 regression tests, DoD 12/12, README, DEMO.md, fresh-clone check; 450 tests
 - [x] P8 Real prices + cost-ordered ladder with reasoning effort + baseline_medium; full-1 repriced (adaptive 4.6% MORE than strong); 471 tests
-- [ ] P9 Frozen held-out cases + pathway repair + fast paths
+- [x] P9 Frozen held-out set (20 cases, SHA-256 pinned) + pathway repair (drop context) + bare-arithmetic fast paths + generative_task; 517 tests
 - [ ] P10 Routing memory (self-optimization from its own traces, no labels)
 - [ ] P11 Learning curve, confidence quality, router overhead, dev/held-out split
 - [ ] P12 Final results write-up, dashboard touches, DEMO.md, SLIDES.md
@@ -554,3 +554,81 @@ Why adaptive costs more at real prices: adaptive's text calls went 6x to qwen as
 - No new benchmark with the P8 ladder (later phase).
 
 **Next:** P9 (frozen held-out cases + pathway repair + fast paths) after approval and the P9 prompt.
+
+### P9 — Frozen held-out set, pathway repair, fast paths (2026-12-05)
+No real model calls in this phase ($0). Everything below was checked in mock mode / offline.
+
+**1. Held-out set, frozen FIRST.** `data/eval/heldout.jsonl` was committed alone in commit `1c9f2c9`
+("P9: freeze held-out set") before any code change.
+**SHA-256: `8284452a962bb1741b6ef41e4e4300b4ed32e3c18cae7a55d1c846fd6c8d96e6`** (file bytes with LF line endings =
+git's stored form; a Windows checkout with CRLF gives the same hash after CRLF -> LF). `tests/test_p9.py` fails if the
+file changes. **It must never be edited; a broken case gets reported, not fixed.**
+20 new cases, same schema and graders as cases.jsonl, **all 20 deterministic** (0 LLM judge):
+| ids | category | what |
+|---|---|---|
+| HS01-03 | simple | plural of "mouse", number after 99, alphabetical order (regex) |
+| HF01-04 | factual | monetary **policy** and car **warranty** (VIN) in a general sense (doc words, answers not in the docs); hydrogen; Mona Lisa |
+| HR01-04 | retrieval | learning budget EUR 1,500; password length 14; FleetHub 80 robots; Fleet API tokens 90 days (none used in cases.jsonl; a test checks the numbers are in data/docs) |
+| HM01-04 | math | 2 bare: `(1250*1.08)-300` = 1050, `What is 4500 / 12 + 7.5?` = 382.5; 2 word problems (train 255 km, discount + VAT 1234.20) |
+| HV01-02 | vision | bar_chart lowest quarter (Q3, 7); mixed_shapes green squares (4). Answers from the fixed values in `scripts/make_test_images.py` |
+| HC01-03 | complex | activated FleetHub licence + unused charger refund (not refundable / 15% restocking fee); salary data on a USB stick (Restricted, never); injury insurance (NOT in the docs -> `refusal_expected`) |
+Graders were checked on hand-written right and wrong answers before the commit (all right ones pass, wrong ones fail).
+Not run against any model yet.
+
+**2. Pathway repair (escalation controller).** New in `config/confidence.yaml`: hedge phrases "do not contain",
+"don't contain", "do not mention", "not mentioned in the context", "documents do not/don't"; and a separate list
+`context_miss_phrases` ("context does not contain", "the provided context", "not mentioned in the context",
+"documents do not", ...). The second list only CLASSIFIES a hedge that already failed, so "Based on the provided
+context, 25 days." is not a hedge (tested). Rule (`EscalationController.context_miss`): hedging failed + the answer
+blames the context + relevance < `retrieval_relevance_full` (0.6) + `retrieval_parts` did NOT fail + a text plan (not
+vision/calculator) -> amended plan = ONE node at the SAME tier with the new task `answer_general` (no retrieve, no
+context; prompt `GENERAL_KNOWLEDGE_SYSTEM`: answer from general knowledge, but never guess Kestrel facts). Recorded as a
+`pathway_repair` routing decision with its reason, plus the fix text in the escalation record. A planned/required
+verifier is kept. High relevance -> the old widen-retrieval / tier-up fixes (tested end to end).
+Why the `retrieval_parts` exception: when a part was missed, the documents DO hold it (R07 in P4/P5), so widening is right.
+`ANSWER_WITH_CONTEXT_SYSTEM` now says: Kestrel facts ONLY from the context; context on a different topic -> answer from
+general knowledge and add "(The company documents did not cover this.)" (that note is not a hedge phrase, so such an
+answer is accepted first time).
+
+**3. Fast paths.** `bare_expression()` (calculator.py): after stripping a leading "what is" / "calculate" and every
+"=" and "?", only numbers, + - * / // % **, parentheses and sqrt/log/exp/round/abs/min/max may remain, with at least
+one operator or function, and it must parse. Then the plan is `calculator{expression=...} -> llm_medium[if_tool_failed]`:
+(a) no extract_expression call, (b) on success the calculator's answer is `<expression> = <result>` (no phrasing call)
+-> **0 model calls**. Both are written into the plan as `fast_path` routing decisions. Schema: a calculator takes exactly
+one of `expression_from` / `expression`; `answer_template` only with a literal expression. A failed bare calculation
+(`10 / 0`) -> the fallback model answers, and escalation stops with `no_fix_available` (deterministic; nothing to
+retry) instead of the P7 behaviour of re-extracting with a stronger model (saves 2 calls). Not fast path (tested): word
+problems, "Please calculate ...", "How much is 3 + 4?", `17%`, `1,200 * 3`, `5 x 3`, `2^10`, a lone number, broken
+parentheses. Word problems keep extraction + LLM phrasing.
+
+**4. Estimator `generative_task`.** Analyzer marker for "give me a checklist", "list the steps", "draft a plan",
+"write an email", "put together a to-do list", etc. Weight `generative_task: 0.15` in settings.yaml = the trivial
+bound, set by that rule (not tuned on cases.jsonl or heldout.jsonl), plus a floor: a generative request is never
+trivial even if the weight is lowered (tested with weight 0). "List the planets", "Is there a plan B?" don't fire.
+Routing effect is small today (trivial and simple both go to llm_small); it changes the category and its reasons.
+
+**Changed existing tests (stated reason):** `test_tool_result_must_appear_in_answer` and `test_math_takes_calculator_path`
+used "Calculate 17 * 23 + 5" to test the EXTRACTION path. By the P9 spec that input is now a bare expression, so they
+use "Please calculate 17 * 23 + 5" (still math, still extraction). No other test changed.
+
+**Checks:**
+- `pytest -q` -> **517 passed** (471 + 46 new in `tests/test_p9.py`).
+- `demo_scenarios.py --mock` -> same table as P8: 6 different planned graphs, 2 escalations, 1 budget stop, 12 mock calls.
+- `/plan` dry runs (FastAPI TestClient, mock env, 0 model calls) for 6 held-out inputs:
+| case | complexity | planned graph | est. calls | notes |
+|---|---|---|---|---|
+| HF01 monetary policy | 0.00 trivial | llm_small | 1 | probe 0.14 -> no retrieval |
+| HF02 warranty / VIN | 0.00 trivial | llm_small | 1 | probe 0.20 -> no retrieval |
+| HR02 password length | 0.30 simple | retrieve -> llm_small \| llm_medium | 1 | probe 0.64 |
+| HM01 `(1250*1.08)-300` | 0.20 simple | calculator{expr} -> llm_medium[if_tool_failed] | **0** | both fast_path decisions |
+| HM03 train word problem | 0.30 simple | retrieve -> small extract -> calculator -> small phrase \| medium | 2 | probe 0.48 retrieves docs it doesn't need |
+| HC02 salary on USB | 0.50 high_risk | llm_strong -> verify | 2 | **probe 0.31 < gate 0.35: no retrieval** although the answer (Restricted) is only in the docs |
+
+**Doesn't / open (found on held-out inputs; deliberately NOT tuned, because tuning on the held-out set would spoil it):**
+- HC02 plans no retrieval (probe 0.31); the strong model will likely not know Kestrel's data classes. HM03 retrieves
+  without need (extra tokens, probably harmless). Both are routing weaknesses to measure, not to patch on these cases.
+- The drop-context repair, the fast paths and the new prompt are tested offline only; no real calls yet. The held-out
+  set has not been run in any mode.
+- The P8 planner token-estimate note (high-effort strong) is still open.
+
+**Next:** P10 (routing memory) after approval and the P10 prompt.

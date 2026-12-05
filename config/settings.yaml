@@ -36,6 +36,9 @@ estimator:
     high_stakes_intent: 0.20
     code: 0.15
     ambiguity: 0.10
+    # P9: "give me a checklist", "list the steps", "draft a plan", "write an email". Set to the trivial
+    # bound (0.15) BY RULE so that on its own it gives at least "simple"; not tuned on any eval results.
+    generative_task: 0.15
     retrieval: 0.10
     length_long: 0.05         # length is only a WEAK feature
     length_very_long: 0.10

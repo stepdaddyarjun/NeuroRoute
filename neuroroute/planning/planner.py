@@ -2,6 +2,8 @@
 
 Policy in plain words:
 - Image input          -> [retrieve ->] vision  (only the vision node ever sees the image)
+- Bare arithmetic      -> calculator reads the expression itself and its answer is "<expression> = <result>"
+  (P9 fast path: no extraction call, no phrasing call); if it fails, a medium+ model answers
 - Math / word problem  -> [retrieve ->] llm_small extracts {"expression"} -> calculator ->
                           llm_small phrases the result   (if the tool succeeded)
                           or a stronger model answers     (if the tool failed)
@@ -22,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from neuroroute.analysis.analyzer import analyze
 from neuroroute.analysis.estimator import RetrievalProbe, estimate
+from neuroroute.components.calculator import bare_expression
 from neuroroute.core.config import ConfigError, Settings
 from neuroroute.core.pricing import PriceTable
 from neuroroute.core.schemas import (FALLBACK_CONDITIONS, BudgetAllocation, ComplexityCategory, ComplexityEstimate,
@@ -118,6 +121,13 @@ class Planner:
             answer = b.add(NodeType.vision, [retrieve_id] if retrieve_id else [],
                            task=LLMTask.answer, use_context_from=retrieve_id)
             answer_ids = [answer]
+        elif (bare := bare_expression(analysis.text)) is not None:
+            # P9 fast path: the input IS the expression -> no extract_expression call; on success the
+            # calculator's template is the answer -> no phrasing call. 0 model calls when the tool succeeds.
+            calc = b.add(NodeType.calculator, expression=bare, answer_template=True)
+            fallback = b.add(max_tier(tier, NodeType.llm_medium), [calc], Condition.if_tool_failed,
+                             task=LLMTask.answer)
+            answer_ids = [calc, fallback]
         elif est.needs_tool:
             # Math. If the numbers live in our documents ("price of 3 KR-7 arms"), retrieve first and let the
             # extraction step read the context.
@@ -173,6 +183,7 @@ class Planner:
         decisions: list[RoutingDecision] = []
         cat = est.category
         has_image = Modality.image in est.modalities
+        bare = None if has_image else bare_expression(analysis.text)
 
         # Model tier
         tier = self.cfg.tiers[cat]
@@ -185,9 +196,13 @@ class Planner:
             decision="retrieval", choice="retrieve" if est.needs_retrieval else "skip",
             reason=retrieval_feat.evidence if retrieval_feat else
             f"no document wording and BM25 probe {est.retrieval_probe:.2f} below gate"))
-        decisions.append(RoutingDecision(
-            decision="tool", choice="calculator" if est.needs_tool and not has_image else "skip",
-            reason="numbers + math wording/expression" if est.needs_tool else "no math or calculation markers"))
+        if bare is not None:
+            decisions.append(RoutingDecision(decision="tool", choice="calculator",
+                                             reason=f"bare arithmetic expression {bare!r}"))
+        else:
+            decisions.append(RoutingDecision(
+                decision="tool", choice="calculator" if est.needs_tool and not has_image else "skip",
+                reason="numbers + math wording/expression" if est.needs_tool else "no math or calculation markers"))
 
         # Verification
         verify = est.needs_verification
@@ -224,6 +239,20 @@ class Planner:
         if has_image:
             model_decision = RoutingDecision(decision="model", choice="vision",
                                              reason="image input: only VISION_LLM may receive images")
+        elif bare is not None:
+            fb = max_tier(tier, NodeType.llm_medium).value
+            model_decision = RoutingDecision(
+                decision="model", choice="calculator only",
+                reason=f"bare arithmetic: no model call when the calculator succeeds; if it fails, {fb} answers")
+            decisions.append(RoutingDecision(
+                decision="fast_path", choice="skip extract_expression",
+                reason=f"input is only numbers/operators/parentheses/allowed functions after stripping "
+                       f"'what is', 'calculate', '=' and '?': the calculator reads {bare!r} directly "
+                       f"(saves the LLM extraction call)"))
+            decisions.append(RoutingDecision(
+                decision="fast_path", choice="template answer",
+                reason="bare computation: on success the answer is '<expression> = <result>' "
+                       "(saves the LLM phrasing call)"))
         elif est.needs_tool:
             model_decision = RoutingDecision(
                 decision="model", choice="llm_small + calculator",

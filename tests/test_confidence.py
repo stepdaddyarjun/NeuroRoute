@@ -72,7 +72,7 @@ def test_no_answer_is_never_accepted(settings, prices):
 
 
 def test_tool_result_must_appear_in_answer(settings, prices):
-    text = "Calculate 17 * 23 + 5"
+    text = "Please calculate 17 * 23 + 5"   # P9: without "Please" this is the bare-expression fast path
     plan = plan_for(settings, prices, text)       # n1 extract, n2 calculator, n3 phrase, n4 fallback
     results = [NodeResult(node_id="n2", type=T.calculator, status=S.executed, reason="17 * 23 + 5 = 396"),
                NodeResult(node_id="n3", type=T.llm_small, status=S.executed)]
