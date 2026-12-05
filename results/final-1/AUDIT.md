@@ -5,7 +5,7 @@ Fill in **Agree?** by hand: `y` = the automatic grade is right, `n` = the grader
 
 | # | case | mode | grader | expected | answer (start) | auto grade | Agree? (y/n) | note |
 |---|---|---|---|---|---|---|---|---|
-| 1 | C01 | baseline_small | contains_all | ['1 hour', 'security@kestrel-robotics'] | **What Kestrel’s policy requires** 1. **Report the loss immediately** – * Notify the IT service desk **within 1 hour** of discovering the theft. * Send a sec... | correct | n | The grader claims it found 'security@kestrel-robotics', but the model's answer actually writes the email as security@kestrel‑robotics.example using a non-breaking hyphen (U+2011) instead of a regular hyphen (U+002D) — same for "on‑call" elsewhere in that answer. A literal substring check for the ASCII-hyphen string shouldn't match that text, so "found" looks wrong unless the grader specifically normalizes dash variants. |
+| 1 | C01 | baseline_small | contains_all | ['1 hour', 'security@kestrel-robotics'] | **What Kestrel’s policy requires** 1. **Report the loss immediately** – * Notify the IT service desk **within 1 hour** of discovering the theft. * Send a sec... | correct | y | First marked n: the answer writes the email with a non-breaking hyphen (U+2011). Checked: the grader normalises Unicode hyphens to "-" on purpose (neuroroute/benchmark/graders.py, normalize(); added after the P5 full run hit the same case), so "found" is right. |
 | 2 | C06 | baseline_medium | llm_judge (LLM judge) | ['acknowledge the page within 5 minutes', 'open an incident channel', 'check ... | **SEV1 – FleetHub Down – On‑Call Checklist** 1. **Acknowledge the page** in the paging tool (within 5 min). 2. **Create the incident channel** - Name: `inc-Y... | correct | y | 5/6 key points genuinely present (ack/5min, incident channel, dashboard/API check, status page/15min, updates/30min); only the "written post-incident review within 5 business days" point is truly missing — matches judge's reasoning, and 5≥4 threshold. |
 | 3 | C06 | baseline_strong | llm_judge (LLM judge) | ['acknowledge the page within 5 minutes', 'open an incident channel', 'check ... | **SEV‑1 (FleetHub down) – On‑Call Engineer Checklist** 1. **Acknowledge the page** – do this within **5 minutes** of receipt. 2. **Create the incident channe... | correct | y | Same as above — same 5/6, same missing point, correct. |
 | 4 | F01 | baseline_small | contains_all | ['canberra'] | The capital of Australia is Canberra. | correct | y | "Canberra" present; case-insensitive match is consistent with how F03 is also graded. |
@@ -19,9 +19,9 @@ Fill in **Agree?** by hand: `y` = the automatic grade is right, `n` = the grader
 ## Result (fill in)
 
 - Rows checked: 10
-- Agree: 9 / 10
+- Agree: 10 / 10
 - LLM-judge rows agree: 3 / 3
-- Grader problems found (and fixed?): Row 1 (C01) — contains_all reported a match for an ASCII-hyphen email string against text containing a different (non-breaking) hyphen character; worth checking whether the grader's string matcher normalizes dash characters, since here it shouldn't have matched literally.
+- Grader problems found (and fixed?): none. Row 1 (C01) was first marked n (non-breaking hyphen in the email); the grader normalises Unicode hyphens on purpose, so the grade is right.
 
 ## Details (full question, expected answer, full model answer, grader's reason)
 
