@@ -1,0 +1,134 @@
+{
+  "run_id": "final-1",
+  "created": "2026-12-05T20:35:32+00:00",
+  "mock": false,
+  "updated": "2026-12-05T21:02:51+00:00",
+  "cases_file": "data\\eval\\cases.jsonl",
+  "cases_files": [
+    "data\\eval\\cases.jsonl",
+    "data\\eval\\heldout.jsonl"
+  ],
+  "sources": [
+    "dev",
+    "heldout"
+  ],
+  "modes": [
+    "adaptive",
+    "adaptive_memory",
+    "baseline_medium",
+    "baseline_small",
+    "baseline_strong"
+  ],
+  "models": {
+    "small": "openai/gpt-oss-20b",
+    "medium": "openai/gpt-oss-120b",
+    "strong": "openai/gpt-oss-120b",
+    "vision": "qwen/qwen3.8-27b",
+    "verifier": "qwen/qwen3.8-27b"
+  },
+  "reasoning_effort": {
+    "small": "low",
+    "medium": "low",
+    "strong": "high",
+    "vision": "none",
+    "verifier": "none"
+  },
+  "role_labels": {
+    "small": "gpt-oss-20b \u00b7 low",
+    "medium": "gpt-oss-120b \u00b7 low",
+    "strong": "gpt-oss-120b \u00b7 high",
+    "vision": "qwen3.8-27b \u00b7 none",
+    "verifier": "qwen3.8-27b \u00b7 none"
+  },
+  "judge": "llm_judge uses the VERIFIER_LLM role (qwen/qwen3.8-27b)",
+  "prices": {
+    "openai/gpt-oss-120b": {
+      "input_per_1m": 0.33,
+      "output_per_1m": 0.71,
+      "listed": true,
+      "verified": true
+    },
+    "openai/gpt-oss-20b": {
+      "input_per_1m": 0.17,
+      "output_per_1m": 0.36,
+      "listed": true,
+      "verified": true
+    },
+    "qwen/qwen3.8-27b": {
+      "input_per_1m": 0.8,
+      "output_per_1m": 4.0,
+      "listed": true,
+      "verified": true
+    }
+  },
+  "labels": {
+    "cost": "estimated cost at reference prices",
+    "confidence": "heuristic confidence (not a calibrated probability)"
+  },
+  "case_order": [
+    "S01",
+    "S02",
+    "S03",
+    "S04",
+    "S05",
+    "S06",
+    "S07",
+    "S08",
+    "F01",
+    "F02",
+    "F03",
+    "F04",
+    "F05",
+    "F06",
+    "F07",
+    "F08",
+    "R01",
+    "R02",
+    "R03",
+    "R04",
+    "R05",
+    "R06",
+    "R07",
+    "R08",
+    "M01",
+    "M02",
+    "M03",
+    "M04",
+    "M05",
+    "M06",
+    "M07",
+    "M08",
+    "V01",
+    "V02",
+    "V03",
+    "V04",
+    "V05",
+    "V06",
+    "C01",
+    "C02",
+    "C03",
+    "C04",
+    "C05",
+    "C06",
+    "HS01",
+    "HS02",
+    "HS03",
+    "HF01",
+    "HF02",
+    "HF03",
+    "HF04",
+    "HR01",
+    "HR02",
+    "HR03",
+    "HR04",
+    "HM01",
+    "HM02",
+    "HM03",
+    "HM04",
+    "HV01",
+    "HV02",
+    "HC01",
+    "HC02",
+    "HC03"
+  ]
+}
