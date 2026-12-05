@@ -1,11 +1,16 @@
-# NeuroRoute — 5-minute demo script
+# NeuroRoute: the 5-minute demo script
 
-**Goal:** show the judges that NeuroRoute builds a *different* computation graph for each request, escalates only when
-the answer is weak, stops when the budget is used up, and does all this cheaper than a fixed "always the strong model"
-pipeline, with real measurements.
+**Goal:** show the judges three moments where NeuroRoute spends computation *per request*, then the measured result.
+1. A greeting takes **one fast call**, while a high-risk question gets the **strong model + an independent verifier**.
+2. A general-knowledge question that trips the **document search** is answered from general knowledge in **one call**,
+   with an honest note, and is **not escalated**.
+3. **The learning moment:** after two similar requests, the third one starts at a different tier, and the dashboard
+   marks the node **★ LEARNED**.
 
-All 7 requests below are the demo chips on the dashboard's **Route** view (click a chip, then **Route →**).
-The exact texts are listed so you can also type or paste them.
+Every input below was **verified with real calls on 2026-12-06** (Groq free tier, $0 billed), through the live API
+and the real dashboard code (Streamlit AppTest against `http://127.0.0.1:8000`). Request ids are in `PROGRESS.md`
+(P12). Real models vary a little from run to run. Where a moment varied during the checks, that is written under
+"Expect".
 
 ---
 
@@ -13,124 +18,136 @@ The exact texts are listed so you can also type or paste them.
 
 1. `.env` has `NEUROROUTE_MOCK=false` and your `GROQ_API_KEY` (see README).
 2. Window 1: `.\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000`
-3. Window 2: `.\.venv\Scripts\python.exe -m streamlit run dashboard\app.py` → browser at <http://localhost:8501>.
-4. Check the top bar says **REAL** (not MOCK). If it says MOCK, fix `.env` and restart the API.
-5. **Warm-up + saved traces for the fallback:** run all 7 chips once (about 12 calls, free tier). They are saved
-   to `data/traces/` and appear on the **Traces** page. Or run
-   `.\.venv\Scripts\python.exe scripts\demo_scenarios.py --real` in a third window.
-6. Make sure a backup video is on the laptop (see "Fallback" at the end).
-7. Free-tier limit: Groq allows about 1,000 requests/day and 8,000 tokens/minute per model. Don't run the
-   benchmark on demo day.
-
-Answers come from real models and can differ a little from run to run. What is written under "Expect" below
-happened in the P7 end-to-end check on 2026-12-04 (the same texts sent to the API with real calls, Groq free tier;
-trace ids in `PROGRESS.md`). Rehearse the clicks in the dashboard once yourself before the demo.
+3. Window 2: `.\.venv\Scripts\python.exe -m streamlit run dashboard\app.py`, then open the browser at <http://localhost:8501>.
+4. The top bar must say **REAL** (not MOCK). Under **[ SETTINGS ]**, **Use routing memory** must be **on** (the default).
+5. **Moment 3 needs a memory store without other TCP/UDP questions.** If you rehearsed moment 3 already, either
+   reset the memory store before the demo (this deletes the learned records in `data/memory/real.jsonl`):
+   `Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/memory/reset?confirm=true"`,
+   or skip requests 3a and 3b on stage: after a rehearsal the store already holds them, so 3c alone shows LEARNED.
+6. **Saved traces for the fallback:** run the demo once (about 10 calls). Every request is saved to `data/traces/` and
+   listed on the **Traces** page. Or run `.\.venv\Scripts\python.exe scripts\demo_scenarios.py --real` (10 calls in the check).
+7. Have the backup video on the laptop (see "Fallback"). Free tier: about 1,000 requests/day and 8,000 tokens/minute
+   per model, so don't run the benchmark on demo day.
 
 ---
 
 ## The script
 
 ### 0:00 – 0:30 · The problem (talk, no clicks)
-> "Most AI apps send every request through the same pipeline, usually the biggest model. A 'hello' costs as much
-> as a legal question. NeuroRoute looks at each request first and builds a graph just big enough for it: small
-> model, medium model with document search, calculator, vision, or the strong model with a verifier. It checks its
-> own answer and escalates only when needed, within a budget."
+> "Most AI apps send every request down the same pipeline, usually the biggest model. A 'hello' costs as much as a
+> legal question. NeuroRoute looks at each request first and allocates two things: which model, and how much
+> thinking it is allowed (reasoning effort). Then it checks its own answer and escalates only when it must, within a
+> budget."
 
-### 0:30 – 1:00 · GREETING: the cheapest path
-- Chip **GREETING**: `Hello! How are you today?`
-- **Expect:** complexity *trivial 0.00* → graph is one node: `llm_small` (gpt-oss-20b). ~1 s, 1 call.
-- **Point out:** chapter **02 Pathway** shows a one-node graph; **04 Why this path** gives the estimator's reasons
-  (no LLM was used to decide). Cost is a tiny fraction of a cent at reference prices, $0 billed.
+### 0:30 – 1:40 · Moment 1: one fast call vs strong model + verifier
+- Type (or click the chip **GREETING**): `Hello! How are you today?` → **Route →**
+- **Expect:** complexity *trivial 0.00*. The graph is a single node, `LLM_SMALL · gpt-oss-20b · low`. **1 call, about
+  0.8–1.0 s** (checked: 835 ms and 1.0 s).
+- Then the chip **HIGH-RISK**: `A contractor's laptop with customer data was stolen. What must we do under Kestrel's IT security policy, and are we legally required to notify customers?`
+- **Expect:** complexity *high_risk* → `retrieve → llm_strong (gpt-oss-120b · high) → verify (qwen3.8-27b · none)`.
+  Usually the verifier says **supported**: 2 calls, about 6 s, confidence 0.94 (checked in `demo_scenarios`).
+  **It can also go the other way** (seen once in the dashboard check): the verifier did not support the first
+  answer, the router escalated once (4 calls, 11.5 s) and ended **LOW confidence** (0.78, `max escalations
+  reached`). If that happens, say so: "it would rather flag the answer than pretend."
+- **Point out:**
+  - **02 Pathway**: node labels show model **and** reasoning effort (`· low` vs `· high`).
+  - **Terminal**: one line per step, with real tokens and latency.
+  - **04 Why this path**: the estimator's rule reasons (no LLM decides the route).
+  - Optionally **Compare with fixed pipeline**: always `retrieve → strong`, with no tier choice and no verifier.
 
-### 1:00 – 1:50 · HANDBOOK (2 DOCS): a real escalation
-- Chip **HANDBOOK (2 DOCS)**: `What is the Scout's payload capacity and how many requests per minute does the standard API tier allow?`
-- **Expect:** graph `retrieve → llm_small` (with `llm_medium` as a fallback that is skipped). The first retrieval
-  only finds the API document, so the small model says the payload is not in its context. NeuroRoute's
-  **retrieval_parts** check (no LLM) sees that half the question was missed → **escalation**: retrieval widened from
-  3 to 6 chunks + `llm_medium`. Final answer: **150 kg** and **600 requests per minute** (both correct).
-- **Point out:** the pathway shows the **planned** graph and the **escalation lane** under it (the amended plan; the
-  original is kept). Chapter **05 Confidence** lists every signal and which one failed. Note the label:
-  "heuristic confidence, not a calibrated probability".
+### 1:40 – 2:30 · Moment 2: a general question with document words is not escalated
+- Type: `How long is the standard warranty on a new Toyota car in Europe?` → **Route →**
+- **Expect:** the word "warranty" makes the BM25 document search fire (Kestrel has a warranty document), so the graph is
+  `retrieve → llm_small`. Retrieval relevance comes back **0.39** (weakly relevant). The small model answers from
+  general knowledge: *"typically 3 years or 100,000 km, whichever comes first. (The company documents did not cover
+  this.)"*. **1 call, about 0.5–1.2 s**, confidence 0.90, no escalation.
+- **Point out:** the old v1 router answered questions like this with *"the provided context does not contain the
+  answer"* (F07, the Berlin Wall question in v1). Now the answer prompt says: Kestrel facts only from the documents,
+  anything else from general knowledge, with a note. Behind that sits **pathway repair**: if the model still blames
+  the context and relevance is below 0.6, the router drops the context and re-asks the **same** tier, instead of
+  paying for a bigger model that would get the same useless context.
+- **Be honest if asked:** pathway repair itself did not fire in any real request since the prompt change (0 times in
+  the final benchmark, 0 in 5 real tries for this demo). It is covered by tests. The live demo shows the 1-call answer.
 
-### 1:50 – 2:20 · CALCULATION: an external tool
-- Chip **CALCULATION**: `What is 5000 * (1 + 0.04/12) ** 36? Round to cents.`
-- **Expect:** graph `llm_small → calculator → llm_small`. The model only extracts the expression; the **safe
-  calculator** (Python `ast` whitelist, no `eval`) computes it; the answer is **5,636.36**.
-- **Point out:** chapter **07 Node details**: the calculator node with its exact expression and result. The
-  confidence check verifies the tool's number appears in the answer.
+### 2:30 – 3:40 · Moment 3: the learning moment (★ LEARNED)
+Three similar requests, one after another (each about 0.4–0.8 s, 1 call):
+- 3a `What is the difference between TCP and UDP?` → rules: *simple* → `llm_small`, accepted (confidence 1.00).
+  Terminal: `memory   no similar past request · no change`.
+- 3b `What is the difference between the TCP and UDP protocols?` → `llm_small`, accepted (0.96).
+  Terminal: `memory   1 similar request · not enough evidence · no change`.
+- 3c `What is the difference between TCP and UDP, and how do they compare?` → by the rules this is *moderate*, so
+  it should start at `llm_medium`.
+- **Expect on 3c:** the terminal shows `★ memory   2 similar requests -> start at llm_small · LEARNED`. The
+  `LLM_SMALL` node carries a **★ LEARNED** tag, and **04 Why this path → Why did it start here?** says: *"LEARNED. The
+  rules chose llm_medium. 2 similar past requests (…) were accepted first time one tier lower, so routing memory
+  started this one at llm_small (step-down)."* The answer is accepted (0.96). Checked: req_ce3fb785a9.
+- **Point out:**
+  - Memory learns only from NeuroRoute's **own runtime outcomes** (confidence, acceptance, escalation), never from
+    benchmark labels.
+  - It moves at most one tier. The budget always wins.
+  - **Traces** view → MEMORY column: `step-down → llm_small` + **LEARNED**.
+  - The **[ SETTINGS ] → Use routing memory** toggle turns it off: then memory is neither read nor written.
+- **Be honest if asked:** the other direction, **skip-ahead** (start one tier *higher* after similar requests failed at
+  the lower tier), did not fire live. With real models, the small one rarely fails in a way that only a bigger model
+  fixes. In 7 tries for this demo it happened twice, both times on obscure "who was the Nth prime minister" questions
+  where the bigger model then gave a wrong answer, so it is not shown. P12 fixed one reason it could never fire: an
+  **empty** answer (the small model spent its whole output budget on hidden reasoning) is now remembered as a real
+  outcome.
+- And in the benchmark, memory changed **0 of 64** plans: the cases are all different questions. That is a limit of
+  the benchmark, and we say it.
 
-### 2:20 – 2:50 · IMAGE: vision only when there is an image
-- Chip **IMAGE** (attaches `data/images/receipt.png`): `What is the total amount on this receipt?`
-- **Expect:** graph is just `vision` (qwen3.8-27b). Answer **14.40 EUR**.
-- **Point out:** vision is *conditional*: only image requests get this node, and the image is sent only to the
-  vision model, never to a text model.
+### 3:40 – 4:40 · BENCHMARK view: the measured result
+- Open **Benchmark**, run **final-1** (real, 2026-12-05, 64 cases × 5 modes, 320/320 ok, $0 billed). Use the **Cases**
+  selector: **Dev**, then **Held-out**.
+- **Say exactly what the numbers say** (README "Results"):
+  - **Dev:** adaptive 42/44 at $0.000401 per request vs always-strong 41/44 at $0.000584 → **31% cheaper**, same
+    accuracy.
+  - **Held-out** (frozen before pathway repair, the fast paths and memory were written): 19/20 vs 19/20 → **29%
+    cheaper**.
+  - **vs always-medium: no saving** (same accuracy, cost within 0.3% / 2.1%). Our medium tier is the strong model's
+    own model at low effort.
+  - **Latency:** the median is faster than always-strong (622 vs 777 ms dev), the average is slower (extra calls).
+- **Confidence:** first-pass AUROC **0.91**. 61 of 64 answers were accepted first time, 96.7% of them correct. Both
+  escalations fixed a wrong first answer.
+- **Point out the footnotes:** real Groq prices with source + check date, $0 billed, the grader fix after the run
+  (4 rows, all wrong → right, applied to every mode), hand audit 10/10.
 
-### 2:50 – 3:40 · HIGH-RISK: strong model + independent verifier, then compare
-- Chip **HIGH-RISK**: `A contractor's laptop with customer data was stolen. What must we do under Kestrel's IT security policy, and are we legally required to notify customers?`
-- **Expect:** complexity *high_risk* → graph `retrieve → llm_strong → verify`. The strong model (gpt-oss-120b)
-  answers from the IT security policy (report within 1 hour, etc.); the verifier (qwen, a different model family)
-  returns **supported**. ~3 s, 2 calls.
-- Then click **Compare with fixed pipeline** (chapter **06 Versus the fixed pipeline**).
-- **Point out:** the fixed pipeline always does `retrieve → strong` — no verifier, no tier choice. The compare
-  table shows both answers' latency, tokens and estimated cost side by side.
-
-### 3:40 – 4:10 · HANDBOOK (1-CALL BUDGET): the budget stop
-- Chip **HANDBOOK (1-CALL BUDGET)**: same text as the handbook question, budget preset **minimal** (1 model call).
-- **Expect:** the same weak first answer is detected, but the escalation would need a second call. NeuroRoute
-  **refuses to overspend**: `termination_reason = budget_exhausted`, the answer is marked **LOW confidence**, and
-  the best answer so far is shown (it found 600 requests/minute, not the payload).
-- **Point out:** "it tells you it is unsure instead of spending past your budget — and it never invents a
-  missing fact."
-
-### 4:10 – 4:50 · BENCHMARK view: real numbers
-> P8 note: this section is rewritten in P12 with the final run. Until then it uses v1 (old ladder) repriced.
-- Open the **Benchmark** view (run `full-1-repriced`: the real 2026-12-02 run, 44 cases × 3 modes, Groq free tier,
-  costs recomputed at real Groq prices, no new calls).
-- **Say exactly what the numbers say:** adaptive **42/44** vs always-strong **41/44** (one case = same accuracy),
-  but at real prices adaptive cost **4.6% more** (the old medium tier was the most expensive model; P8 fixed the
-  ladder). Always-small **37/44**. 4 escalations, 0 unnecessary, 2 fixed a wrong answer.
-- **Point out:** the accuracy-vs-cost chart (the hollow *oracle* point is computed, not run: the best a router could
-  do with these modes), and the footnotes: cost = estimated cost at **reference prices** (real Groq prices, checked
-  2026-12-04), **$0 billed** on the free tier, 2 LLM-judged cases, hand audit 10/10.
-
-### 4:50 – 5:00 · Close
-> "Different graph per request, tools and vision only when needed, escalation only when the answer is weak, a hard
-> budget stop, and every decision recorded in a trace. Same accuracy as the strong model, cheaper."
+### 4:40 – 5:00 · Close
+> "A different graph and thinking budget per request, tools and vision only when needed, escalation only when the
+> answer is weak, a hard budget stop, a memory that learns from its own outcomes, and every decision in a trace.
+> Same accuracy as always using the strong model, at about 30% lower cost, also on cases it was never tuned on."
 
 ---
 
 ## What judges should notice (summary)
 
-| Request | Graph | What it proves |
-|---|---|---|
-| Greeting | `llm_small` | cheap path for easy requests |
-| Handbook (2 docs) | `retrieve → llm_small` ⟶ escalated `retrieve(6) → llm_medium` | conditional retrieval, confidence check, real escalation |
-| Calculation | `llm_small → calculator → llm_small` | external tool use |
-| Image | `vision` | conditional vision |
-| High-risk | `retrieve → llm_strong → verify` | strong model + independent verification; compare vs fixed pipeline |
-| Handbook (1-call budget) | `retrieve → llm_small`, escalation refused | terminates when the budget is exhausted |
-| Benchmark view | — | measured accuracy / latency / tokens / cost vs baselines |
+| Moment | Input | Graph | What it proves |
+|---|---|---|---|
+| 1 | Greeting | `llm_small · low`, 1 call | cheap path for easy requests |
+| 1 | High-risk | `retrieve → llm_strong · high → verify` | strong model + reasoning effort + independent check; flags instead of pretending |
+| 2 | Toyota warranty | `retrieve → llm_small`, 1 call | a weakly relevant document search does not trigger a costly escalation |
+| 3 | TCP/UDP × 3 | 3c: `llm_small` instead of `llm_medium`, ★ LEARNED | label-free routing memory, shown in pathway, terminal, Why, Traces |
+| — | Benchmark view | — | measured accuracy / cost / latency vs 3 fixed pipelines, dev and held-out separately |
 
-Five different planned graphs in the Route demo (6 with the optional MODERATE chip:
-`Compare TCP and UDP and explain when to use each.` → `llm_medium`).
+Optional chips (if there is time): **HANDBOOK (2 DOCS)** = a real escalation (top_k 3 → 6 + small → medium → 150 kg and
+600 requests/minute); **HANDBOOK (1-CALL BUDGET)** = the budget stop (`budget_exhausted`, LOW confidence, nothing
+invented); **CALCULATION** = the safe calculator (5,636.36); **IMAGE** = vision only for images (14.40 EUR).
 
 ---
 
 ## Fallback: the API is rate-limited or the network is down
 
-Signs: a request ends with an error like `HTTP 429` / `rate limit`, or **unrecoverable error** ("every model call
-failed"). NeuroRoute never invents an answer in that case — say so, it is a feature.
+Signs: a request ends with `HTTP 429` / `rate limit`, or **unrecoverable error** ("every model call failed").
+NeuroRoute never invents an answer in that case. Say so: it is a feature.
 
-1. **Saved traces (no network needed for the model):** open the **Traces** view. The warm-up run from "Before the
-   demo" is listed there (newest first, real runs are not tagged MOCK). Click a trace: it renders the same Route
-   chapters (pathway with replay, reasons, confidence, escalation, cost, latency). Walk through the same script
-   using the saved traces. The Benchmark view also works offline (it reads `results/full-1/`).
+1. **Saved traces (no model calls needed):** open the **Traces** view. The warm-up run is listed there (newest first;
+   real runs are not tagged MOCK; the MEMORY column shows the learned request). Click a trace: it renders the same
+   Route chapters (pathway with replay, LEARNED tag, reasons, confidence). The Benchmark view works offline too.
    *Note:* `data/traces/` is git-ignored, so the saved traces exist only on the laptop that ran the warm-up.
-2. **Backup video:** before demo day, record the full 5-minute script once with real calls (Windows: `Win + Alt + R`
-   starts/stops Xbox Game Bar recording of the browser window; the file lands in `Videos\Captures`). Keep it on the
-   desktop and play it if both the API and the saved traces fail.
-3. **Last resort, mock mode:** set `NEUROROUTE_MOCK=true` in `.env` and restart the API. The graphs, reasons,
-   budget stop and dashboard all work offline, but every answer starts with `[MOCK]` and the dashboard shows a MOCK
-   banner. Say clearly that these are not real model answers.
-4. If only one model hits its daily limit: switch that role to Gemini in `.env`
-   (e.g. `MEDIUM_LLM_PROVIDER=gemini`, `MEDIUM_LLM_MODEL=gemini-3-flash-preview`) and restart the API.
+2. **Backup video:** record the full script once with real calls before demo day (Windows: `Win + Alt + R` starts and
+   stops Xbox Game Bar recording; the file lands in `Videos\Captures`).
+3. **Last resort, mock mode:** set `NEUROROUTE_MOCK=true` in `.env` and restart the API. Graphs, reasons, the budget
+   stop and the dashboard work offline, but every answer starts with `[MOCK]` and a MOCK banner shows. Say clearly
+   that these are not real answers.
+4. If only one model hits its daily limit: move that role to Gemini in `.env` (e.g. `MEDIUM_LLM_PROVIDER=gemini`,
+   `MEDIUM_LLM_MODEL=gemini-3-flash-preview`) and restart the API.

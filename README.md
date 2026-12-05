@@ -185,14 +185,14 @@ executed graph, reasons, confidence, escalations, cost, latency, and a compare b
 ```
 The 5-minute judge demo script is in [`DEMO.md`](DEMO.md).
 
-**5. Benchmark** (44 cases × 4 modes: adaptive, baseline_strong, baseline_medium, baseline_small):
+**5. Benchmark** (default: 44 dev cases × 4 modes: adaptive, baseline_strong, baseline_medium, baseline_small):
 ```powershell
 # offline pipeline check (mock numbers are meaningless and labelled MOCK)
 .\.venv\Scripts\python.exe scripts\run_benchmark.py --mock --limit 5 --out results\my-mock-check
-# full real run: about 200-250 calls on the free tier. It prints an estimate and asks first.
-.\.venv\Scripts\python.exe scripts\run_benchmark.py --real --out results\full-2
-.\.venv\Scripts\python.exe scripts\make_charts.py results\full-2
-.\.venv\Scripts\python.exe scripts\audit_sample.py results\full-2     # 10 rows to check by hand -> AUDIT.md
+# the final run (results/final-1): dev + held-out, 5 modes. It prints a call estimate and asks first.
+.\.venv\Scripts\python.exe scripts\run_benchmark.py --real --cases data\eval\cases.jsonl data\eval\heldout.jsonl --modes adaptive adaptive_memory baseline_strong baseline_medium baseline_small --out results\final-2
+.\.venv\Scripts\python.exe scripts\make_charts.py results\final-2
+.\.venv\Scripts\python.exe scripts\audit_sample.py results\final-2     # 10 rows to check by hand -> AUDIT.md
 ```
 Several case files can be given, e.g. `--cases data\eval\cases.jsonl data\eval\heldout.jsonl`: every row is
 tagged `dev` or `heldout`, and `summary.json` reports dev, held-out and combined separately (plus the learning
@@ -226,67 +226,112 @@ Other tools: `scripts\plan_demo.py` (plans for 8 sample requests, no model call)
 
 ## Results
 
-> **The final results come later** (a new run with the P8 ladder and real prices). What is below is
-> **v1: old ladder, placeholder prices**, plus the same run repriced at real prices.
+**Run:** `results/final-1/`, run on **2026-12-05** (UTC; 20:35–21:02), real calls on the **Groq free tier**
+(`mock = False`, **$0 billed**). 64 cases × 5 modes = 320 pairs, **320/320 `ok`**:
+**44 dev cases** (`data/eval/cases.jsonl`) and **20 held-out cases** (`data/eval/heldout.jsonl`, frozen and
+SHA-256-pinned in commit `1c9f2c9` **before** pathway repair, the fast paths and routing memory were written).
+Ladder: small `gpt-oss-20b · low`, medium `gpt-oss-120b · low`, strong `gpt-oss-120b · high`,
+vision/verifier `qwen3.8-27b · none`, at real Groq prices (recorded in `run.json`). Cost = **estimated cost at
+reference prices**. A 10-row hand audit (incl. 2 held-out rows and 3 LLM-judge rows) agreed **10/10**
+(`results/final-1/AUDIT.md`).
 
-### v1: old ladder, placeholder prices (`results/full-1/`)
+**Grader fix after the run (2026-12-06, no model calls):** reading the answers to held-out case HC03 (a question the
+documents do NOT answer) showed two grader bugs. (1) Honest "I'm not aware of / not certain about / not familiar
+with the specific …" answers were graded wrong. (2) An **invented** insurance policy passed as a refusal because
+one of its headings was "What is **not** covered". The refusal grader now knows those phrases and ignores markdown
+headings and table rows. A regression test uses both answers. Re-graded with `--regrade` (every mode, same rule;
+the held-out *cases* file is unchanged). **4 of 320 rows changed, all wrong → right:** HC03 adaptive,
+baseline_strong, baseline_medium and C05 baseline_medium. Adaptive's HC03 *first* answer (the invented policy)
+changed from right to wrong. Changed rows keep `regraded_from`.
 
-**Run:** `results/full-1/`, run on **2026-12-02** (UTC), real calls on the **Groq free tier** (`mock = False`),
-44 cases × 3 modes = 132 pairs, all `ok`. Old ladder: small `openai/gpt-oss-20b`, medium/vision/verifier
-`qwen/qwen3.8-27b`, strong `openai/gpt-oss-120b` (no reasoning effort sent). Grader fixes were applied with
-`--regrade` (no new model calls), and a 10-row hand audit agreed with the automatic grade on 10/10 rows
-(`results/full-1/AUDIT.md`). **Costs in this table use the old placeholder prices and are not valid** (see the
-repriced table below).
+### The three claims, with their numbers
 
-Numbers copied unchanged from `results/full-1/summary.csv`:
+**(a) Cost and latency vs the fixed pipelines, at equal or better accuracy**
 
-| mode | n | accuracy | avg_latency_ms | p50_latency_ms | p95_latency_ms | avg_input_tokens | avg_output_tokens | avg_estimated_cost_usd | total_estimated_cost_usd | cost_reduction_pct_vs_baseline_strong | total_billed_usd | avg_model_calls |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| adaptive | 44 | 0.954545 | 2682.465909 | 761.05 | 15679.79 | 661.681818 | 171.522727 | 0.000187 | 0.008225 | 12.950406 | 0 | 1.340909 |
-| baseline_strong | 44 | 0.931818 | 2386.829545 | 689.2 | 15948.505 | 520.681818 | 174.681818 | 0.000215 | 0.009449 | 0.0 | 0 | 1.0 |
-| baseline_small | 44 | 0.840909 | 2530.468182 | 614.15 | 17693.42 | 520.681818 | 151.818182 | 0.00014 | 0.006164 | 34.767811 | 0 | 1.0 |
-| oracle | 44 | 0.977273 | 2089.770455 | 607.2 | 15448.115 | 572.522727 | 136.477273 | 0.000149 | 0.006549 | 30.688001 | 0 | 1.090909 |
+| split | mode | correct | accuracy | avg est. cost | vs strong | vs medium | avg latency | p50 | p95 | calls/request |
+|---|---|---|---|---|---|---|---|---|---|---|
+| dev (44) | **adaptive** | 42/44 | 95.5% | $0.000401 | **−31.4%** | −0.3% | 3.11 s | 622 ms | 17.7 s | 1.25 |
+| dev (44) | baseline_strong | 41/44 | 93.2% | $0.000584 | 0% | +45.4% | 2.74 s | 777 ms | 17.1 s | 1.00 |
+| dev (44) | baseline_medium | 42/44 | 95.5% | $0.000402 | −31.2% | 0% | 2.12 s | 582 ms | 17.0 s | 1.00 |
+| dev (44) | baseline_small | 40/44 | 90.9% | $0.000349 | −40.2% | −13.0% | 2.53 s | 562 ms | 17.7 s | 1.00 |
+| held-out (20) | **adaptive** | 19/20 | 95.0% | $0.000411 | **−28.8%** | −2.1% | 2.68 s | 563 ms | 17.4 s | 1.10 |
+| held-out (20) | baseline_strong | 19/20 | 95.0% | $0.000578 | 0% | +37.6% | 1.89 s | 721 ms | 3.7 s | 1.00 |
+| held-out (20) | baseline_medium | 19/20 | 95.0% | $0.000420 | −27.3% | 0% | 1.49 s | 555 ms | 2.0 s | 1.00 |
+| held-out (20) | baseline_small | 18/20 | 90.0% | $0.000345 | −40.4% | −17.9% | 2.39 s | 558 ms | 17.8 s | 1.00 |
 
-| mode | escalation_rate | escalations | unnecessary_escalations | escalation_fixed_answer | escalations_refused | low_confidence_rate | abstained | truncated_rows | verifier_supported | verifier_unsupported | verifier_unsure | verifier_missing |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| adaptive | 0.090909 | 4 | 0 | 2 | 0 | 0.022727 | 0 | 1 | 1 | 0 | 0 | 0 |
+(vs strong / vs medium = cost reduction; a minus sign means cheaper. From `summary.csv`, `split` = dev / heldout.)
 
-| mode | acc_simple | acc_factual | acc_retrieval | acc_math | acc_vision | acc_complex |
-|---|---|---|---|---|---|---|
-| adaptive | 1.0 | 0.875 | 1.0 | 1.0 | 1.0 | 0.833333 |
-| baseline_strong | 0.875 | 0.875 | 0.875 | 1.0 | 1.0 | 1.0 |
-| baseline_small | 0.875 | 0.875 | 0.875 | 0.75 | 1.0 | 0.666667 |
+What the numbers support:
+- **vs always-strong: yes.** Adaptive is **31% cheaper on dev and 29% cheaper on held-out**, with equal or better
+  accuracy (dev 42 vs 41 correct, held-out 19 vs 19). One case is not a real accuracy difference, so the claim is
+  "**the same accuracy at about 30% lower estimated cost**", and it holds on the held-out set it was not tuned on.
+- **vs always-medium: no saving.** Same accuracy (42 vs 42, 19 vs 19) and practically the same cost (0.3% / 2.1%
+  cheaper). Our medium tier is the strong model's *own* model (`gpt-oss-120b`) at low reasoning effort, and it
+  turned out to be a very strong fixed baseline on these cases. Adaptive's advantage over it is not cost. It is the
+  checks it adds: escalation fixed 2 wrong first answers, and 1 unsupported high-risk answer was flagged low
+  confidence instead of being returned as if it were fine (HC02, see (c)).
+- **Latency: not better.** Adaptive's median is faster than always-strong (622 vs 777 ms dev, 563 vs 721 ms
+  held-out) and about the same as always-medium (622 vs 582, 563 vs 555 ms). Its **average is slower** than both
+  (3.11 s vs 2.74 / 2.12 s on dev), because it makes 1.1–1.25 calls per request (calculator steps, escalations).
+  The ~17–20 s p95 values are image requests waiting out Groq's free-tier tokens-per-minute limit in every mode.
+  How many image rows hit that wait differs by mode (held-out strong/medium: none), so the p95 differences say
+  nothing about routing.
 
-### v1 repriced at real prices (`results/full-1-repriced/`, no new calls)
+**(b) What routing memory changed: nothing in this benchmark**
 
-Same rows, same answers, same grades; only the cost is recomputed from each call's recorded tokens × the real Groq
-prices (per node, from the saved traces, so escalated rows that used two models are priced exactly). 132/132 rows
-repriced. Numbers copied unchanged from `results/full-1-repriced/summary.csv`:
+`adaptive_memory` (memory on, learning online from an empty store, in case order) vs `adaptive` (memory off):
 
-| mode | n | accuracy | avg_estimated_cost_usd | total_estimated_cost_usd | cost_reduction_pct_vs_baseline_strong |
+| split | plans changed | skip-ahead / step-down | avg est. cost: off → on | calls/request: off → on | correct: off → on |
 |---|---|---|---|---|---|
-| adaptive | 44 | 0.954545 | 0.000494 | 0.021745 | -4.637681 |
-| baseline_strong | 44 | 0.931818 | 0.000472 | 0.020781 | 0.0 |
-| baseline_small | 44 | 0.840909 | 0.000366 | 0.01611 | 22.477671 |
-| oracle | 44 | 0.977273 | 0.000396 | 0.017437 | 16.090435 |
+| dev (44) | **0 of 44** | 0 / 0 | $0.000401 → $0.000401 (+0.002%) | 1.25 → 1.25 | 42 → 42 |
+| held-out (20) | **0 of 20** | 0 / 0 | $0.000411 → $0.000431 (+4.9%) | 1.10 → 1.05 | 19 → 18 |
+| all (64) | **0 of 64** | 0 / 0 | $0.000404 → $0.000410 (+1.6%) | 1.20 → 1.19 | 61 → 60 |
 
-**What this means (honest reading):**
-- **The "13% cheaper" claim from v1 is withdrawn.** At real prices the v1 adaptive router cost **4.6% more** than
-  always using the strong model. Reason: the old MEDIUM tier (and the verifier) was `qwen3.8-27b`, which is the most
-  expensive text model ($4.00 per 1M output tokens vs $0.71 for gpt-oss-120b), so moderate questions and escalations
-  went *up* in price, not down. The ladder was not ordered by cost. P8 fixes the ladder; a new run will measure it.
-- Accuracy is unchanged by repricing: adaptive 42/44, always-strong 41/44 (one case is not a real difference),
-  always-small 37/44 (a real gap, +5 cases).
-- 4 escalations (9% of requests), **0 unnecessary**; 2 turned a wrong first answer into a correct one.
-- Images cost about the same in every mode (all modes send them to the same qwen vision model), and they dominate
-  the average cost (~$0.002 per image request vs ~$0.0001-0.0007 for text).
-- The 15-18 s p95 latency is the image questions in **every** mode: the client waited out Groq's free-tier
-  tokens-per-minute limit (an image is about 3,100 tokens). It is throttling, not routing.
-- `oracle` is **computed, not run**: for each case, the cheapest mode that was correct (16% cheaper than always-strong
-  at real prices).
-- Charts: `results/full-1/charts/` (placeholder prices) and `results/full-1-repriced/charts/` (real prices), and the
-  dashboard's Benchmark view. The per-case table in the dashboard needs the git-ignored `raw/results.jsonl` files
-  (they stay on the machine that ran the benchmark).
+Memory was consulted on all 64 requests. It found a similar past request (similarity ≥ 0.55) only once (HV01 ~
+V01, an image plan, which memory never changes). Every other best match was below 0.55, because the 64 cases are
+deliberately all different questions. **So memory changed no plan, and the cost/accuracy differences above are
+run-to-run model variation on identical plans.** Example: on HC03 the memory run's model invented a policy that the
+plain run's model did not (`unchanged_but_grade_differs` = 1). Memory's effect is shown only on **similar**
+requests: a step-down fired in the P10 demo (`results/memory-demo-1/`, 7 real calls) and again in the P12 dashboard
+check (DEMO.md moment 3: the third of three similar TCP/UDP questions started at `llm_small` instead of
+`llm_medium`). Skip-ahead has not fired with real models (see DEMO.md). One demo is not a measured saving.
+
+**(c) Confidence quality (first pass, adaptive; heuristic confidence, not a calibrated probability; small n)**
+
+| split | AUROC of first-pass confidence for "first answer correct" | first answers right / wrong |
+|---|---|---|
+| all (64) | **0.91** | 59 / 5 |
+| dev (44) | 0.85 | 41 / 3 |
+| held-out (20) | 0.97 | 18 / 2 |
+
+- **Accepted on the first pass: 61 of 64, and 96.7% of those were correct** (59/61).
+- By confidence: 0.8–1.0 → 57 answers, 98.2% correct; 0.6–0.8 → 6 answers, 50% correct; 0.2–0.4 → 1 answer, wrong.
+- **Escalated: 2. Both first answers were wrong, both were right after the escalation** (R07: a two-part handbook
+  question, top_k 3 → 6 + small → medium; HC03: an invented insurance policy → "I'm not certain … consult Kestrel's
+  policies"). 0 unnecessary escalations.
+- **Not accepted and not escalated: 1 (HC02, wrong):** the verifier did not support the strong model's answer and
+  no fix was left (`no_fix_available`), so it was returned **marked low confidence**. HC02's real problem is
+  routing: its retrieval probe (0.31) is under the gate, so the documents with the answer were never read (noted in
+  P9, deliberately not tuned on the held-out set).
+- The same measure on the `adaptive_memory` run (identical plans, different model samples): AUROC 0.77 (dev 0.85,
+  held-out 0.64; held-out has only 2 wrong answers). With 5 wrong answers in 64, one or two answers move the AUROC
+  a lot.
+
+Charts: `results/final-1/charts/` (`accuracy_vs_cost_dev.png`, `accuracy_vs_cost_heldout.png`, combined
+`accuracy_vs_cost.png`, `latency_by_mode.png`, `cost_by_category.png`, `escalation_breakdown.png`,
+`learning_curve.png`), and the dashboard's Benchmark view (dev / held-out selector). `oracle` in `summary.csv` is
+**computed, not run** (the cheapest correct recorded mode per case: dev 44/44 at $0.000327, held-out 19/20 at
+$0.000338). The per-case table needs the git-ignored `raw/results.jsonl` (on the machine that ran the benchmark).
+
+### History: v1 (`results/full-1/`, 2026-12-02) and why its claim was withdrawn
+
+v1 was 44 dev cases × 3 modes on the **old ladder** (medium/vision/verifier `qwen3.8-27b`, no reasoning effort),
+costed with **placeholder prices**: adaptive 42/44, always-strong 41/44, always-small 37/44, and adaptive "13%
+cheaper than always-strong". **Repriced at the real Groq prices (`results/full-1-repriced/`, same rows, no new
+calls), the v1 router cost 4.6% *more* than always-strong** ($0.000494 vs $0.000472 per request). The old medium
+tier was the most expensive text model ($4.00 per 1M output tokens vs $0.71), so the ladder was not ordered by cost.
+The 13% claim was withdrawn. P8 fixed the ladder (cost-ordered tiers + reasoning effort), and the final run above
+measures it. v1's files are kept unchanged.
 
 ### Router overhead (`results/overhead.json`, no model calls)
 
@@ -330,8 +375,11 @@ was $0** (`total_billed_usd = 0` above). Free tiers have limits (on Groq, per mo
 
 - **Heuristic confidence.** The confidence score is a weighted heuristic (hedging, tool success, retrieval coverage,
   verifier verdict, ...). It is *not a calibrated probability*.
-- **Small dataset.** 44 hand-written cases (8 simple, 8 factual, 8 retrieval, 8 math, 6 vision, 6 complex). A one- or
-  two-case difference is noise. The documents are a small fictional company corpus (9 files in `data/docs/`).
+- **Small dataset.** 44 hand-written dev cases (8 simple, 8 factual, 8 retrieval, 8 math, 6 vision, 6 complex) + 20
+  frozen held-out cases. A one- or two-case difference is noise. The documents are a small fictional company corpus
+  (9 files in `data/docs/`).
+- **Routing memory is unproven at benchmark scale.** It changed 0 of 64 plans in the final run (no two cases were
+  similar enough); its effect is shown only in demos with similar requests. Lookup time grows linearly with the store.
 - **Rule-based planner and estimator.** Complexity is scored with hand-tuned rules, not a learned router; it can
   misjudge unusual wording (e.g. an open-ended checklist request was rated "trivial").
 - **LLM-judged cases.** 2 of 44 cases (open-ended answers) are graded by an LLM judge (the VERIFIER model). They are

@@ -36,7 +36,7 @@
   "metrics": {
     "adaptive": {
       "n": 64,
-      "accuracy": 0.9375,
+      "accuracy": 0.953125,
       "graded": 64,
       "ungraded": 0,
       "llm_judge_rows": 2,
@@ -91,7 +91,7 @@
           "avg_latency_ms": 15783.375
         },
         "complex": {
-          "accuracy": 0.5555555555555556,
+          "accuracy": 0.6666666666666666,
           "n": 9,
           "graded": 9,
           "avg_estimated_cost_usd": 0.0005079177777777777,
@@ -100,9 +100,9 @@
       },
       "escalation_rate": 0.03125,
       "escalations": 2,
-      "unnecessary_escalations": 1,
-      "unnecessary_escalation_rate": 0.5,
-      "escalation_fixed_answer": 1,
+      "unnecessary_escalations": 0,
+      "unnecessary_escalation_rate": 0.0,
+      "escalation_fixed_answer": 2,
       "escalations_refused": 1,
       "low_confidence_rate": 0.015625,
       "abstained": 0,
@@ -203,7 +203,7 @@
     },
     "baseline_strong": {
       "n": 64,
-      "accuracy": 0.921875,
+      "accuracy": 0.9375,
       "graded": 64,
       "ungraded": 0,
       "llm_judge_rows": 2,
@@ -258,7 +258,7 @@
           "avg_latency_ms": 11759.112500000001
         },
         "complex": {
-          "accuracy": 0.6666666666666666,
+          "accuracy": 0.7777777777777778,
           "n": 9,
           "graded": 9,
           "avg_estimated_cost_usd": 0.0008279622222222222,
@@ -270,7 +270,7 @@
     },
     "baseline_medium": {
       "n": 64,
-      "accuracy": 0.921875,
+      "accuracy": 0.953125,
       "graded": 64,
       "ungraded": 0,
       "llm_judge_rows": 2,
@@ -325,7 +325,7 @@
           "avg_latency_ms": 11565.237500000001
         },
         "complex": {
-          "accuracy": 0.6666666666666666,
+          "accuracy": 0.8888888888888888,
           "n": 9,
           "graded": 9,
           "avg_estimated_cost_usd": 0.00029349,
@@ -404,7 +404,7 @@
     },
     "oracle": {
       "n": 64,
-      "accuracy": 0.953125,
+      "accuracy": 0.984375,
       "graded": 64,
       "ungraded": 0,
       "llm_judge_rows": 2,
@@ -459,7 +459,7 @@
           "avg_latency_ms": 13822.2875
         },
         "complex": {
-          "accuracy": 0.6666666666666666,
+          "accuracy": 0.8888888888888888,
           "n": 9,
           "graded": 9,
           "avg_estimated_cost_usd": 0.00015201444444444445,
@@ -1947,13 +1947,13 @@
         "cost_memory": 0.0001305,
         "calls_adaptive": 2,
         "calls_memory": 1,
-        "correct_adaptive": false,
+        "correct_adaptive": true,
         "correct_memory": false,
         "cum_avg_cost_adaptive": 0.00040401234374999996,
         "cum_avg_cost_memory": 0.0004102973437499999,
         "cum_calls_per_request_adaptive": 1.203125,
         "cum_calls_per_request_memory": 1.1875,
-        "cum_accuracy_adaptive": 0.9375,
+        "cum_accuracy_adaptive": 0.953125,
         "cum_accuracy_memory": 0.9375,
         "cum_share_changed": 0.0
       }
@@ -1964,7 +1964,7 @@
       "cost_change_pct": 1.5556455383672712,
       "calls_per_request_adaptive": 1.203125,
       "calls_per_request_memory": 1.1875,
-      "accuracy_adaptive": 0.9375,
+      "accuracy_adaptive": 0.953125,
       "accuracy_memory": 0.9375,
       "plans_changed": 0,
       "share_changed": 0.0,
@@ -1972,23 +1972,23 @@
       "step_downs": 0
     },
     "worse_when_changed": [],
-    "unchanged_but_grade_differs": 0
+    "unchanged_but_grade_differs": 1
   },
   "confidence_quality": {
     "adaptive": {
       "label": "small n, not a calibration: heuristic confidence (not a calibrated probability) of the FIRST pass, against the grade of that first answer",
       "n": 64,
-      "auroc": 0.86875,
-      "correct": 60,
-      "wrong": 4,
+      "auroc": 0.9067796610169492,
+      "correct": 59,
+      "wrong": 5,
       "accepted": {
         "n": 61,
         "accuracy": 0.9672131147540983
       },
       "escalated": {
         "n": 2,
-        "accuracy": 0.5,
-        "accuracy_after_escalation": 0.5
+        "accuracy": 0.0,
+        "accuracy_after_escalation": 1.0
       },
       "not_accepted_not_escalated": {
         "n": 1,
@@ -2007,7 +2007,7 @@
           "lo": 0.2,
           "hi": 0.4,
           "n": 1,
-          "accuracy": 1.0
+          "accuracy": 0.0
         },
         {
           "range": "0.4-0.6",
@@ -2108,7 +2108,7 @@
       "metrics": {
         "adaptive": {
           "n": 64,
-          "accuracy": 0.9375,
+          "accuracy": 0.953125,
           "graded": 64,
           "ungraded": 0,
           "llm_judge_rows": 2,
@@ -2163,7 +2163,7 @@
               "avg_latency_ms": 15783.375
             },
             "complex": {
-              "accuracy": 0.5555555555555556,
+              "accuracy": 0.6666666666666666,
               "n": 9,
               "graded": 9,
               "avg_estimated_cost_usd": 0.0005079177777777777,
@@ -2172,9 +2172,9 @@
           },
           "escalation_rate": 0.03125,
           "escalations": 2,
-          "unnecessary_escalations": 1,
-          "unnecessary_escalation_rate": 0.5,
-          "escalation_fixed_answer": 1,
+          "unnecessary_escalations": 0,
+          "unnecessary_escalation_rate": 0.0,
+          "escalation_fixed_answer": 2,
           "escalations_refused": 1,
           "low_confidence_rate": 0.015625,
           "abstained": 0,
@@ -2275,7 +2275,7 @@
         },
         "baseline_strong": {
           "n": 64,
-          "accuracy": 0.921875,
+          "accuracy": 0.9375,
           "graded": 64,
           "ungraded": 0,
           "llm_judge_rows": 2,
@@ -2330,7 +2330,7 @@
               "avg_latency_ms": 11759.112500000001
             },
             "complex": {
-              "accuracy": 0.6666666666666666,
+              "accuracy": 0.7777777777777778,
               "n": 9,
               "graded": 9,
               "avg_estimated_cost_usd": 0.0008279622222222222,
@@ -2342,7 +2342,7 @@
         },
         "baseline_medium": {
           "n": 64,
-          "accuracy": 0.921875,
+          "accuracy": 0.953125,
           "graded": 64,
           "ungraded": 0,
           "llm_judge_rows": 2,
@@ -2397,7 +2397,7 @@
               "avg_latency_ms": 11565.237500000001
             },
             "complex": {
-              "accuracy": 0.6666666666666666,
+              "accuracy": 0.8888888888888888,
               "n": 9,
               "graded": 9,
               "avg_estimated_cost_usd": 0.00029349,
@@ -2476,7 +2476,7 @@
         },
         "oracle": {
           "n": 64,
-          "accuracy": 0.953125,
+          "accuracy": 0.984375,
           "graded": 64,
           "ungraded": 0,
           "llm_judge_rows": 2,
@@ -2531,7 +2531,7 @@
               "avg_latency_ms": 13822.2875
             },
             "complex": {
-              "accuracy": 0.6666666666666666,
+              "accuracy": 0.8888888888888888,
               "n": 9,
               "graded": 9,
               "avg_estimated_cost_usd": 0.00015201444444444445,
@@ -4015,13 +4015,13 @@
             "cost_memory": 0.0001305,
             "calls_adaptive": 2,
             "calls_memory": 1,
-            "correct_adaptive": false,
+            "correct_adaptive": true,
             "correct_memory": false,
             "cum_avg_cost_adaptive": 0.00040401234374999996,
             "cum_avg_cost_memory": 0.0004102973437499999,
             "cum_calls_per_request_adaptive": 1.203125,
             "cum_calls_per_request_memory": 1.1875,
-            "cum_accuracy_adaptive": 0.9375,
+            "cum_accuracy_adaptive": 0.953125,
             "cum_accuracy_memory": 0.9375,
             "cum_share_changed": 0.0
           }
@@ -4032,7 +4032,7 @@
           "cost_change_pct": 1.5556455383672712,
           "calls_per_request_adaptive": 1.203125,
           "calls_per_request_memory": 1.1875,
-          "accuracy_adaptive": 0.9375,
+          "accuracy_adaptive": 0.953125,
           "accuracy_memory": 0.9375,
           "plans_changed": 0,
           "share_changed": 0.0,
@@ -4040,23 +4040,23 @@
           "step_downs": 0
         },
         "worse_when_changed": [],
-        "unchanged_but_grade_differs": 0
+        "unchanged_but_grade_differs": 1
       },
       "confidence_quality": {
         "adaptive": {
           "label": "small n, not a calibration: heuristic confidence (not a calibrated probability) of the FIRST pass, against the grade of that first answer",
           "n": 64,
-          "auroc": 0.86875,
-          "correct": 60,
-          "wrong": 4,
+          "auroc": 0.9067796610169492,
+          "correct": 59,
+          "wrong": 5,
           "accepted": {
             "n": 61,
             "accuracy": 0.9672131147540983
           },
           "escalated": {
             "n": 2,
-            "accuracy": 0.5,
-            "accuracy_after_escalation": 0.5
+            "accuracy": 0.0,
+            "accuracy_after_escalation": 1.0
           },
           "not_accepted_not_escalated": {
             "n": 1,
@@ -4075,7 +4075,7 @@
               "lo": 0.2,
               "hi": 0.4,
               "n": 1,
-              "accuracy": 1.0
+              "accuracy": 0.0
             },
             {
               "range": "0.4-0.6",
@@ -4410,7 +4410,7 @@
         },
         "baseline_medium": {
           "n": 44,
-          "accuracy": 0.9318181818181818,
+          "accuracy": 0.9545454545454546,
           "graded": 44,
           "ungraded": 0,
           "llm_judge_rows": 2,
@@ -4465,7 +4465,7 @@
               "avg_latency_ms": 12074.316666666666
             },
             "complex": {
-              "accuracy": 0.8333333333333334,
+              "accuracy": 1.0,
               "n": 6,
               "graded": 6,
               "avg_estimated_cost_usd": 0.0003248216666666667,
@@ -4544,7 +4544,7 @@
         },
         "oracle": {
           "n": 44,
-          "accuracy": 0.9772727272727273,
+          "accuracy": 1.0,
           "graded": 44,
           "ungraded": 0,
           "llm_judge_rows": 2,
@@ -4599,7 +4599,7 @@
               "avg_latency_ms": 12245.566666666666
             },
             "complex": {
-              "accuracy": 0.8333333333333334,
+              "accuracy": 1.0,
               "n": 6,
               "graded": 6,
               "avg_estimated_cost_usd": 0.00016664166666666667,
@@ -5784,7 +5784,7 @@
       "metrics": {
         "adaptive": {
           "n": 20,
-          "accuracy": 0.9,
+          "accuracy": 0.95,
           "graded": 20,
           "ungraded": 0,
           "llm_judge_rows": 0,
@@ -5839,7 +5839,7 @@
               "avg_latency_ms": 18066.05
             },
             "complex": {
-              "accuracy": 0.3333333333333333,
+              "accuracy": 0.6666666666666666,
               "n": 3,
               "graded": 3,
               "avg_estimated_cost_usd": 0.0005566733333333333,
@@ -5848,9 +5848,9 @@
           },
           "escalation_rate": 0.05,
           "escalations": 1,
-          "unnecessary_escalations": 1,
-          "unnecessary_escalation_rate": 1.0,
-          "escalation_fixed_answer": 0,
+          "unnecessary_escalations": 0,
+          "unnecessary_escalation_rate": 0.0,
+          "escalation_fixed_answer": 1,
           "escalations_refused": 1,
           "low_confidence_rate": 0.05,
           "abstained": 0,
@@ -5951,7 +5951,7 @@
         },
         "baseline_strong": {
           "n": 20,
-          "accuracy": 0.9,
+          "accuracy": 0.95,
           "graded": 20,
           "ungraded": 0,
           "llm_judge_rows": 0,
@@ -6006,7 +6006,7 @@
               "avg_latency_ms": 10267.35
             },
             "complex": {
-              "accuracy": 0.3333333333333333,
+              "accuracy": 0.6666666666666666,
               "n": 3,
               "graded": 3,
               "avg_estimated_cost_usd": 0.00080498,
@@ -6018,7 +6018,7 @@
         },
         "baseline_medium": {
           "n": 20,
-          "accuracy": 0.9,
+          "accuracy": 0.95,
           "graded": 20,
           "ungraded": 0,
           "llm_judge_rows": 0,
@@ -6073,7 +6073,7 @@
               "avg_latency_ms": 10038.0
             },
             "complex": {
-              "accuracy": 0.3333333333333333,
+              "accuracy": 0.6666666666666666,
               "n": 3,
               "graded": 3,
               "avg_estimated_cost_usd": 0.00023082666666666667,
@@ -6152,7 +6152,7 @@
         },
         "oracle": {
           "n": 20,
-          "accuracy": 0.9,
+          "accuracy": 0.95,
           "graded": 20,
           "ungraded": 0,
           "llm_judge_rows": 0,
@@ -6207,7 +6207,7 @@
               "avg_latency_ms": 18552.45
             },
             "complex": {
-              "accuracy": 0.3333333333333333,
+              "accuracy": 0.6666666666666666,
               "n": 3,
               "graded": 3,
               "avg_estimated_cost_usd": 0.00012276,
@@ -6678,13 +6678,13 @@
             "cost_memory": 0.0001305,
             "calls_adaptive": 2,
             "calls_memory": 1,
-            "correct_adaptive": false,
+            "correct_adaptive": true,
             "correct_memory": false,
             "cum_avg_cost_adaptive": 0.00041133999999999995,
             "cum_avg_cost_memory": 0.00043143449999999997,
             "cum_calls_per_request_adaptive": 1.1,
             "cum_calls_per_request_memory": 1.05,
-            "cum_accuracy_adaptive": 0.9,
+            "cum_accuracy_adaptive": 0.95,
             "cum_accuracy_memory": 0.9,
             "cum_share_changed": 0.0
           }
@@ -6695,7 +6695,7 @@
           "cost_change_pct": 4.885131521369189,
           "calls_per_request_adaptive": 1.1,
           "calls_per_request_memory": 1.05,
-          "accuracy_adaptive": 0.9,
+          "accuracy_adaptive": 0.95,
           "accuracy_memory": 0.9,
           "plans_changed": 0,
           "share_changed": 0.0,
@@ -6703,23 +6703,23 @@
           "step_downs": 0
         },
         "worse_when_changed": [],
-        "unchanged_but_grade_differs": 0
+        "unchanged_but_grade_differs": 1
       },
       "confidence_quality": {
         "adaptive": {
           "label": "small n, not a calibration: heuristic confidence (not a calibrated probability) of the FIRST pass, against the grade of that first answer",
           "n": 20,
-          "auroc": 0.8947368421052632,
-          "correct": 19,
-          "wrong": 1,
+          "auroc": 0.9722222222222222,
+          "correct": 18,
+          "wrong": 2,
           "accepted": {
             "n": 18,
             "accuracy": 1.0
           },
           "escalated": {
             "n": 1,
-            "accuracy": 1.0,
-            "accuracy_after_escalation": 0.0
+            "accuracy": 0.0,
+            "accuracy_after_escalation": 1.0
           },
           "not_accepted_not_escalated": {
             "n": 1,
@@ -6738,7 +6738,7 @@
               "lo": 0.2,
               "hi": 0.4,
               "n": 1,
-              "accuracy": 1.0
+              "accuracy": 0.0
             },
             {
               "range": "0.4-0.6",

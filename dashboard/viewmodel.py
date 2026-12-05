@@ -150,6 +150,56 @@ def final_evaluation(result: dict[str, Any]) -> dict[str, Any] | None:
     return ev if ev and ev.get("signals") else None
 
 
+# ---------------------------------------------------------------- routing memory (P10 data, shown since P12)
+
+MEMORY_ACTION = {"skip_ahead": "skip-ahead", "step_down": "step-down"}
+
+
+def memory_view(result: dict[str, Any]) -> dict[str, Any] | None:
+    """What routing memory did for this request's FIRST plan, read from plan.memory. None = memory was not
+    consulted (memory off, a baseline, or a trace older than P10)."""
+    mem = (result.get("plan") or {}).get("memory")
+    if not mem:
+        return None
+    neighbours = mem.get("neighbours") or []
+    support = mem.get("support_ids") or []
+    changed = bool(mem.get("changed_plan"))
+    action = mem.get("action") or "none"
+    rule, wanted, planned = mem.get("rule_tier"), mem.get("memory_tier"), mem.get("planned_tier")
+    n_sim = len(neighbours)
+    similar = f"{n_sim} similar request{'' if n_sim == 1 else 's'}"
+    if changed:
+        n = len(support)
+        line = f"{n} similar request{'' if n == 1 else 's'} -> start at {planned}"
+        short = f"{MEMORY_ACTION.get(action, action)} → {planned}"
+    elif wanted:
+        line = f"{similar} -> {wanted}, undone by the budget fit"
+        short = "undone by budget"
+    elif rule is None and n_sim:
+        line = f"{similar} · this plan type is never changed"
+        short = "consulted · n/a"
+    elif n_sim:
+        line = f"{similar} · not enough evidence · no change"
+        short = f"{n_sim} similar · no change"
+    else:
+        line = "no similar past request · no change"
+        short = "no similar"
+    return {"changed": changed, "action": action, "rule_tier": rule, "memory_tier": wanted, "planned_tier": planned,
+            "support_ids": support, "n_similar": n_sim, "line": line, "short": short,
+            "reason": mem.get("reason") or "", "store": mem.get("store") or ""}
+
+
+def learned_node_ids(plan: dict[str, Any] | None) -> set[str]:
+    """The node(s) whose tier routing memory changed: the answer model of a text / RAG plan, or the expression
+    extraction model of a math word problem. Empty when memory did not change the plan."""
+    mem = (plan or {}).get("memory") or {}
+    if not mem.get("changed_plan") or not mem.get("planned_tier"):
+        return set()
+    tier = mem["planned_tier"]
+    return {n["id"] for n in plan.get("nodes") or [] if n["type"] == tier
+            and (n["id"] == plan.get("answer_node") or (n.get("params") or {}).get("task") == "extract_expression")}
+
+
 # ---------------------------------------------------------------- DAG layout (vertical: information flows down)
 
 # The pathway reads top to bottom: REQUEST -> ESTIMATE -> PLAN -> [the plan's nodes] -> CHECK
@@ -293,6 +343,7 @@ def layout_graph(result: dict[str, Any], models: dict[str, str] | None = None) -
         lane_h = LANE_LABEL_H + 2 * LANE_PAD + n_layers * NODE_H + (n_layers - 1) * GAP_Y
         lanes.append({"index": k, "x": LANE_INSET, "y": lane_top, "w": width - 2 * LANE_INSET, "height": lane_h,
                       "label": "PLAN" if k == 0 else "ESCALATION", "plan_id": plan["plan_id"]})
+        learned = learned_node_ids(plan) if k == 0 else set()      # P12: "LEARNED" tag (routing memory)
         per_layer: dict[int, list[dict]] = {}
         for n in plan["nodes"]:
             per_layer.setdefault(lm[n["id"]], []).append(n)
@@ -313,7 +364,8 @@ def layout_graph(result: dict[str, Any], models: dict[str, str] | None = None) -
                       "shape": "diamond" if n["type"] == "verify" else "rect",
                       "status": status, "latency_ms": (res or {}).get("latency_ms"),
                       "condition": _short_condition(n.get("condition")), "reason": (res or {}).get("reason", ""),
-                      "answer": n["id"] == plan.get("answer_node"), "trigger": k == 0 and n["id"] == trigger}
+                      "answer": n["id"] == plan.get("answer_node"), "trigger": k == 0 and n["id"] == trigger,
+                      "learned": n["id"] in learned}
                 nodes_out.append(nd)
                 lane_nodes[n["id"]] = nd
         # into the lane: PLAN pill (original) or the failed CHECK (escalation) feeds every source node
@@ -467,6 +519,12 @@ def build_replay(result: dict[str, Any], layout: dict[str, Any]) -> dict[str, An
         raw.append({"stage": "plan", "fixed": True, "node": "s:plan",
                     "line": {"g": ">", "cls": "", "name": "plan",
                              "text": f"{len(p['nodes'])} nodes · budget {budget} · {verify}", "right": ""}})
+        mv = memory_view(result)
+        if mv:                 # P12: what routing memory did (only when it was consulted)
+            raw.append({"stage": "plan", "fixed": True,
+                        "line": {"g": "★" if mv["changed"] else ">", "cls": "amber" if mv["changed"] else "",
+                                 "name": "memory", "text": mv["line"] + (" · LEARNED" if mv["changed"] else ""),
+                                 "right": ""}})
 
     for att in atts:
         is_esc = att["index"] > 0
@@ -703,6 +761,37 @@ def _decisions(plan: dict | None) -> dict[str, dict]:
     return {d["decision"]: d for d in (plan or {}).get("routing_decisions") or []}
 
 
+def _start_answer(result: dict[str, Any]) -> dict[str, str] | None:
+    """P12 'Why did it start here?': the starting tier and what routing memory had to do with it.
+    Adaptive requests only (a fixed pipeline has no starting choice)."""
+    if result.get("mode") not in (None, "adaptive") or not result.get("plan"):
+        return None
+    mv = memory_view(result)
+    if mv is None:
+        return {"q": "Why did it start here?", "rule": "",
+                "a": "Routing memory was not used for this request (switched off), so the starting tier comes from "
+                     "the rules alone."}
+    rule = mv["rule_tier"]
+    if mv["changed"]:
+        verb = "needed one tier more" if mv["action"] == "skip_ahead" else "were accepted first time one tier lower"
+        a = (f"LEARNED. The rules chose {rule}. {len(mv['support_ids'])} similar past requests "
+             f"({', '.join(mv['support_ids'])}) {verb}, so routing memory started this one at {mv['planned_tier']}"
+             f" ({MEMORY_ACTION.get(mv['action'], mv['action'])}). Memory moves at most one tier and only uses "
+             f"the router's own outcomes, never benchmark grades.")
+    elif mv["memory_tier"]:
+        a = (f"Routing memory asked for {mv['memory_tier']}, but the budget did not allow it, so the plan starts at "
+             f"{mv['planned_tier'] or rule}.")
+    elif rule is None:
+        a = ("Routing memory was consulted, but it never changes image plans (one vision model) or bare arithmetic "
+             "(no model call).")
+    elif mv["n_similar"]:
+        a = (f"Routing memory found {mv['n_similar']} similar past request{'' if mv['n_similar'] == 1 else 's'}, "
+             f"but not enough agreeing evidence to move the tier, so the rules' choice ({rule}) stands.")
+    else:
+        a = f"Routing memory found no similar past request, so the rules' choice ({rule}) stands."
+    return {"q": "Why did it start here?", "a": a, "rule": mv["reason"]}
+
+
 def why_questions(result: dict[str, Any], models: dict[str, str] | None = None) -> list[dict[str, str]]:
     """Plain questions answered only from the plan's real routing reasons and the confidence checks.
     A question that does not apply to this request is left out."""
@@ -732,6 +821,10 @@ def why_questions(result: dict[str, Any], models: dict[str, str] | None = None) 
         if feats:
             a += " Signals: " + "; ".join(feats) + "."
         out.append({"q": "Why this model?", "a": a, "rule": md["reason"]})
+
+    start = _start_answer(result)
+    if start:
+        out.append(start)
 
     rd = dec.get("retrieval")
     if rd:
@@ -812,11 +905,15 @@ def why_cards(result: dict[str, Any], models: dict[str, str] | None = None) -> l
 
     m = qs.get("Why this model?")
     _, model_name = answer_model({**result, "final_answer_plan_id": plan.get("plan_id")})
-    cards.append({"kicker": "MODEL · FIRST CHOICE" if result.get("escalation_count") else "MODEL",
+    start = qs.get("Why did it start here?")
+    mv = memory_view(result)
+    cards.append({"kicker": ("MODEL · FIRST CHOICE" if result.get("escalation_count") else "MODEL")
+                  + (" · LEARNED" if mv and mv["changed"] else ""),
                   "tone": TIER.get(ans_type, "tool"),
                   "headline": TIER_LABEL.get(ans_type, ans_type.replace("_", " ") or "-"), "sub": model_name,
                   "text": (m or {}).get("a") or "The fixed pipeline always uses the strong model.",
-                  "items": [], "rule": (m or {}).get("rule", "")})
+                  "items": [{"title": start["q"], "text": start["a"], "rule": start["rule"]}] if start else [],
+                  "rule": (m or {}).get("rule", "")})
 
     items = []
     for q, title in (("Why retrieval?", "Retrieval"), ("Why no retrieval?", "No retrieval"),
@@ -1278,7 +1375,10 @@ def trace_rows(traces: list[dict[str, Any]], query: str = "") -> list[dict[str, 
         if q and q not in hay:
             continue
         cx = t.get("complexity") or {}
+        mv = memory_view({"plan": t.get("initial_plan")})      # P12: memory decision of the first plan
         out.append({"request_id": t.get("request_id"), "time": (t.get("timestamp") or "")[:19].replace("T", " "),
+                    "memory": mv["short"] if mv else ("off" if t.get("mode") == "adaptive" else "-"),
+                    "learned": bool(mv and mv["changed"]),
                     "text": text if len(text) <= 70 else text[:69].rstrip() + "…", "has_image": bool(t.get("has_image")),
                     "complexity": cx.get("score"), "category": cx.get("category"),
                     "nodes": len(t.get("nodes_executed") or []), "latency_ms": t.get("total_latency_ms"),

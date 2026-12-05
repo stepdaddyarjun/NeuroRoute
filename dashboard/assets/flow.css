@@ -105,6 +105,9 @@ html, body { margin: 0; padding: 0; background: transparent; color: var(--ink); 
 .node.stage.st-warn .shape { fill: var(--c-warn); stroke: var(--c-warn); }
 .node.stage.st-warn text { fill: var(--bg); }
 .node.trigger.st-executed .shape { stroke: var(--c-esc); stroke-width: 3; }
+/* P12: routing memory chose this node's tier (visible before and after it runs) */
+.t-learned { font-size: 9px; font-weight: 700; letter-spacing: 0.08em; text-anchor: end; }
+.node .t-learned { fill: var(--accent); }   /* once the node runs, the tier's text colour rule wins */
 /* firing ring + hover highlight */
 .node .ring { fill: none; stroke: var(--accent); stroke-width: 2; opacity: 0; transform-box: fill-box; transform-origin: center; }
 .node.fire .ring { animation: nr-fire 700ms var(--ease); }

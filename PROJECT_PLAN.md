@@ -172,3 +172,13 @@ Reprice `results/full-1` at real prices without new calls. Smoke test sends each
 ## P11 — Learning curve, confidence quality, router overhead, dev/held-out split
 
 ## P12 — Final results write-up, dashboard touches, DEMO.md, SLIDES.md
+Final real run `results/final-1` (44 dev + 20 held-out × 5 modes). Write the results up honestly, small dashboard
+additions for routing memory, a 3-moment demo verified with real calls, slide content.
+
+**Acceptance**
+- [x] Charts regenerated; audit sample regenerated (10 rows incl. held-out and llm_judge rows; same rows as the filled AUDIT.md, which was kept)
+- [x] README Results = final-1 (folder + date named, numbers copied from the summary): (a) cost/latency vs baseline_strong AND baseline_medium per split, (b) what memory changed, (c) confidence quality; unsupported parts written as what IS true; v1 in a short History with the repricing note
+- [x] Dashboard: LEARNED tag, memory line in the terminal replay, "Why did it start here?", model + effort in node labels (since P8), "use memory" toggle in SETTINGS (default on), Traces view shows memory decisions
+- [x] DEMO.md: 3 moments with exact inputs verified by real calls (moment 2 and 3 adapted, with user approval: 1-call general answer instead of a live pathway repair; step-down instead of skip-ahead)
+- [x] SLIDES.md: 5 slides (title, 3 bullets, chart/screenshot)
+- [x] demo_scenarios --real (call count stated first), pytest, API + dashboard click-through of the 3 moments (AppTest against the live API; no visual browser available)

@@ -39,6 +39,8 @@ def _node_svg(n: dict[str, Any]) -> str:
     elif status == "failed":
         stxt = "FAILED"
     lat = vm.fmt_ms(n["latency_ms"]) if status == "executed" and (n["latency_ms"] or 0) > 0 else ""
+    learned = (f'<text class="t-learned" x="{x + w - 10:.1f}" y="{y + 51:.1f}">★ LEARNED</text>'
+               if n.get("learned") else "")
     if n["shape"] == "diamond":
         pts = f"{cx:.1f},{y:.1f} {x + w:.1f},{y + h / 2:.1f} {cx:.1f},{y + h:.1f} {x:.1f},{y + h / 2:.1f}"
         return (head + f'<polygon class="ring" points="{pts}"/><polygon class="shape" points="{pts}"/>'
@@ -51,7 +53,7 @@ def _node_svg(n: dict[str, Any]) -> str:
             f'<text class="t-label" x="{x + 16:.1f}" y="{y + 21:.1f}">{esc(n["label"])}</text>'
             f'<text class="t-lat" x="{x + w - 10:.1f}" y="{y + 21:.1f}">{esc(lat)}</text>'
             f'<text class="t-sub" x="{x + 16:.1f}" y="{y + 37:.1f}">{esc(n["sub"])}</text>'
-            f'<text class="t-status" x="{x + 16:.1f}" y="{y + 51:.1f}">{esc(stxt)}</text></g>')
+            f'<text class="t-status" x="{x + 16:.1f}" y="{y + 51:.1f}">{esc(stxt)}</text>{learned}</g>')
 
 
 def _svg(layout: dict[str, Any]) -> str:
@@ -98,6 +100,10 @@ def _inspector_data(result: dict[str, Any], layout: dict[str, Any]) -> dict[str,
                          ["est. cost", vm.fmt_usd(r.get("cost_usd"))]]
             if n["condition"]:
                 rows.append(["runs", n["condition"]])
+            if n.get("learned"):
+                mv = vm.memory_view(result) or {}
+                rows.append(["memory", f"LEARNED · {vm.MEMORY_ACTION.get(mv.get('action'), mv.get('action'))} "
+                                       f"{mv.get('rule_tier')} → {mv.get('planned_tier')}"])
             out[k] = {"title": n["label"], "tier": n["tier"], "rows": rows,
                       "note": (r.get("error") or r.get("reason") or "")[:260]}
         elif k == "s:input":
@@ -112,10 +118,12 @@ def _inspector_data(result: dict[str, Any], layout: dict[str, Any]) -> dict[str,
             out[k] = {"title": "ESTIMATE", "tier": "stage", "rows": rows, "note": "; ".join(cx.get("reasons", [])[:4])}
         elif k == "s:plan":
             p = result.get("plan") or {}
+            mv = vm.memory_view(result)
             out[k] = {"title": "PLAN", "tier": "stage",
                       "rows": [["plan", p.get("plan_id", "-")], ["nodes", str(len(p.get("nodes", [])))],
                                ["budget", (p.get("budget") or {}).get("preset", "-")],
-                               ["verifier", "required" if p.get("verification_required") else "no"]],
+                               ["verifier", "required" if p.get("verification_required") else "no"],
+                               ["memory", mv["short"] if mv else "off"]],
                       "note": "; ".join(d.get("reason", "") for d in (p.get("routing_decisions") or [])[:3])}
         elif k.startswith("s:check"):
             i = int(k[-1])

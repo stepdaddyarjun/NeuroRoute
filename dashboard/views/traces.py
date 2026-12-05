@@ -21,7 +21,8 @@ def _num(v: float | None, d: int = 2) -> str:
 
 def _list(rows: list[dict[str, Any]], selected: str | None) -> None:
     head = ('<tr><th>TIME (UTC)</th><th>REQUEST</th><th class="num">COMPLEXITY</th><th class="num">NODES</th>'
-            '<th class="num">LATENCY</th><th class="num">EST. COST</th><th class="num">CONFIDENCE</th><th>MODE</th></tr>')
+            '<th class="num">LATENCY</th><th class="num">EST. COST</th><th class="num">CONFIDENCE</th><th>MEMORY</th>'
+            '<th>MODE</th></tr>')
     body = []
     for r in rows:
         tags = ""
@@ -29,15 +30,16 @@ def _list(rows: list[dict[str, Any]], selected: str | None) -> None:
             tags += '<span class="tag mock">MOCK</span>'
         if r["escalated"]:
             tags += '<span class="tag esc">ESC</span>'
+        mem = ui.esc(r["memory"]) + (' <span class="tag esc">LEARNED</span>' if r["learned"] else "")
         img = '<span class="tag img">IMG</span>' if r["has_image"] else ""
         cls = ' class="sel"' if r["request_id"] == selected else ""
         body.append(f'<tr{cls}><td>{ui.esc(r["time"])}</td><td class="wrap">{img}{ui.esc(r["text"]) or "<i>(image only)</i>"}</td>'
                     f'<td class="num">{_num(r["complexity"])}{" · " + ui.esc(r["category"]) if r["category"] else ""}</td>'
                     f'<td class="num">{r["nodes"]}</td><td class="num">{vm.fmt_ms(r["latency_ms"])}</td>'
                     f'<td class="num">{vm.fmt_usd(r["cost"])}</td><td class="num">{_num(r["confidence"])}</td>'
-                    f'<td>{ui.esc((r["mode"] or "").replace("_", " "))}{tags}</td></tr>')
+                    f'<td>{mem}</td><td>{ui.esc((r["mode"] or "").replace("_", " "))}{tags}</td></tr>')
     if not body:
-        body.append('<tr><td colspan="8" class="empty">No trace matches this search.</td></tr>')
+        body.append('<tr><td colspan="9" class="empty">No trace matches this search.</td></tr>')
     st.html(f'<div class="nr-tablewrap tall"><table class="nr-table traces"><thead>{head}</thead>'
             f'<tbody>{"".join(body)}</tbody></table></div>')
 

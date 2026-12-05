@@ -25,7 +25,8 @@ from neuroroute.adapters.factory import create_adapter
 from neuroroute.core.config import Settings, model_label
 from neuroroute.core.pricing import PriceTable
 from neuroroute.core.redact import redact
-from neuroroute.core.schemas import (LLM_NODE_TYPES, CallStatus, Condition, ExecutionPlan, InputAnalysis, LLMTask,
+from neuroroute.core.schemas import (EMPTY_ANSWER_ERROR, LLM_NODE_TYPES, CallStatus, Condition, ExecutionPlan,
+                                     InputAnalysis, LLMTask,
                                      ModelRole, NodeResult, NodeStatus, NodeType, PlanEstimate, PlanNode)
 from neuroroute.evaluation.verifier import parse_verdict, verifier_messages
 from neuroroute.execution import prompts
@@ -223,7 +224,7 @@ class Executor:
             return (NodeResult(status=NodeStatus.executed, reason=reason, truncated=result.truncated,
                                output_summary=_summary(result.text), **common),
                     NodeOutput(status=NodeStatus.executed, text=result.text, data={"truncated": result.truncated}))
-        error = result.error or "model returned an empty answer"
+        error = result.error or EMPTY_ANSWER_ERROR
         return (NodeResult(status=NodeStatus.failed, reason="model call failed", error=redact(error), **common),
                 NodeOutput(status=NodeStatus.failed))
 

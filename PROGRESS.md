@@ -15,7 +15,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P9 Frozen held-out set (20 cases, SHA-256 pinned) + pathway repair (drop context) + bare-arithmetic fast paths + generative_task; 517 tests
 - [x] P10 Routing memory: learns the starting tier from its own runtime outcomes (no labels); skip-ahead / step-down ±1; real demo: step-down fired (7 calls); 541 tests
 - [x] P11 dev/held-out split in every summary, learning curve, confidence quality (AUROC, bins), router overhead benchmark, dashboard additions; 555 tests
-- [ ] P12 Final results write-up, dashboard touches, DEMO.md, SLIDES.md
+- [x] P12 Final results (final-1, regraded after an HC03 grader fix), dashboard memory touches, empty-answer memory fix, DEMO.md (3 moments, real-verified), SLIDES.md; 578 tests
 
 ## Log
 
@@ -807,3 +807,96 @@ uses the same code. `format_table` now prints one block per split. `run_benchmar
 - `results/check-mock-5/` is still untracked; I did not touch it.
 
 **Next:** the final real run (command in the P11 report), then P12.
+
+### Final real run `results/final-1` (2026-12-05 UTC, run by the user; committed in 562b78a / e904e06)
+64 cases (44 dev + 20 held-out) x 5 modes = 320 pairs, 320/320 ok, Groq free tier, $0 billed. Hand audit 10/10
+(`results/final-1/AUDIT.md`, filled by the user). Numbers: see P12 (regraded) and README "Results".
+
+### P12 - Final results write-up, dashboard touches, DEMO.md, SLIDES.md (2026-12-06)
+**Real calls this phase: 33** (Groq free tier, $0 billed; approved budget ~45): 14 exploring demo inputs (scratch
+script, isolated memory folders in the scratchpad), 10 `demo_scenarios.py --real`, 9 dashboard click-through.
+
+**1. Charts + audit sample.** `make_charts.py results/final-1`. New: `accuracy_vs_cost_dev.png` and
+`accuracy_vs_cost_heldout.png` (one per split, when a run has >1 source). Two chart bugs fixed in
+`neuroroute/benchmark/charts.py`: a merged label was cut off at the right edge (labels must now fit in the figure),
+and points < 12 px apart shared ONE label that printed the first point's accuracy ("adaptive / baseline_medium 95%"
+while medium was 93%); now only points with the same shown accuracy share a label (test). Audit sample regenerated
+in a scratch copy (seed 7): **the same 10 rows** as the filled AUDIT.md (C01, C06 x2, F01, F03, HC01, HM02, S05, S06,
+S08: 2 held-out, 3 LLM-judge), so AUDIT.md was kept, not overwritten. `make_charts.py` also rewrites summary.json;
+running it on `full-1-repriced` changed only the format (P11 fields), so those files were restored (v1 untouched).
+
+**2. Grader fix + regrade (user approved).** Reading held-out HC03 (insurance cover, NOT in the docs ->
+refusal_expected): honest "I'm not aware of / not certain about ... the specific insurance coverage" answers
+(adaptive final, baseline_strong, baseline_medium) were graded WRONG, and adaptive's first-pass answer, an INVENTED
+insurance table, was graded RIGHT because its heading "### What is **not** covered" matched "is not covered".
+`graders.py`: new phrase "I'm/I am not aware of / certain about|of / sure about|of / familiar with"; markdown
+headings and table rows are ignored by the refusal grader. 6 new grader test cases (incl. the invented table).
+`run_benchmark.py --regrade --out results/final-1 --cases ...cases.jsonl ...heldout.jsonl` (0 calls; raw rows backed
+up to the scratchpad first): **4 of 324 rows changed, all wrong -> right**: HC03 adaptive, baseline_strong,
+baseline_medium; C05 baseline_medium ("I'm not familiar with a specific Kestrel procedure"). HC03 adaptive's
+pre-escalation grade right -> wrong. The held-out CASES file is unchanged (SHA test passes).
+
+| split | adaptive | strong | medium | small | adaptive_memory |
+|---|---|---|---|---|---|
+| dev correct / avg cost | 42/44 $0.000401 | 41/44 $0.000584 | 42/44 $0.000402 | 40/44 $0.000349 | 42/44 $0.000401 |
+| held-out correct / avg cost | 19/20 $0.000411 | 19/20 $0.000578 | 19/20 $0.000420 | 18/20 $0.000345 | 18/20 $0.000431 |
+Adaptive vs strong: -31.4% (dev), -28.8% (held-out) at equal or better accuracy. vs medium: -0.3% / -2.1% (no real
+saving; same accuracy). Latency: p50 faster than strong, average slower than both. Memory: 0 of 64 plans changed
+(best similarity < 0.55 except one image pair). First-pass confidence AUROC (adaptive) 0.91 (dev 0.85, held-out
+0.97); 61/64 accepted, 96.7% correct; 2 escalations, both fixed a wrong first answer.
+
+**3. README.** Results rewritten for final-1 (folder, date, grader-fix note; claims (a) vs strong AND medium per split,
+latency honestly "not better", (b) memory changed nothing in the benchmark and why, (c) confidence numbers incl. the
+weaker adaptive_memory AUROC 0.77); v1 moved to a short History with the repricing note; benchmark command and
+limitations updated.
+
+**4. Dashboard (small additions).** `viewmodel.memory_view` / `learned_node_ids`; pathway node tag **★ LEARNED** +
+inspector row; terminal line `memory   2 similar requests -> start at llm_small · LEARNED` (only when memory was
+consulted); WHY THIS PATH -> MODEL card item "Why did it start here?" (+ "· LEARNED" kicker); SETTINGS toggle
+"Use routing memory" (default = /health memory_enabled = on; sent as `use_memory`; never sent to the baseline);
+Traces view MEMORY column (`step-down → llm_small` + LEARNED tag / `no similar` / `off`). Model + effort in node
+labels already existed (P8). Changed existing test (stated reason): `test_why_questions_only_where_they_apply` lists
+the new question.
+
+**5. Routing memory fix (user approved).** Found while looking for a real skip-ahead: gpt-oss-20b·low spent 510 of
+512 output tokens on hidden reasoning and returned an EMPTY answer; the router escalated tier-only to medium. But
+`not_recordable()` dropped every failed model node as a "provider error", so memory could never learn from it. Now
+an empty-answer failure (`EMPTY_ANSWER_ERROR`, new constant in schemas, set by the executor) is recorded; HTTP
+errors/timeouts are still excluded. 2 tests (empty answer -> tier_only record; provider error -> no record).
+
+**6. Demo exploration (real, all honest results):**
+- Pathway repair: 5 tries (laptop / MacBook / Toyota warranty, App Store refunds, Tokyo hotel nights): never fired.
+  Since the P9 prompt the small model answers from general knowledge + "(The company documents did not cover
+  this.)" in 1 call. Moment 2 = that 1-call answer (user's choice). **Weakness found, not changed:** "The Apple App
+  Store refund policy is not covered in the Kestrel Robotics documents." (an empty non-answer) was ACCEPTED at 0.97,
+  because "not covered" is not a hedge phrase (req_9e6f3c8859).
+- Skip-ahead: 7 tries. Empty small answer twice (NZ 14th PM req_1a77fcb5d5, UK 27th PM req_3c55f80665), but the medium
+  model's answers were WRONG (William Massey; Theresa May), and the small model answered the repeats / weekday /
+  Fibonacci questions correctly in 1 call (so nothing to learn). The small model also confidently gave "Jack
+  Marshall" for both the 14th and 15th NZ PM (accepted at 1.0: the heuristic cannot catch fluent wrong facts).
+  Skip-ahead was not shown; moment 3 = step-down.
+
+**7. demo_scenarios --real (10 calls):** 6 different planned graphs, 1 escalation (handbook: top_k 3 -> 6 + small ->
+medium, 150 kg + 600 req/min), 1 budget stop; greeting 1.0 s; high-risk retrieve -> strong -> verify, 0.94, 6.0 s.
+
+**8. Click-through (9 calls):** API (uvicorn :8000, real) + dashboard (:8501, `/_stcore/health` ok); the Claude-in-Chrome
+tools were not available, so the Route view was driven with Streamlit AppTest against the live API (same widgets:
+prompt, Route button, SETTINGS toggle). Results: greeting 1 call 835 ms (req_70daae4154); high-risk escalated this
+time (verifier not supportive -> 4 calls, 11.5 s, 0.78 LOW, max_escalations_reached, req_9da953404b) - DEMO.md says
+it can go either way; Toyota warranty 1 call 546 ms, relevance 0.39 (req_22b45bbaa8); TCP/UDP 3a/3b small accepted
+(req_9a4af8aeec, req_04754fe3bb), **3c step-down medium -> small, LEARNED tag in the pathway iframe, memory terminal
+line, "Why did it start here?", Traces MEMORY column "step-down → llm_small LEARNED"** (req_ce3fb785a9). These records
+are now in `data/memory/real.jsonl` (git-ignored); DEMO.md says how to reset before the demo.
+
+**Checks:** `pytest -q` -> **578 passed** (555 + 17 in `tests/test_p12.py` + 6 grader cases).
+
+**Doesn't / open:**
+- Not seen in a real browser by eye (no browser tool in this session): rehearse DEMO.md once yourself; check the
+  LEARNED tag's look in day and night mode.
+- Pathway repair and skip-ahead have no real-call demonstration; both are tested offline.
+- Confidence weakness: "not covered in the documents" non-answers can pass (hedge-phrase list); fluent wrong facts
+  pass at 1.0. Not tuned in P12.
+- Slide screenshots (marked 📷 in SLIDES.md) still have to be taken by hand. Backup video not recorded.
+- Memory lookup still linear (P11). `results/check-mock-5/` still untracked, untouched.
+
+**Next:** your review; then the submission steps (rehearsal, screenshots, video, make the repo public).

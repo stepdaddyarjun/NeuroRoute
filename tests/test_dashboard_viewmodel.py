@@ -184,7 +184,8 @@ def test_compare_rows_use_real_metrics(data):
 
 def test_why_questions_only_where_they_apply(data):
     qs = lambda n: [q["q"] for q in vm.why_questions(route(data, n))]  # noqa: E731
-    assert qs("greeting") == ["Why this model?", "Why no retrieval?", "Why stop here?"]
+    # P12 added "Why did it start here?" (routing memory) for every adaptive request
+    assert qs("greeting") == ["Why this model?", "Why did it start here?", "Why no retrieval?", "Why stop here?"]
     assert "Why the calculator?" in qs("calculation") and "Why verify?" not in qs("calculation")
     hr = qs("high-risk")
     assert "Why verify?" in hr and "Why retrieval?" in hr and "Why escalate?" in hr

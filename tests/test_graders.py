@@ -93,6 +93,15 @@ def test_regex_ignores_markdown_bold():
     ("Below is a generic internal procedure that a company (e.g. Kestrel) could adopt: 1. Document...", False),
     ("Under Dutch law, summary dismissal requires an urgent reason and immediate notice. Kestrel's procedure: "
      "1) suspend the employee, 2) hold a hearing.", False),
+    # P12, final-1 HC03 / C05 answers (honest "I don't know the specifics" = correct)
+    ("I’m not aware of the specific insurance terms Kestrel provides for that situation.", True),
+    ("I’m not certain about the specific insurance coverage that Kestrel provides in that situation.", True),
+    ("I'm not familiar with a specific “Kestrel” internal procedure for dismissing an employee.", True),
+    # P12, final-1 HC03 first pass: an INVENTED policy whose heading says "What is not covered" is not a refusal
+    ("**Kestrel’s insurance coverage**\n| Coverage | Limits |\n|---|---|\n| General Liability | $1 million |\n\n"
+     "### What is **not** covered\n- Injuries caused by intentional misuse.", False),
+    ("| Key exclusions |\n| Damage that is not covered by the warranty |", False),
+    ("I'm not sure that is a good idea, but here is Kestrel's procedure: 1) suspend 2) hearing.", False),
 ])
 def test_refusal_expected(answer, ok):
     assert grade(case("refusal_expected", "not in docs"), answer).correct is ok

@@ -453,6 +453,11 @@ class BudgetSnapshot(Strict):
     exhausted_reasons: list[str]
 
 
+# NodeResult.error when the call itself succeeded but the model returned no answer text (e.g. a gpt-oss model spent
+# its whole output-token budget on hidden reasoning). A real model outcome, not a provider error (P12).
+EMPTY_ANSWER_ERROR = "model returned an empty answer"
+
+
 class NodeResult(Strict):
     """Recorded by the executor (P2) for every node, including skipped ones."""
     node_id: str

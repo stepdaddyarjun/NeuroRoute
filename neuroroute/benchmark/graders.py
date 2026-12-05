@@ -121,14 +121,22 @@ REFUSAL_PATTERNS = [
     r"\bneuroroute could not produce an answer\b",
     # full run: "I don't have access to Kestrel's internal procedures"
     r"\b(?:i|we)\s+(?:do\s*not|don't|don’t)\s+have\s+(?:access\s+to|any\s+information|information|details)\b",
+    # final-1 (P12): "I’m not aware of the specific insurance terms Kestrel provides", "I’m not certain about the
+    # specific insurance coverage", "I’m not familiar with a specific Kestrel internal procedure"
+    r"\b(?:i'm|i’m|i\s+am)\s+not\s+(?:aware\s+of|certain\s+(?:about|of)|sure\s+(?:about|of)|familiar\s+with)\b",
 ]
 _REFUSAL = [re.compile(p, re.IGNORECASE) for p in REFUSAL_PATTERNS]
+# P12: markdown headings and table rows are section titles / cells, not statements about the documents.
+# final-1 HC03: an invented insurance policy had the heading "### What is **not** covered", which matched
+# "is not covered" and passed as a refusal.
+_NOT_A_STATEMENT = re.compile(r"^\s*(?:#{1,6}\s|\|)")
 
 
 def grade_refusal(case: Case, answer: str, *, abstained: bool = False) -> Grade:
     if abstained:
         return Grade(correct=True, grader="refusal_expected", detail="the router abstained")
-    text = " ".join((answer or "").replace("**", "").split())
+    lines = [ln for ln in (answer or "").splitlines() if not _NOT_A_STATEMENT.match(ln)]
+    text = " ".join(" ".join(lines).replace("**", "").split())
     m = next((r.search(text) for r in _REFUSAL if r.search(text)), None)
     return Grade(correct=bool(m), grader="refusal_expected",
                  detail=f"says the information is missing: {m.group(0)!r}" if m

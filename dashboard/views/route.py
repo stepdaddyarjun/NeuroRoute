@@ -55,6 +55,7 @@ def _init_state(health: dict | None) -> None:
         ss.setdefault(k, None)
     ss.setdefault("needs_image", False)
     ss.setdefault("pending_baseline", False)
+    ss.setdefault("use_memory", bool((health or {}).get("memory_enabled", True)))   # P12 toggle, default on
 
 
 def _pick_scenario(sc: dict[str, Any], default_preset: str) -> None:
@@ -96,7 +97,7 @@ def _submit(compare: bool, health: dict | None) -> None:
     if ss.needs_image and not ss.image:
         ss.hint = "This scenario asks about an image: attach one with [ + IMAGE ] or pick the scenario again."
         return
-    payload: dict[str, Any] = {"text": text, "budget_preset": ss.preset}
+    payload: dict[str, Any] = {"text": text, "budget_preset": ss.preset, "use_memory": bool(ss.use_memory)}
     if ss.image:
         payload["image_b64"] = base64.b64encode(ss.image["bytes"]).decode("ascii")
     if abs(float(ss.threshold) - _default_threshold(health)) > 1e-9:
@@ -177,6 +178,9 @@ def _input_area(health: dict) -> None:
             th = health.get("confidence_thresholds") or {}
             st.html(f'<div class="nr-caption">THRESHOLD {float(ss.threshold):.2f} · CONFIG DEFAULT '
                     f'{th.get("default", "?")}, HIGH-RISK {th.get("high_risk", "?")} (USED WHEN UNCHANGED)</div>')
+            st.toggle("Use routing memory", key="use_memory")
+            st.html('<div class="nr-caption">ON: SIMILAR PAST REQUESTS MAY MOVE THE STARTING TIER ONE STEP, AND THIS '
+                    'REQUEST IS REMEMBERED. OFF: NEITHER READ NOR WRITTEN.</div>')
         st.space("stretch")
         st.button("Compare with fixed pipeline", key="go_compare", on_click=_submit, args=(True, health))
         st.button("Route →", key="go_route", type="primary", on_click=_submit, args=(False, health))
@@ -387,6 +391,7 @@ def _compare_section(res: dict, client: Any) -> None:
             payload = dict((ss.result_req or {}).get("payload") or {"text": res.get("input_text", "")})
             payload.pop("confidence_threshold", None)
             payload.pop("budget_preset", None)       # the fixed pipeline runs on the default budget
+            payload.pop("use_memory", None)          # baselines never use routing memory
             ss.baseline = vm.normalize(client.baseline(payload, "baseline_strong"))
         except ApiError as exc:
             ss.baseline_error = {"kind": exc.kind, "message": exc.message}

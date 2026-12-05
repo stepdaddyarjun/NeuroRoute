@@ -48,7 +48,8 @@ from rank_bm25 import BM25Plus
 from neuroroute.components.retrieval import tokenize
 from neuroroute.core.config import ROOT, MemorySettings, Settings
 from neuroroute.core.redact import redact
-from neuroroute.core.schemas import (ComplexityCategory, ExecutionPlan, LLMTask, MemoryInfluence, MemoryNeighbour,
+from neuroroute.core.schemas import (EMPTY_ANSWER_ERROR, ComplexityCategory, ExecutionPlan, LLMTask, MemoryInfluence,
+                                     MemoryNeighbour,
                                      Mode, NodeStatus, NodeType, TaskType, TerminationReason, Trace)
 from neuroroute.planning.registry import TEXT_TIERS, tier_down, tier_up
 
@@ -124,7 +125,11 @@ def not_recordable(trace: Trace) -> str | None:
         return "no answer was produced"
     if trace.termination_reason in FAILED_TERMINATIONS:
         return f"failed request ({trace.termination_reason.value})"
-    failed = [r for r in trace.node_results if r.type in MODEL_NODES and r.status == NodeStatus.failed]
+    # P12: an EMPTY answer (the call worked, the model returned no text, e.g. it spent its whole output budget on
+    # hidden reasoning) is a real outcome of that tier, like a hedge, so it may be remembered. Found in a real demo:
+    # gpt-oss-20b spent 510 of 512 tokens reasoning, the medium model then answered.
+    failed = [r for r in trace.node_results if r.type in MODEL_NODES and r.status == NodeStatus.failed
+              and r.error != EMPTY_ANSWER_ERROR]
     if failed:
         # A provider error (HTTP 500, timeout) says nothing about which tier the request needs.
         return f"a model call failed ({failed[0].node_id} {failed[0].type.value})"

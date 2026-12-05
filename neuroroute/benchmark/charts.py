@@ -56,7 +56,9 @@ def _place_labels(fig, ax, points) -> None:
     groups: list[list[tuple]] = []
     for p in points:
         pp = ax.transData.transform(p[:2])
-        g = next((g for g in groups if abs(ax.transData.transform(g[0][:2]) - pp).max() < 12), None)
+        # P12: only points with the SAME shown accuracy share a label (the shared label prints one percentage)
+        g = next((g for g in groups if abs(ax.transData.transform(g[0][:2]) - pp).max() < 12
+                  and f"{g[0][1]:.0f}" == f"{p[1]:.0f}"), None)
         (g.append(p) if g else groups.append([p]))
     points = [(g[0][0], g[0][1], " / ".join(q[2] for q in g)) for g in groups]
     marker_boxes = []
@@ -64,6 +66,7 @@ def _place_labels(fig, ax, points) -> None:
         px, py = ax.transData.transform((x, y))
         marker_boxes.append((px - 7, py - 7, px + 7, py + 7))
     placed = []
+    fig_box = fig.bbox     # a label must stay inside the figure (P12: a long merged label was cut off on the right)
     for i, (x, y, mode) in enumerate(points):
         others = [b for j, b in enumerate(marker_boxes) if j != i] + placed
         for k, ((dx, dy), ha) in enumerate(_LABEL_SPOTS):
@@ -74,7 +77,9 @@ def _place_labels(fig, ax, points) -> None:
             t.update_positions(renderer)
             bb = Text.get_window_extent(t, renderer)      # the text only (an annotation's extent includes its line)
             box = (bb.x0 - 2, bb.y0 - 2, bb.x1 + 2, bb.y1 + 2)
-            if not any(box[0] < o[2] and o[0] < box[2] and box[1] < o[3] and o[1] < box[3] for o in others):
+            inside = fig_box.x0 <= box[0] and box[2] <= fig_box.x1 and fig_box.y0 <= box[1] and box[3] <= fig_box.y1
+            if inside and not any(box[0] < o[2] and o[0] < box[2] and box[1] < o[3] and o[1] < box[3]
+                                  for o in others):
                 placed.append(box)
                 break
             t.remove()
@@ -83,7 +88,8 @@ def _place_labels(fig, ax, points) -> None:
                         ha="left", color=TEXT, fontsize=9)
 
 
-def accuracy_vs_cost(s: dict, path: Path) -> None:
+def accuracy_vs_cost(s: dict, path: Path, split_name: str = "") -> None:
+    """split_name (P12): 'dev' or 'held-out' for the per-split charts; empty = all paired cases."""
     fig, ax = plt.subplots(figsize=(7, 4.5), dpi=150)
     points = sorted(((m["avg_estimated_cost_usd"] * 1000, 100 * m["accuracy"], mode)
                      for mode, m in s["metrics"].items()
@@ -98,7 +104,8 @@ def accuracy_vs_cost(s: dict, path: Path) -> None:
     ax.set_ylim(-12, 108)              # room for labels below points near 0%
     top = max([(v.get("avg_estimated_cost_usd") or 0) for v in s["metrics"].values()] + [0]) * 1000
     ax.set_xlim(0, top * 1.3 if top else 1)
-    _style(ax, f"Accuracy vs cost, {s['paired_cases']} cases (hollow = oracle, computed)", s["mock"])
+    which = f"{split_name} set, " if split_name else ""
+    _style(ax, f"Accuracy vs cost, {which}{s['paired_cases']} cases (hollow = oracle, computed)", s["mock"])
     fig.tight_layout()
     _place_labels(fig, ax, points)
     fig.savefig(path)
@@ -191,11 +198,20 @@ def make_charts(out_dir: Path) -> list[Path]:
     charts.mkdir(parents=True, exist_ok=True)
     paths = [charts / "accuracy_vs_cost.png", charts / "latency_by_mode.png", charts / "cost_by_category.png"]
     accuracy_vs_cost(s, paths[0])
+    # P12: one accuracy-vs-cost chart per split when the run has dev AND held-out cases (P11 summary "splits")
+    splits = s.get("splits") or {}
+    if len(s.get("sources") or []) > 1:
+        for key, name in (("dev", "dev"), ("heldout", "held-out")):
+            sp = splits.get(key)
+            if sp and sp.get("metrics"):
+                paths.append(charts / f"accuracy_vs_cost_{key}.png")
+                accuracy_vs_cost({"metrics": sp["metrics"], "paired_cases": sp["paired_cases"], "mock": s["mock"]},
+                                 paths[-1], name)
     latency_box(s, rows, paths[1])
     cost_by_category(s, paths[2])
     if "adaptive" in s["modes"]:
         paths.append(charts / "escalation_breakdown.png")
-        escalation_breakdown(s, rows, paths[3])
+        escalation_breakdown(s, rows, paths[-1])
     if s.get("learning_curve"):                 # P11: only runs with adaptive AND adaptive_memory
         paths.append(charts / "learning_curve.png")
         learning_curve_chart(s, s["learning_curve"], paths[-1])
