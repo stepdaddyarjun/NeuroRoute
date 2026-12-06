@@ -1021,3 +1021,48 @@ characters: 400 "The question is too long.", no call. Not exercised for real: em
 and countdown, backup models (none configured in .env).
 
 **Next:** the submission steps.
+
+### Session 1 of 5: secret scan, retry budget check, bug sweep (2026-12-06, approved outside the phase plan)
+Start: clean tree (only the untracked `results/check-mock-5/`), `pytest -q` 724 passed. No real API calls.
+
+**Secret scan (all commits on every branch + working tree):** no real key found. Hits were placeholders only
+(`FAKE...` in tests, `your...` / `<you...` in .env.example and README, a test Bearer string, `pc.api_key` code);
+the only long random-looking string is the held-out set's SHA-256. `.env` was never committed (only `.env.example`,
+5 commits, every KEY= empty or a placeholder). Only branch: main.
+
+**.gitignore:** already covered .env, data/traces/, data/memory/*.jsonl, .venv/, __pycache__/, .pytest_cache/;
+real.jsonl and today's traces are not tracked. Added `.claude/settings.local.json` (was ignored only by the
+user's global git config) and `.streamlit/secrets.toml` (deploy secrets). `results/check-mock-5/` left untracked.
+
+**Works (fixed, each with tests):**
+- Retry budget: the adapter asks a `retry_guard` (built by the executor from the request budget) BEFORE the
+  empty-answer retry: first request + one more with up to max_tokens output must fit (calls, tokens, cost,
+  deadline). No -> retry not sent, node failed as budget_exhausted ("Stopped to stay within the cost limit.").
+  Baselines get it too (same executor). `tests/test_retry_budget.py`.
+- API: unknown budget_preset was 503 "This model isn't set up correctly" -> 400; validation errors said "The AI
+  service rejected this request" (no AI was called) -> new `invalid_request` card; /baseline with an adaptive
+  mode and an unknown /traces/{id} returned no card -> cards (`not_found` is new). Bad JSON says so in plain
+  words. `tests/test_sweep_api.py` (one old test expected the 503: changed on purpose).
+- Linux: `source_name` misread the Windows paths stored in results/*/run.json (split labelled
+  "data\eval\cases" instead of "dev"); the dashboard showed Windows-only start commands -> per-OS command.
+  Guards: every text open names utf-8, no Windows-only calls. `tests/test_sweep_linux.py`.
+- Dashboard: "None were found" on the empty Benchmark page -> "No runs were found"; a test leaked
+  `benchmark.RESULTS` into later tests (fixed).
+- Sweep tests: `tests/test_sweep_dashboard.py` drives Route + Compare for greeting, Kestrel doc, high-risk, math,
+  image, empty and 9,000 characters, every trace in Traces, every Benchmark run / split / some cases + Open
+  pathway, and the API-stopped screens, against the REAL API app in-process (mock) and the real ApiClient.
+  Fails on any exception or visible None / nan / null / undefined / bare dash / "No answer" / {template}.
+  `tests/test_sweep_error_kinds.py`: all 21 ERROR_TEXT kinds are produced by real code and render a full card.
+- scripts/demo_scenarios.py --mock: no traceback (before and after the fixes).
+
+**Checks:** `pytest -q` -> **819 passed** (724 + 95 new).
+
+**Doesn't / open:**
+- The retry budget check is proven offline only (no real empty answer seen yet).
+- The "Raw plan JSON" expander still shows JSON `null` (raw data on purpose; excluded from the audit).
+- The flow diagram iframe's text is drawn by JavaScript and is not covered by the visible-text audit.
+- The dashboard's ApiClient turns only httpx errors into "API offline"; any other exception during a request
+  would still crash the page (not seen in practice; found only through the test sandbox's network guard).
+- Not looked at in a real browser.
+
+**Next:** Session 2.

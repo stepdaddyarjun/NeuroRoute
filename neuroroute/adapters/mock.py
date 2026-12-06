@@ -6,7 +6,7 @@ import json
 import re
 import time
 
-from neuroroute.adapters.base import Message, guard_image, message_text
+from neuroroute.adapters.base import Message, RetryGuard, guard_image, message_text
 from neuroroute.core.schemas import CallStatus, LLMCallResult, ModelRole
 
 MOCK_PREFIX = "[MOCK]"
@@ -39,7 +39,8 @@ class MockAdapter:
         return max(found, key=len).strip() if found else None
 
     def complete(self, messages: list[Message], *, max_tokens: int | None = None,
-                 temperature: float | None = None, json_mode: bool = False) -> LLMCallResult:
+                 temperature: float | None = None, json_mode: bool = False,
+                 retry_guard: RetryGuard | None = None) -> LLMCallResult:   # a mock never retries
         guard_image(self.role, messages)
         start = time.perf_counter()
         prompt = message_text(messages)

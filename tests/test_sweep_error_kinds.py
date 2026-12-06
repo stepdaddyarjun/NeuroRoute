@@ -1,0 +1,114 @@
+"""Session 1 bug sweep (4f): every ERROR_TEXT kind in dashboard/viewmodel.py is REACHABLE (some real code path
+produces it) and shows a title, one sentence and a what-to-try line.
+
+Each kind is triggered through the code that really produces it: the adapter's error classifier, the executor's
+empty-answer / retry-budget path, the router's failure_info, the API, and the dashboard's client. The test fails
+if a kind exists that nothing can produce (dead wording), or a produced kind has no wording. Offline.
+"""
+from __future__ import annotations
+
+import base64
+from types import SimpleNamespace
+
+import httpx
+import openai
+import pytest
+from fastapi.testclient import TestClient
+
+from dashboard import viewmodel as vm
+from neuroroute.adapters.openai_compat import classify_exception
+from neuroroute.adapters.throttle import ThrottleWaitTooLong
+from neuroroute.api.main import config_error_type, create_app
+from neuroroute.core.config import load_settings
+from neuroroute.core.schemas import NodeResult, NodeStatus, NodeType, TerminationReason
+from neuroroute.execution.graph import failure_info
+from tests.conftest import env
+
+
+class HTTPErr(Exception):
+    def __init__(self, status: int, msg: str):
+        super().__init__(msg)
+        self.status_code = status
+        self.response = SimpleNamespace(headers={})
+
+
+def _api_kinds(settings, tracer) -> dict[str, str]:
+    c = TestClient(create_app(settings, trace_logger=tracer), raise_server_exceptions=False)
+    big = settings.app.analyzer.max_text_chars + 1
+    return {
+        "input_empty": c.post("/route", json={}).json()["type"],
+        "input_too_long": c.post("/route", json={"text": "x" * big}).json()["type"],
+        "image_invalid": c.post("/route", json={"text": "hi", "image_b64": base64.b64encode(b"nope").decode()}
+                                ).json()["type"],
+        "invalid_request": c.post("/route", content=b"{", headers={"content-type": "application/json"}).json()["type"],
+        "not_found": c.get("/traces/req_nope").json()["type"],
+    }
+
+
+def _missing_key_kind(tracer, monkeypatch) -> str:
+    for var in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_COMPATIBLE_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    s = load_settings(env(NEUROROUTE_MOCK="false"))
+    c = TestClient(create_app(s, trace_logger=tracer), raise_server_exceptions=False)
+    return c.post("/route", json={"text": "hello"}).json()["type"]
+
+
+def _failed(kind: str) -> NodeResult:
+    return NodeResult(node_id="n1", type=NodeType.llm_small, status=NodeStatus.failed, reason="x", error="x",
+                      error_type=kind)
+
+
+def produced(settings, tracer, monkeypatch) -> dict[str, str]:
+    """{kind: how it was produced} for every kind some real code path emits."""
+    out: dict[str, str] = {}
+    request = httpx.Request("POST", "http://unused.invalid/v1/chat/completions")
+    adapter_cases = {
+        "rate_limited": (HTTPErr(429, "Rate limit reached ... requests per minute (RPM)"), None),
+        "quota_exhausted": (HTTPErr(429, "Rate limit reached ... tokens per day (TPD)"), None),
+        "timeout": (openai.APITimeoutError(request=request), None),
+        "provider_down": (openai.APIConnectionError(request=request), None),
+        "invalid_key": (HTTPErr(401, "Invalid API Key"), None),
+        "model_not_found": (HTTPErr(404, "model does not exist"), None),
+        "content_blocked": (HTTPErr(400, "blocked by safety system"), None),
+        "bad_request": (HTTPErr(400, "max_tokens too large"), None),
+        "bad_response": (ValueError("no choices"), None),
+        "unknown": (RuntimeError("odd"), None),
+    }
+    for kind, (exc, ra) in adapter_cases.items():
+        out[classify_exception(exc, ra).value] = "adapter classify_exception"
+    out[classify_exception(ThrottleWaitTooLong(9999), None).value] = "throttle (very long wait)"
+    out[config_error_type("STRONG_LLM_PROVIDER 'nope' is not a known provider").value] = "API ConfigError"
+    out[_missing_key_kind(tracer, monkeypatch)] = "API, real mode without a key"
+    for kind in _api_kinds(settings, tracer).values():
+        out[kind] = "API input check"
+    # router: a failed node's own type wins; with no failed node the stop reason decides
+    out[failure_info([_failed("empty_after_reasoning")], TerminationReason.unrecoverable_error, None, None).type] = \
+        "executor: empty answer after reasoning"
+    out[failure_info([], TerminationReason.budget_exhausted, None, "x").type] = "router: budget stop"
+    out[failure_info([], TerminationReason.deadline_exceeded, None, "x").type] = "router: deadline stop"
+    # dashboard: the API is not running
+    out[vm.api_error_view({"kind": "offline", "message": "No API is answering"})["kind"]] = "dashboard client"
+    return out
+
+
+def test_every_error_kind_is_reachable_and_complete(settings, tracer, monkeypatch):
+    made = produced(settings, tracer, monkeypatch)
+    assert set(made) == set(vm.ERROR_TEXT), {"never produced": sorted(set(vm.ERROR_TEXT) - set(made)),
+                                             "no wording": sorted(set(made) - set(vm.ERROR_TEXT))}
+    for kind in made:
+        v = vm.error_view(kind)
+        assert v["kind"] == kind
+        for field in ("title", "explain", "try", "short"):
+            text = (v[field] or "").strip()
+            assert text and "{" not in text and text not in ("-", "—"), (kind, field, text)
+        assert v["title"].endswith((".", "?", "!")) and v["explain"].endswith((".", "?", "!")), kind
+
+
+@pytest.mark.parametrize("kind", sorted(vm.ERROR_TEXT))
+def test_every_kind_renders_as_a_card(kind):
+    from html import unescape
+
+    from dashboard.components.ui import failure_html
+    page = unescape(failure_html(vm.error_view(kind, "raw detail")))
+    v = vm.error_view(kind)
+    assert v["title"] in page and v["explain"] in page and v["try"] in page

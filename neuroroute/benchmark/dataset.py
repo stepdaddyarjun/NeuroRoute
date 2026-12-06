@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -92,8 +92,9 @@ SOURCE_NAMES = {"cases.jsonl": "dev", "heldout.jsonl": "heldout"}
 
 def source_name(path: Path | str) -> str:
     """dev = cases.jsonl (the cases the router was built on), heldout = heldout.jsonl (frozen, never tuned on);
-    any other file = its stem."""
-    p = Path(path)
+    any other file = its stem. run.json files written on Windows store "data\\eval\\cases.jsonl": on Linux a
+    backslash is not a folder separator, so both separators are accepted (Session 1 Linux fix)."""
+    p = PurePosixPath(str(path).replace("\\", "/"))
     return SOURCE_NAMES.get(p.name, p.stem)
 
 

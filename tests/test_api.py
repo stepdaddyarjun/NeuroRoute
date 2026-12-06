@@ -78,7 +78,7 @@ def test_baseline_endpoint(client):
     ({"text": "hi", "confidence_threshold": 3}, 422),           # out of range
     ({"text": "hi", "image_b64": "not-an-image!!"}, 400),       # bad image
     ({"text": "hi", "image_b64": base64.b64encode(b"text").decode()}, 400),
-    ({"text": "hi", "budget_preset": "unlimited"}, 503),        # unknown preset (configuration)
+    ({"text": "hi", "budget_preset": "unlimited"}, 400),        # unknown preset: the caller's mistake (Session 1: was 503)
 ])
 def test_bad_requests(client, payload, code):
     assert client.post("/route", json=payload).status_code == code

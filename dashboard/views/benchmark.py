@@ -12,7 +12,7 @@ import streamlit as st
 import yaml
 
 from dashboard import viewmodel as vm
-from dashboard.api_client import ApiError
+from dashboard.api_client import PYTHON, ApiError
 from dashboard.components import charts, ui
 from dashboard.components.flow import build_pathway
 
@@ -247,9 +247,9 @@ def render(ctx: dict[str, Any]) -> None:
     if not runs:
         ui.section(1, "Benchmark", {"lead": "", "emph": "No benchmark results found", "tail": " in results/."},
                    first=True)
-        st.html('<p class="nr-body">Each run lives in results/&lt;run&gt;/ with run.json and summary.json. None were '
-                'found, so there is nothing to chart yet. Create one with:</p>')
-        ui.mono_block(r".\.venv\Scripts\python.exe scripts\run_benchmark.py --help")
+        st.html('<p class="nr-body">Each run lives in results/&lt;run&gt;/ with run.json and summary.json. No runs '
+                'were found, so there is nothing to chart yet. Create one with:</p>')
+        ui.mono_block(f"{PYTHON} scripts/run_benchmark.py --help")
         return
     by_id = {r["run_id"]: r for r in runs}
     default = vm.default_run(runs)

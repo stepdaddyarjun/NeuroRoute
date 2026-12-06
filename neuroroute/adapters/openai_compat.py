@@ -26,13 +26,13 @@ from typing import Any
 
 import openai
 
-from neuroroute.adapters.base import Message, clean_output, guard_image
+from neuroroute.adapters.base import Message, RetryGuard, clean_output, guard_image
 from neuroroute.adapters.throttle import Throttle, ThrottleWaitTooLong
 from neuroroute.core.config import AdapterSettings, is_gpt_oss
 from neuroroute.core.errors import ErrorType
 from neuroroute.core.redact import redact
-from neuroroute.core.schemas import (RETRIED_EMPTY_AFTER_REASONING, CallStatus, EffortAttempt, LLMCallResult,
-                                     ModelRole)
+from neuroroute.core.schemas import (EMPTY_ANSWER_ERROR, RETRIED_EMPTY_AFTER_REASONING, CallStatus, EffortAttempt,
+                                     LLMCallResult, ModelRole)
 
 
 def _status_code(exc: Exception) -> int | None:
@@ -179,17 +179,24 @@ class OpenAICompatAdapter:
                              attempts=attempts, **kw)
 
     def complete(self, messages: list[Message], *, max_tokens: int | None = None,
-                 temperature: float | None = None, json_mode: bool = False) -> LLMCallResult:
+                 temperature: float | None = None, json_mode: bool = False,
+                 retry_guard: RetryGuard | None = None) -> LLMCallResult:
         """One model call. If a reasoning model spends ALL its output tokens on hidden reasoning (empty answer,
         finish_reason "length"), ask ONCE more at the next lower reasoning effort (high -> medium -> low).
         Both requests are recorded. If the retry is empty too, the empty result is returned: never an invented
-        answer."""
+        answer. retry_guard (the request budget) is asked first: if it says no, the retry is NOT sent and the call
+        fails as budget_exhausted."""
         guard_image(self.role, messages)
         kwargs = self._kwargs(messages, max_tokens, temperature, json_mode)
         first = self._request(kwargs, self.reasoning_effort)
         lower = lower_effort(self.model, self.reasoning_effort)
         if not (_empty_after_reasoning(first) and lower):
             return first
+        refused = retry_guard(first, kwargs["max_tokens"]) if retry_guard is not None else None
+        if refused:
+            return first.model_copy(update={
+                "status": CallStatus.error, "error_type": ErrorType.budget_exhausted.value,
+                "error": f"{EMPTY_ANSWER_ERROR}; retry at {lower} not sent: it would go over the budget ({refused})"})
         second = self._request({**kwargs, "reasoning_effort": lower}, lower)
         return _combine(first, second)
 

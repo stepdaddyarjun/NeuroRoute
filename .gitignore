@@ -25,3 +25,7 @@ results/**/memory.jsonl
 .idea/
 Thumbs.db
 .DS_Store
+
+# --- Local tool settings / deploy secrets: never commit ---
+.claude/settings.local.json
+.streamlit/secrets.toml

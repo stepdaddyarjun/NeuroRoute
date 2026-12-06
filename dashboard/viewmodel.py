@@ -223,6 +223,16 @@ ERROR_TEXT: dict[str, dict[str, str]] = {
         "try": "If you're running locally, start the API. If this is the hosted demo, wait a minute: it may be "
                "waking up.",
         "short": "server unreachable"},
+    "invalid_request": {
+        "title": "This request isn't valid.",
+        "explain": "NeuroRoute's API could not use it, so no AI model was called.",
+        "try": "Check the field named in the details and send it again.",
+        "short": "invalid request"},
+    "not_found": {
+        "title": "That wasn't found.",
+        "explain": "There is no saved request with this id.",
+        "try": "Check the id, or pick one from the Traces list.",
+        "short": "not found"},
     "unknown": {
         "title": "Something unexpected went wrong.",
         "explain": "The details are below.",

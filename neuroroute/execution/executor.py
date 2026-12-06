@@ -20,14 +20,14 @@ from collections.abc import Callable
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from neuroroute.adapters.base import ModelAdapter, build_messages
+from neuroroute.adapters.base import ModelAdapter, RetryGuard, build_messages
 from neuroroute.adapters.factory import create_adapter
 from neuroroute.core.config import Settings, model_label
 from neuroroute.core.errors import ErrorType
 from neuroroute.core.pricing import PriceTable
 from neuroroute.core.redact import redact
 from neuroroute.core.schemas import (EMPTY_ANSWER_ERROR, LLM_NODE_TYPES, RETRIED_EMPTY_AFTER_REASONING, CallStatus,
-                                     Condition, ExecutionPlan, InputAnalysis, LLMTask,
+                                     Condition, ExecutionPlan, InputAnalysis, LLMCallResult, LLMTask,
                                      ModelRole, NodeResult, NodeStatus, NodeType, PlanEstimate, PlanNode)
 from neuroroute.evaluation.verifier import parse_verdict, verifier_messages
 from neuroroute.execution import prompts
@@ -186,6 +186,20 @@ class Executor:
         # Text-only nodes: the image is NEVER attached (guard_image in the adapter is a second safety net).
         return build_messages(analysis.text or "(the user sent only an image)", system=system)
 
+    @staticmethod
+    def _retry_guard(budget: BudgetManager) -> RetryGuard:
+        """Budget check for the adapter's empty-answer retry. The first request is not charged yet, so ask:
+        can the budget pay for the first request (what it really used) PLUS one more request with the same prompt
+        and up to max_tokens of output? None = yes; otherwise the reasons (the retry is then not sent)."""
+        def guard(first: LLMCallResult, max_tokens: int) -> str | None:
+            spent = budget.prices.reference_cost(first.model, first.input_tokens, first.output_tokens)[0]
+            retry = budget.prices.reference_cost(first.model, first.input_tokens, max_tokens)[0]
+            afford = budget.can_afford(PlanEstimate(
+                model_calls=first.requests + 1, input_tokens=2 * first.input_tokens,
+                output_tokens=first.output_tokens + max_tokens, cost_usd=spent + retry))
+            return None if afford.ok else "; ".join(afford.reasons)
+        return guard
+
     def _run_model(self, node: PlanNode, analysis: InputAnalysis, outputs: dict[str, NodeOutput],
                    budget: BudgetManager, plan: ExecutionPlan | None = None) -> tuple[NodeResult, NodeOutput]:
         role = spec(node.type).role
@@ -198,7 +212,8 @@ class Executor:
             messages = verifier_messages(analysis.text, answer_text, evidence)
         else:
             messages = self._messages(node, analysis, outputs)
-        result = adapter.complete(messages, max_tokens=node.params.get("max_tokens"))
+        result = adapter.complete(messages, max_tokens=node.params.get("max_tokens"),
+                                  retry_guard=self._retry_guard(budget))
         cost = budget.charge(result)
         # A reasoning-effort retry: price each request on its own, so the trace shows what each one cost.
         def priced(attempts):
@@ -223,6 +238,9 @@ class Executor:
                           f"retry at {b.reasoning_effort} "
                           + ("answered" if result.status == CallStatus.ok and result.text
                              else "was empty too" if b.empty else f"failed ({b.error})"))
+        elif result.error_type == ErrorType.budget_exhausted.value and result.finish_reason == "length":
+            retry_note = (f" - empty answer (all {result.output_tokens} output tokens spent on hidden reasoning); "
+                          f"retry at lower reasoning effort NOT sent: it would go over the budget")
         if result.fallback_from:
             retry_note += (f" - main provider {result.fallback_from} failed ({result.fallback_reason}); backup "
                            f"{result.fallback_to} " + ("answered" if result.status == CallStatus.ok and result.text

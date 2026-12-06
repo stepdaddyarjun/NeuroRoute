@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from neuroroute.core.schemas import LLMCallResult, ModelRole
 
 Message = dict[str, Any]
+
+# Asked by the adapter right BEFORE it sends an empty-answer retry: (first result, the retry's max_tokens) ->
+# None = go ahead, or a short reason why the retry may not be sent (e.g. it would go over the request budget).
+RetryGuard = Callable[[LLMCallResult, int], "str | None"]
 
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
@@ -22,7 +27,8 @@ class ModelAdapter(Protocol):
     mock: bool
 
     def complete(self, messages: list[Message], *, max_tokens: int | None = None,
-                 temperature: float | None = None, json_mode: bool = False) -> LLMCallResult: ...
+                 temperature: float | None = None, json_mode: bool = False,
+                 retry_guard: RetryGuard | None = None) -> LLMCallResult: ...
 
 
 def build_messages(user_text: str, *, system: str | None = None,

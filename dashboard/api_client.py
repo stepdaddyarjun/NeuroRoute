@@ -9,12 +9,22 @@ Errors become ApiError with a kind the UI can design for:
 from __future__ import annotations
 
 import os
+import sys
 from typing import Any
 
 import httpx
 
 DEFAULT_URL = "http://127.0.0.1:8000"
-START_COMMAND = r".\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000"
+
+
+def venv_python(platform: str = sys.platform) -> str:
+    """The venv's python for the commands we show: Windows keeps it in .venv\\Scripts, Linux / macOS in .venv/bin
+    (the demo is deployed on Linux)."""
+    return r".\.venv\Scripts\python.exe" if platform == "win32" else ".venv/bin/python"
+
+
+PYTHON = venv_python()
+START_COMMAND = f"{PYTHON} -m uvicorn neuroroute.api.main:app --port 8000"
 
 
 CARD_KEYS = ("type", "title", "explanation", "what_to_try", "retry_after_s")

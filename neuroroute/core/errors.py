@@ -34,6 +34,8 @@ class ErrorType(StrEnum):
     input_empty = "input_empty"
     input_too_long = "input_too_long"
     image_invalid = "image_invalid"
+    invalid_request = "invalid_request"    # OUR API rejected the request (bad JSON / field / mode / preset)
+    not_found = "not_found"                # e.g. no trace with this request_id
     unknown = "unknown"
 
 
@@ -112,6 +114,14 @@ CATALOGUE: dict[ErrorType, tuple[str, str, str]] = {
         "This image can't be used.",
         "{reason}",
         "Use a PNG, JPEG, GIF or WEBP image under {limit_mb} MB."),
+    ErrorType.invalid_request: (
+        "This request isn't valid.",
+        "NeuroRoute's API could not use it, so no AI model was called.",
+        "Check the field named in the details and send it again."),
+    ErrorType.not_found: (
+        "That wasn't found.",
+        "There is no saved request with this id.",
+        "Check the id, or pick one from the Traces list."),
     ErrorType.unknown: (
         "Something unexpected went wrong.",
         "The details are below.",

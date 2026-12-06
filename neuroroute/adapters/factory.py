@@ -14,7 +14,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 
-from neuroroute.adapters.base import Message, ModelAdapter
+from neuroroute.adapters.base import Message, ModelAdapter, RetryGuard
 from neuroroute.adapters.mock import MockAdapter
 from neuroroute.adapters.openai_compat import OpenAICompatAdapter
 from neuroroute.adapters.throttle import Throttle
@@ -89,15 +89,17 @@ class FallbackAdapter:
         self.reasoning_effort = getattr(primary, "reasoning_effort", None)
 
     def complete(self, messages: list[Message], *, max_tokens: int | None = None,
-                 temperature: float | None = None, json_mode: bool = False) -> LLMCallResult:
-        first = self.primary.complete(messages, max_tokens=max_tokens, temperature=temperature, json_mode=json_mode)
+                 temperature: float | None = None, json_mode: bool = False,
+                 retry_guard: RetryGuard | None = None) -> LLMCallResult:
+        first = self.primary.complete(messages, max_tokens=max_tokens, temperature=temperature, json_mode=json_mode,
+                                      retry_guard=retry_guard)
         if first.status == CallStatus.ok or first.error_type not in FALLBACK_ERRORS:
             return first
         if self.backup_problems:      # a backup is named but cannot be used: say why, keep the main error
             return first.model_copy(update={
                 "error": f"{first.error} (backup not used: {'; '.join(self.backup_problems)})"})
         second = self._make_backup().complete(messages, max_tokens=max_tokens, temperature=temperature,
-                                              json_mode=json_mode)
+                                              json_mode=json_mode, retry_guard=retry_guard)
         if second.mock:               # never: a fallback is a real provider (defence in depth)
             raise RuntimeError("a provider fallback must never be a mock")
         return combine_fallback(first, second)

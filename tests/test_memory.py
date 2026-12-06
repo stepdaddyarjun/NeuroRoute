@@ -280,7 +280,7 @@ def test_online_learning_end_to_end(tmp_path, settings, tracer):
     assert recs[0].escalation_kind == "tier_only" and recs[0].final_tier == "llm_medium"
     assert recs[2].memory_influence["action"] == "skip_ahead" and recs[2].first_tier == "llm_medium"
     # what is stored: runtime signals only, no grade / expected answer
-    assert not {"correct", "expected", "grade"} & set(json.loads(m.path.read_text().splitlines()[0]))
+    assert not {"correct", "expected", "grade"} & set(json.loads(m.path.read_text(encoding="utf-8").splitlines()[0]))
 
 
 def test_memory_off_neither_reads_nor_writes(tmp_path, settings, tracer):

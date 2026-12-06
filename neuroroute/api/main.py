@@ -144,7 +144,9 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
                                           length=length), "errors": errors}, 400)
         if raw and all("request needs text, an image, or both" in str(e.get("msg", "")) for e in raw):
             return _json({**error_payload("bad_input", ErrorType.input_empty, detail), "errors": errors}, 400)
-        return _json({**error_payload("bad_request", ErrorType.bad_request, detail), "errors": errors}, 422)
+        if any(e.get("type") == "json_invalid" for e in raw):
+            detail = "the request body is not valid JSON"
+        return _json({**error_payload("bad_request", ErrorType.invalid_request, detail), "errors": errors}, 422)
 
     @app.exception_handler(InputError)
     async def _bad_input(_: Request, exc: InputError) -> JSONResponse:
@@ -159,7 +161,15 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
 
     @app.exception_handler(ValueError)
     async def _value(_: Request, exc: ValueError) -> JSONResponse:
-        return _json(error_payload("bad_request", ErrorType.bad_request, str(exc)), 400)
+        return _json(error_payload("bad_request", ErrorType.invalid_request, str(exc)), 400)
+
+    def rejected(req: RouteRequest) -> JSONResponse | None:
+        """A request the API can refuse before any work: an unknown budget preset is the caller's mistake (400),
+        not a server setup problem (it used to come back as 503 "This model isn't set up correctly")."""
+        if req.budget_preset is not None and req.budget_preset not in settings.app.budgets:
+            detail = f"unknown budget_preset {req.budget_preset!r}; use one of {sorted(settings.app.budgets)}"
+            return _json(error_payload("bad_request", ErrorType.invalid_request, detail), 400)
+        return None
 
     @app.exception_handler(Exception)
     async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
@@ -238,6 +248,8 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
 
     @app.post("/plan")
     def plan(req: RouteRequest) -> JSONResponse:
+        if (bad := rejected(req)) is not None:
+            return bad
         # With memory on, the dry run READS routing memory (never writes) to show what it would change.
         result = dry_run(req.text, req.image_b64, settings=settings, prices=router.prices, probe=router.probe,
                          budget_preset=req.budget_preset, confidence_threshold=req.confidence_threshold,
@@ -247,13 +259,17 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
 
     @app.post("/route")
     def route(req: RouteRequest) -> JSONResponse:
+        if (bad := rejected(req)) is not None:
+            return bad
         return answer(req, Mode.adaptive, lambda: router.route(req))
 
     @app.post("/baseline")
     def baseline(req: RouteRequest, mode: Mode = Query(Mode.baseline_strong)) -> JSONResponse:
         if mode in (Mode.adaptive, Mode.adaptive_memory):
-            return _json({"error": "bad_request",
-                          "detail": "mode must be baseline_strong, baseline_medium or baseline_small"}, 400)
+            return _json(error_payload("bad_request", ErrorType.invalid_request,
+                                       "mode must be baseline_strong, baseline_medium or baseline_small"), 400)
+        if (bad := rejected(req)) is not None:
+            return bad
         return answer(req, mode, lambda: router.baseline(req, mode))
 
     @app.get("/traces")
@@ -264,7 +280,8 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
     def trace(request_id: str) -> JSONResponse:
         rec = tracer.find(request_id)
         if rec is None:
-            return _json({"error": "not_found", "detail": f"no trace with request_id {request_id!r}"}, 404)
+            return _json(error_payload("not_found", ErrorType.not_found, f"no trace with request_id {request_id!r}"),
+                         404)
         return _json({"trace": rec})
 
     @app.get("/memory/stats")

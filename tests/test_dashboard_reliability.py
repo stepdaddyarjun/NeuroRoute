@@ -258,9 +258,12 @@ def _bench_page(results_dir: str) -> None:
     bench.render({"health": None, "client": None})
 
 
-def test_benchmark_view_with_no_results_says_so(tmp_path):
+def test_benchmark_view_with_no_results_says_so(tmp_path, monkeypatch):
     from streamlit.testing.v1 import AppTest
-    at = AppTest.from_function(_bench_page, args=(str(tmp_path / "results"),), default_timeout=30).run()
+
+    import dashboard.views.benchmark as bench
+    monkeypatch.setattr(bench, "RESULTS", bench.RESULTS)   # _bench_page changes it: put it back afterwards
+    at =AppTest.from_function(_bench_page, args=(str(tmp_path / "results"),), default_timeout=30).run()
     assert not at.exception
     page = _html(at)
     assert "No benchmark results found" in page and "in results/." in page
