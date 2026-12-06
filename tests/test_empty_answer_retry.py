@@ -218,8 +218,8 @@ def test_each_error_kind_has_a_plain_message(kind):
 
 def test_rate_limit_message_says_wait_about_30_seconds():
     fv = vm.error_view("rate_limited")
-    assert fv["title"] == "The free AI service is busy right now." and fv["try"] == "Try again in about 30 seconds."
-    assert vm.error_view("rate_limited", retry_after=12)["try"] == "Try again in about 12 seconds."
+    assert fv["title"] == "The free AI service is busy." and fv["try"] == "Try again in 30 s."
+    assert vm.error_view("rate_limited", retry_after=12)["try"] == "Try again in 12 s."
 
 
 def test_dashboard_to_api_errors_are_mapped():
@@ -298,7 +298,7 @@ def test_failed_baseline_and_compare_headline(failed_responses):
     h = vm.compare_headline(a, b)
     assert h["emph"] == "the fixed pipeline did not" and "ran out of space while thinking" in h["tail"]
     r429 = vm.normalize(copy.deepcopy(failed_responses["baseline_429"]))
-    assert vm.failure_view(r429)["title"] == "The free AI service is busy right now."
+    assert vm.failure_view(r429)["title"] == "The free AI service is busy."
 
 
 def test_retried_answer_gets_the_tag(failed_responses):
@@ -344,7 +344,7 @@ def test_dashboard_shows_plain_failures_and_try_again(monkeypatch, failed_respon
     assert not at.exception
     page = _html(at)
     assert "Not answered: <em>The AI model ran out of space while thinking.</em>" in page
-    assert "The free AI service is busy right now." in page and "Try again in about 30 seconds." in page
+    assert "The free AI service is busy." in page and "Try again in 30 s." in page
     assert "Technical details" in page and "HTTP 429" in page
     keys = {b.key for b in at.button}
     assert {"retry_answer", "retry_cmp_us", "retry_cmp_them"} <= keys

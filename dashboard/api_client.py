@@ -40,6 +40,7 @@ class ApiError(Exception):
 
 
 class ApiClient:
+    # route_timeout: the app sets it from /health (viewmodel.route_timeout: the API's worst case + a margin)
     def __init__(self, base_url: str | None = None, *, health_timeout: float = 2.0, route_timeout: float = 150.0):
         self.base_url = (base_url or os.environ.get("NEUROROUTE_API_URL") or DEFAULT_URL).rstrip("/")
         self.health_timeout, self.route_timeout = health_timeout, route_timeout
@@ -75,8 +76,16 @@ class ApiClient:
     def baseline(self, payload: dict[str, Any], mode: str = "baseline_strong") -> dict[str, Any]:
         return self._request("POST", "/baseline", self.route_timeout, params={"mode": mode}, json=payload)
 
-    def traces(self, limit: int = 50) -> list[dict[str, Any]]:
-        return self._request("GET", "/traces", 10.0, params={"limit": limit}).get("traces", [])
+    def plan(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """The dry run (no model call): used for the "Routing… calling the strong model" line while waiting."""
+        return self._request("POST", "/plan", 10.0, json=payload)
+
+    def traces(self, limit: int = 50, ids: list[str] | None = None) -> list[dict[str, Any]]:
+        """ids (public demo): only these requests (a visitor sees only their own)."""
+        params: dict[str, Any] = {"limit": limit}
+        if ids is not None:
+            params["ids"] = ",".join(ids[-200:])
+        return self._request("GET", "/traces", 10.0, params=params).get("traces", [])
 
     def trace(self, request_id: str) -> dict[str, Any]:
         """One recorded trace (raises ApiError kind=http, status 404, if there is none)."""

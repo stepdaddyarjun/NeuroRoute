@@ -11,6 +11,8 @@ Design rules:
 - Session 2: a 6th role AUDIO (AUDIO_PROVIDER / AUDIO_MODEL, speech-to-text, no reasoning effort, no backup). It is
   OPTIONAL: text and image requests never need it. An audio request without it fails with audio_not_configured
   (in mock mode too: setting AUDIO_* is how voice input is switched on).
+- Session 3: NEUROROUTE_PUBLIC_DEMO=true turns on the public-link protection (global per-minute / per-day request
+  limits, smaller input caps, admin endpoints off). Locally it stays false and nothing changes.
 """
 from __future__ import annotations
 
@@ -278,6 +280,17 @@ class AppSettings(_Strict):
     confidence: ConfidenceSettings
 
 
+class PublicDemoSettings(_Strict):
+    """Session 3: protection for the public demo link. Only used when enabled (NEUROROUTE_PUBLIC_DEMO=true)."""
+    enabled: bool = False
+    max_requests_per_minute: int = Field(default=6, ge=1)    # DEMO_MAX_REQUESTS_PER_MINUTE (model-calling requests)
+    max_requests_per_day: int = Field(default=300, ge=1)     # DEMO_MAX_REQUESTS_PER_DAY (UTC day)
+    max_text_chars: int = 2000
+    max_image_mb: float = 3
+    max_audio_mb: float = 5
+    max_audio_seconds: float = 60
+
+
 # ---------------------------------------------------------------- top-level
 
 class Settings(_Strict):
@@ -288,6 +301,7 @@ class Settings(_Strict):
     default_budget_preset: str
     pricing_path: Path
     fallback_enabled: bool = True     # NEUROROUTE_FALLBACK; the benchmark always runs with it OFF
+    public_demo: PublicDemoSettings = PublicDemoSettings()
 
     def fallback_problems(self, role: ModelRole) -> list[str]:
         """Why the role's backup cannot be used (empty list = usable, or no backup configured)."""
@@ -358,6 +372,34 @@ class Settings(_Strict):
 
     def label_for(self, role: ModelRole) -> str:
         return self.roles[role].label
+
+
+def worst_case_request_s(settings: Settings) -> float:
+    """The longest one /route or /baseline request can take, from the config (Session 3: the dashboard's HTTP
+    timeout must be longer than this, or a slow-but-working request would look like a failure).
+
+    One provider request, worst case: every attempt waits the longest queue slot and hits the timeout, with the
+    longest backoff between attempts. One model CALL can be 2 such requests (empty-answer retry) plus 1 on the
+    backup (fallback). No new call starts after the budget's latency deadline, so a request is at most: the
+    transcription + the largest deadline + one call that started just before it (escalation included)."""
+    a = settings.app.adapter
+    one_request = (a.max_retries + 1) * (a.max_queue_wait_s + a.timeout_s) + a.max_retries * a.backoff_max_s
+    one_call = 3 * one_request
+    deadline_s = max(b.latency_deadline_ms for b in settings.app.budgets.values()) / 1000
+    return round(one_request + deadline_s + one_call, 1)
+
+
+def _int_env(get, name: str, default: int) -> int:
+    raw = get(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ConfigError(f"{name} must be a whole number, got {raw!r}") from None
+    if value <= 0:
+        raise ConfigError(f"{name} must be > 0")
+    return value
 
 
 def _truthy(value: str | None) -> bool:
@@ -433,6 +475,10 @@ def load_settings(env: Mapping[str, str] | None = None, *,
         raise ConfigError(f"NEUROROUTE_BUDGET_PRESET={preset!r} is not one of {sorted(app.budgets)}")
 
     fallback_raw = get("NEUROROUTE_FALLBACK")
+    public = PublicDemoSettings(enabled=_truthy(get("NEUROROUTE_PUBLIC_DEMO")),
+                                max_requests_per_minute=_int_env(get, "DEMO_MAX_REQUESTS_PER_MINUTE", 6),
+                                max_requests_per_day=_int_env(get, "DEMO_MAX_REQUESTS_PER_DAY", 300))
     return Settings(mock=_truthy(get("NEUROROUTE_MOCK")), roles=roles, providers=providers, app=app,
                     default_budget_preset=preset, pricing_path=pricing_path,
-                    fallback_enabled=True if fallback_raw is None else _truthy(fallback_raw))
+                    fallback_enabled=True if fallback_raw is None else _truthy(fallback_raw),
+                    public_demo=public)

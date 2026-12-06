@@ -18,6 +18,8 @@
 - Session 2: transcribe() sends a recording to the OpenAI-compatible /audio/transcriptions endpoint (Groq Whisper),
   with the SAME timeout, 429/5xx retries + Retry-After, shared per-provider throttle (so it queues with Groq chat
   calls) and redaction. The audio bytes are sent and then forgotten: never logged, never returned.
+- Session 3: when the provider sends x-ratelimit-remaining-requests (Groq: requests left today), it is recorded on
+  the provider's throttle for the dashboard's status strip. Only that number is kept; no other header.
 """
 from __future__ import annotations
 
@@ -58,6 +60,23 @@ def _retry_after_seconds(exc: Exception) -> float | None:
     try:
         when = email.utils.parsedate_to_datetime(raw)
         return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
+REMAINING_REQUESTS_HEADER = "x-ratelimit-remaining-requests"
+
+
+def remaining_requests(headers: Any) -> int | None:
+    """Groq's x-ratelimit-remaining-requests (requests left in the current day), or None."""
+    if not headers:
+        return None
+    try:
+        raw = headers.get(REMAINING_REQUESTS_HEADER)
+    except AttributeError:
+        return None
+    try:
+        return max(0, int(float(raw))) if raw is not None else None
     except (TypeError, ValueError):
         return None
 
@@ -229,6 +248,7 @@ class OpenAICompatAdapter:
                 self.throttle.wait(self.settings.max_queue_wait_s)
                 return call(), attempts, None
             except Exception as exc:  # noqa: BLE001 - every failure becomes a recorded error result
+                self._note_headers(getattr(getattr(exc, "response", None), "headers", None))
                 retry_after = exc.wait_s if isinstance(exc, ThrottleWaitTooLong) else _retry_after_seconds(exc)
                 code = _status_code(exc)
                 label = f"HTTP {code}" if code else type(exc).__name__
@@ -249,10 +269,29 @@ class OpenAICompatAdapter:
                 return None, attempts, {"error": message, "error_type": kind.value,
                                         "retry_after_s": round(retry_after, 1) if retry_after is not None else None}
 
+    def _note_headers(self, headers: Any) -> None:
+        left = remaining_requests(headers)
+        if left is not None:
+            self.throttle.note_requests_left(left)
+
+    def _chat_call(self, kwargs: dict[str, Any]) -> Callable[[], Any]:
+        """The SDK call. With the real SDK the raw response is read so the rate-limit header can be recorded;
+        test clients without with_raw_response get the plain call."""
+        completions = self.client.chat.completions
+        raw_api = getattr(completions, "with_raw_response", None)
+        if raw_api is None or not hasattr(raw_api, "create"):
+            return lambda: completions.create(**kwargs)
+
+        def call() -> Any:
+            raw = raw_api.create(**kwargs)
+            self._note_headers(getattr(raw, "headers", None))
+            return raw.parse()
+        return call
+
     def _request(self, kwargs: dict[str, Any], effort: str | None) -> LLMCallResult:
         """One request, with the 429/5xx retries."""
         start = self._clock()
-        resp, attempts, err = self._send(lambda: self.client.chat.completions.create(**kwargs))
+        resp, attempts, err = self._send(self._chat_call(kwargs))
         if err is not None:
             return self._result(CallStatus.error, start, attempts, effort, **err)
         try:

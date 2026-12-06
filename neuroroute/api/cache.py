@@ -9,7 +9,7 @@ Rules (simple words):
   different question.
 - Only SUCCESSFUL answers are stored: an answer exists, nothing failed to answer, not abstained, not low confidence,
   and the trace's mock flag matches the server's mode (a mock result is never served in real mode).
-- Entries live 1 hour; at most ~200 are kept (the oldest is dropped first).
+- Entries live 1 hour; at most 200 are kept (the least recently USED is dropped first: a hit counts as a use).
 - A hit is free: 0 model calls, $0. The ORIGINAL run's metrics travel with it, clearly labelled as the original's.
 - The benchmark never uses this cache (it calls the router directly, and asserts the cache is off).
 """
@@ -95,6 +95,7 @@ class AnswerCache:
                 self.misses += 1
                 return None
             self.hits += 1
+            self._items.move_to_end(key)       # LRU: a question asked again stays in the cache longest
             return entry.trace, now - entry.stored_at
 
     def put(self, key: str, trace: Trace) -> None:

@@ -21,6 +21,13 @@ Session 2, audio: "audio_b64" (+ "audio_format") on /route and /baseline. A bad 
 recording -> 400 audio_invalid / audio_too_large / audio_too_long, before any call. Voice input not configured ->
 503 audio_not_configured. /plan with audio -> 400 plan_needs_text (a dry run makes no call, so it cannot transcribe).
 
+Session 3, public demo (only when NEUROROUTE_PUBLIC_DEMO=true; locally nothing changes):
+- one global count for all visitors: DEMO_MAX_REQUESTS_PER_MINUTE (6) / DEMO_MAX_REQUESTS_PER_DAY (300) model-calling
+  requests (/route, /baseline; a cache hit is free) -> 429 demo_busy (with retry_after_s) / demo_daily_limit;
+- smaller input caps (text 2000 characters, image 3 MB, audio 60 s / 5 MB);
+- /memory/reset -> 403 demo_admin_off; /traces lists only the request ids the dashboard asks for (?ids=a,b).
+/health also reports worst_case_request_s (the dashboard's HTTP timeout is set above it).
+
 Start (PowerShell, repo root):
   .\\.venv\\Scripts\\python.exe -m uvicorn neuroroute.api.main:app --port 8000
 """
@@ -40,7 +47,8 @@ from fastapi.responses import JSONResponse
 from neuroroute.adapters.factory import provider_status
 from neuroroute.analysis.analyzer import InputError
 from neuroroute.api.cache import AnswerCache, cache_key, cacheable, cached_trace
-from neuroroute.core.config import ConfigError, Settings, load_settings
+from neuroroute.api.demo_limits import DemoLimiter, apply_public_caps
+from neuroroute.core.config import ConfigError, Settings, load_settings, worst_case_request_s
 from neuroroute.core.errors import ErrorType, NoteType, age_text, error_info, note
 from neuroroute.core.redact import install_log_redaction, redact, redact_obj
 from neuroroute.core.config import OPTIONAL_ROLES
@@ -125,15 +133,21 @@ def zero_metrics(latency_ms: float) -> dict[str, Any]:
 
 def create_app(settings: Settings | None = None, *, router: NeuroRouter | None = None,
                trace_logger: TraceLogger | None = None, cache: AnswerCache | None = None,
-               use_cache: bool = True) -> FastAPI:
+               use_cache: bool = True, limiter: DemoLimiter | None = None) -> FastAPI:
     install_log_redaction()
     settings = settings or load_settings()
+    public = settings.public_demo.enabled
+    if public:                   # Session 3: smaller input caps on the public link (before the router is built)
+        settings = apply_public_caps(settings)
     tracer = trace_logger or TraceLogger()
     router = router or NeuroRouter(settings, trace_logger=tracer)
     answer_cache = (cache or AnswerCache()) if use_cache else None
+    demo = (limiter or DemoLimiter(settings.public_demo.max_requests_per_minute,
+                                   settings.public_demo.max_requests_per_day)) if public else None
     app = FastAPI(title="NeuroRoute", version="0.4.0",
                   description="Adaptive inference router: per-request model/tool graphs with budgets and traces.")
     app.state.cache = answer_cache
+    app.state.demo_limiter = demo
     max_chars = settings.app.analyzer.max_text_chars
 
     @app.exception_handler(RequestValidationError)
@@ -176,6 +190,10 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
         if req.budget_preset is not None and req.budget_preset not in settings.app.budgets:
             detail = f"unknown budget_preset {req.budget_preset!r}; use one of {sorted(settings.app.budgets)}"
             return _json(error_payload("bad_request", ErrorType.invalid_request, detail), 400)
+        if public and len(req.text) > max_chars:      # public cap (2000): refused before any work or count
+            return _json(error_payload("bad_input", ErrorType.input_too_long,
+                                       f"text is {len(req.text)} characters; the public demo limit is {max_chars}",
+                                       limit=max_chars, length=len(req.text)), 400)
         return None
 
     @app.exception_handler(Exception)
@@ -214,7 +232,21 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
                     "notes": [n.model_dump() for n in trace.notes],
                 })
                 return _json(body)
-        trace = run()
+        if demo is not None:      # public demo: one global count; a cache hit (above) never gets here
+            refused = demo.try_acquire()
+            if refused is not None:
+                kind, wait = refused
+                detail = (f"demo limit: {settings.public_demo.max_requests_per_minute} model-calling requests per "
+                          "minute" if kind == ErrorType.demo_busy else
+                          f"demo limit: {settings.public_demo.max_requests_per_day} requests per day")
+                return _json(error_payload("demo_limit", kind, detail, retry_after_s=wait,
+                                           limit=settings.public_demo.max_requests_per_day), 429)
+        try:
+            trace = run()
+        except (InputError, ConfigError, ValueError):
+            if demo is not None:
+                demo.refund()     # refused before any model call: it does not count
+            raise
         if key is not None and cacheable(trace, settings):
             answer_cache.put(key, trace)
         return _json(route_response(trace))
@@ -249,6 +281,10 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
                           for r in ModelRole if settings.roles[r].fallback_provider or settings.roles[r].fallback_model},
             "cache": {"enabled": answer_cache is not None, "entries": len(answer_cache) if answer_cache else 0,
                       "ttl_s": answer_cache.ttl_s if answer_cache else None},
+            # Session 3: the longest one request can take (the dashboard's HTTP timeout is set above it)
+            "worst_case_request_s": worst_case_request_s(settings),
+            "public_demo": {"enabled": public, "max_text_chars": max_chars,
+                            **(demo.stats() if demo is not None else {})},
             "escalation_enabled": settings.app.escalation.enabled,
             "memory_enabled": settings.app.memory.enabled,
             "retrieval": {"documents": router.retriever.doc_count, "chunks": len(router.retriever.chunks),
@@ -289,8 +325,17 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
         return answer(req, mode, lambda: router.baseline(req, mode))
 
     @app.get("/traces")
-    def traces(limit: int = Query(20, ge=1, le=200)) -> JSONResponse:
-        return _json({"traces": tracer.recent(limit)})
+    def traces(limit: int = Query(20, ge=1, le=200), ids: str | None = Query(None, max_length=8000)) -> JSONResponse:
+        """ids=a,b: only those requests. Public demo: ONLY the ids asked for (a visitor sees their own requests)."""
+        wanted = {i for i in (ids or "").split(",") if i.strip()} if ids is not None else None
+        if public and wanted is None:
+            wanted = set()
+        if wanted is None:
+            return _json({"traces": tracer.recent(limit)})
+        if not wanted:
+            return _json({"traces": []})
+        found = [rec for rec in tracer.recent(1000) if rec.get("request_id") in wanted]
+        return _json({"traces": found[:limit]})
 
     @app.get("/traces/{request_id}")
     def trace(request_id: str) -> JSONResponse:
@@ -308,6 +353,9 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
 
     @app.post("/memory/reset")
     def memory_reset(confirm: bool = Query(False)) -> JSONResponse:
+        if public:        # an admin action: never from the public link
+            return _json(error_payload("forbidden", ErrorType.demo_admin_off,
+                                       "/memory/reset is turned off when NEUROROUTE_PUBLIC_DEMO=true"), 403)
         if not confirm:
             return _json({"error": "bad_request",
                           "detail": "this deletes every routing-memory record; call again with ?confirm=true"}, 400)

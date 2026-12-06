@@ -83,6 +83,39 @@ def _summary(text: str | None, limit: int = 200) -> str:
 Component = Callable[[PlanNode, InputAnalysis, dict[str, "NodeOutput"]], "NodeOutput"]
 
 
+class BudgetGuard:
+    """Asked by an adapter right BEFORE it sends an extra request (never after):
+
+    - guard(first, max_tokens): the empty-answer retry. The first request is not charged yet, so: can the budget pay
+      for the first request (what it really used) PLUS one more with the same prompt and up to max_tokens of output?
+    - guard.fallback(first, backup_model, input_tokens, max_tokens) (Session 3): the main provider failed (busy /
+      down); can the budget pay for what the failed side used PLUS one request to the backup model, priced at the
+      BACKUP's reference price? input_tokens is an estimate when the failed side reported none.
+
+    None = yes; otherwise the reasons (the extra request is then NOT sent)."""
+
+    def __init__(self, budget: BudgetManager) -> None:
+        self.budget = budget
+
+    def __call__(self, first: LLMCallResult, max_tokens: int) -> str | None:
+        prices = self.budget.prices
+        spent = prices.reference_cost(first.model, first.input_tokens, first.output_tokens)[0]
+        retry = prices.reference_cost(first.model, first.input_tokens, max_tokens)[0]
+        afford = self.budget.can_afford(PlanEstimate(
+            model_calls=first.requests + 1, input_tokens=2 * first.input_tokens,
+            output_tokens=first.output_tokens + max_tokens, cost_usd=spent + retry))
+        return None if afford.ok else "; ".join(afford.reasons)
+
+    def fallback(self, first: LLMCallResult, backup_model: str, input_tokens: int, max_tokens: int) -> str | None:
+        prices = self.budget.prices
+        spent = prices.reference_cost(first.model, first.input_tokens, first.output_tokens)[0]
+        backup = prices.reference_cost(backup_model, input_tokens, max_tokens)[0]
+        afford = self.budget.can_afford(PlanEstimate(
+            model_calls=first.requests + 1, input_tokens=first.input_tokens + input_tokens,
+            output_tokens=first.output_tokens + max_tokens, cost_usd=spent + backup))
+        return None if afford.ok else "; ".join(afford.reasons)
+
+
 class Executor:
     def __init__(self, settings: Settings, prices: PriceTable,
                  adapter_factory: AdapterFactory = create_adapter,
@@ -190,17 +223,8 @@ class Executor:
 
     @staticmethod
     def _retry_guard(budget: BudgetManager) -> RetryGuard:
-        """Budget check for the adapter's empty-answer retry. The first request is not charged yet, so ask:
-        can the budget pay for the first request (what it really used) PLUS one more request with the same prompt
-        and up to max_tokens of output? None = yes; otherwise the reasons (the retry is then not sent)."""
-        def guard(first: LLMCallResult, max_tokens: int) -> str | None:
-            spent = budget.prices.reference_cost(first.model, first.input_tokens, first.output_tokens)[0]
-            retry = budget.prices.reference_cost(first.model, first.input_tokens, max_tokens)[0]
-            afford = budget.can_afford(PlanEstimate(
-                model_calls=first.requests + 1, input_tokens=2 * first.input_tokens,
-                output_tokens=first.output_tokens + max_tokens, cost_usd=spent + retry))
-            return None if afford.ok else "; ".join(afford.reasons)
-        return guard
+        """Budget check for the adapter's empty-answer retry AND (Session 3) for a provider fallback."""
+        return BudgetGuard(budget)
 
     def _run_model(self, node: PlanNode, analysis: InputAnalysis, outputs: dict[str, NodeOutput],
                    budget: BudgetManager, plan: ExecutionPlan | None = None) -> tuple[NodeResult, NodeOutput]:

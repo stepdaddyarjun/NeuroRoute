@@ -1,6 +1,9 @@
 """VIEW 3 - TRACES. The latest 50 recorded requests (GET /traces?limit=50), newest first, with a search box.
 Opening one shows the same chapters as the Route view (render_result, without the live compare chapter),
-so a recorded run can be shown even when the model provider is rate-limited."""
+so a recorded run can be shown even when the model provider is rate-limited.
+
+Session 3, public demo: only THIS browser session's requests are listed (their request ids are kept in session
+state by the Route view; the API also returns only the ids asked for), with a note saying so."""
 from __future__ import annotations
 
 from typing import Any
@@ -13,6 +16,7 @@ from dashboard.components import ui
 from dashboard.views import route
 
 LIMIT = 50
+PRIVATE_NOTE = "Only your own requests are shown. The server forgets everything when it restarts."
 
 
 def _num(v: float | None, d: int = 2, missing: str = "none") -> str:
@@ -61,8 +65,15 @@ def render(ctx: dict[str, Any]) -> None:
                 'then reload this page.</p>')
         ui.mono_block(START_COMMAND)
         return
+    public = vm.demo_view(ctx.get("health"))["public"]
     try:
-        traces = ctx["client"].traces(LIMIT)
+        if public:
+            traces = ctx["client"].traces(LIMIT, ids=list(ss.get("my_ids") or []))
+        else:
+            traces = ctx["client"].traces(LIMIT)
+        if public:           # never trust the list alone: keep only this session's ids
+            mine = set(ss.get("my_ids") or [])
+            traces = [t for t in traces if t.get("request_id") in mine]
     except ApiError as exc:
         ui.section(1, "Traces", {"lead": "", "emph": "Could not load", "tail": " the traces."}, first=True)
         ui.failure_card(vm.api_error_view(exc.as_dict()) or vm.error_view("unknown"), retry_key="retry_traces",
@@ -71,9 +82,13 @@ def render(ctx: dict[str, Any]) -> None:
     if not traces:
         ui.section(1, "Traces", {"lead": "", "emph": "No requests", "tail": " recorded yet."}, first=True)
         st.html('<p class="nr-body">Route something on the Route view and it appears here.</p>')
+        if public:
+            st.html(f'<div class="nr-caption">{ui.esc(PRIVATE_NOTE)}</div>')
         return
 
     ui.section(None, "Traces", {"lead": f"The last {len(traces)} ", "emph": "recorded requests", "tail": ""}, first=True)
+    if public:
+        st.html(f'<div class="nr-caption">{ui.esc(PRIVATE_NOTE)}</div>')
     with st.container(key="nr_tracesearch"):
         st.text_input("Search", key="trace_q", placeholder="Search request text, id, mode or model…")
     rows = vm.trace_rows(traces, ss.get("trace_q") or "")

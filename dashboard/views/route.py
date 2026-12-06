@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import base64
+import hmac
 import json
+import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +26,34 @@ AUDIO_MAX_BYTES = 5_000_000
 AUDIO_MIME = {"audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav", "audio/mpeg": "mp3",
               "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/ogg": "ogg", "audio/webm": "webm",
               "audio/flac": "flac", "video/mp4": "mp4", "video/webm": "webm"}
+
+
+# Session 3, public demo: the per-visitor soft cap and the optional access code live in the DASHBOARD's environment
+# (the access code is never sent to the API or shown).
+DASHBOARD_ENV = ("DEMO_SESSION_LIMIT", "DEMO_ACCESS_CODE")
+
+
+def dashboard_env(name: str) -> str | None:
+    """One of DASHBOARD_ENV: the process environment first (the host), else the repo's .env. Only these names are
+    read from .env (never the API keys); NEUROROUTE_SKIP_DOTENV=1 skips .env."""
+    assert name in DASHBOARD_ENV
+    value = os.environ.get(name)
+    if value is None and os.environ.get("NEUROROUTE_SKIP_DOTENV", "").strip().lower() not in ("1", "true", "yes"):
+        from dotenv import dotenv_values
+        path = ROOT / ".env"
+        value = dotenv_values(path).get(name) if path.is_file() else None
+    return value
+
+
+def session_limit() -> int:
+    try:
+        return max(1, int(dashboard_env("DEMO_SESSION_LIMIT") or vm.DEFAULT_SESSION_LIMIT))
+    except ValueError:
+        return vm.DEFAULT_SESSION_LIMIT
+
+
+def access_code() -> str:
+    return (dashboard_env("DEMO_ACCESS_CODE") or "").strip()
 
 
 # ---------------------------------------------------------------- demo scenarios (read from the P4 script)
@@ -64,7 +95,34 @@ def _init_state(health: dict | None) -> None:
     ss.setdefault("needs_image", False)
     ss.setdefault("pending_baseline", False)
     ss.setdefault("use_memory", bool((health or {}).get("memory_enabled", True)))   # P12 toggle, default on
+    # Session 3: public demo. The API says whether this is the public link; the visitor's own request ids (for the
+    # Traces view) and the times of their routed requests (the soft cap) are kept for this browser session only.
+    ss.public_demo = vm.demo_view(health)["public"]
+    ss.setdefault("my_ids", [])
+    ss.setdefault("demo_times", [])
+    ss.setdefault("demo_unlocked", False)
 
+
+def _session_ok(need: int) -> bool:
+    """Public demo only: may this visitor send `need` more model-calling requests (Compare = 2)? If not, the
+    session_limit card is shown and nothing is sent. Counted at click time."""
+    ss = _ss()
+    if not ss.get("public_demo"):
+        return True
+    now = time.time()
+    view = vm.session_limit_view(ss.get("demo_times") or [], now=now, limit=session_limit(), need=need)
+    if view is not None:
+        ss.error = {"kind": "session_limit", "message": view["raw"], "status": None, "info": None, "view": view}
+        return False
+    ss.demo_times = [*(ss.get("demo_times") or []), *([now] * need)]
+    return True
+
+
+def _remember(result: dict | None) -> None:
+    """Keep this browser session's request ids: in the public demo, Traces shows only these."""
+    rid = (result or {}).get("request_id")
+    if rid and rid not in _ss().my_ids:
+        _ss().my_ids.append(rid)
 
 def _pick_scenario(sc: dict[str, Any], default_preset: str) -> None:
     ss = _ss()
@@ -137,6 +195,8 @@ def _submit(compare: bool, health: dict | None) -> None:
     if ss.needs_image and not ss.image:
         ss.hint = "This scenario asks about an image: attach one with [ + IMAGE ] or pick the scenario again."
         return
+    if not _session_ok(2 if compare else 1):
+        return
     payload: dict[str, Any] = {"text": text, "budget_preset": ss.preset, "use_memory": bool(ss.use_memory)}
     if ss.image:
         payload["image_b64"] = base64.b64encode(ss.image["bytes"]).decode("ascii")
@@ -152,6 +212,8 @@ def _submit(compare: bool, health: dict | None) -> None:
 def _retry() -> None:
     ss = _ss()
     if ss.get("last_pending"):
+        if not _session_ok(2 if ss.last_pending.get("compare") else 1):
+            return
         ss.pending = ss.last_pending
         ss.error = None
 
@@ -162,6 +224,8 @@ def _retry_route_only(no_cache: bool = False) -> None:
     last = ss.get("last_pending")
     if not last:
         return
+    if not _session_ok(1):
+        return
     payload = dict(last["payload"])
     if no_cache:
         payload["no_cache"] = True
@@ -170,6 +234,8 @@ def _retry_route_only(no_cache: bool = False) -> None:
 
 
 def _run_fresh_baseline() -> None:
+    if not _session_ok(1):
+        return
     _ss().pending_baseline = "fresh"
     _ss().baseline_error = None
 
@@ -181,6 +247,8 @@ def _busy() -> bool:
 
 
 def _ask_baseline() -> None:
+    if not _session_ok(1):
+        return
     _ss().pending_baseline = True
     _ss().baseline_error = None
 
@@ -263,6 +331,10 @@ def _input_area(health: dict) -> None:
                   disabled=_busy())
         st.button("Route →", key="go_route", type="primary", on_click=_submit, args=(False, health),
                   disabled=_busy())
+    if ss.get("public_demo"):
+        limit = vm.demo_view(health)["max_text_chars"] or 2000
+        st.html(f'<div class="nr-caption">PUBLIC DEMO · QUESTIONS UP TO {limit:,} CHARACTERS · IMAGES UP TO 3 MB · '
+                f'AUDIO UP TO 60 S / 5 MB · {session_limit()} QUESTIONS PER VISITOR PER 10 MIN</div>')
     if ss.hint:
         ui.hint(ss.hint)
     default_preset = health.get("default_budget_preset", "normal")
@@ -280,9 +352,10 @@ def _run_pending(client: Any) -> None:
     ss.pending = None
     ss.last_pending = pend
     slot = st.empty()
-    slot.html(ui.routing_line("Routing"))
+    slot.html(ui.routing_line(_stage(client, pend)))
     try:
         res = vm.normalize(client.route(pend["payload"]))
+        _remember(res)
         res["input_text"] = pend["text"]
         ss.result, ss.result_req = res, pend
         if not pend.get("keep_baseline"):
@@ -293,6 +366,20 @@ def _run_pending(client: Any) -> None:
     finally:
         slot.empty()
     st.rerun()       # draw the page again with the buttons enabled (they were disabled while this ran)
+
+
+def _stage(client: Any, pend: dict) -> str:
+    """'Routing… calling the strong model', from the /plan dry run (no model call). Any problem -> 'Routing'."""
+    payload = pend["payload"]
+    if payload.get("audio_b64"):
+        return vm.stage_text(None, has_audio=True)
+    plan = getattr(client, "plan", None)
+    if plan is None:
+        return "Routing"
+    try:
+        return vm.stage_text(plan({k: v for k, v in payload.items() if k != "no_cache"}))
+    except ApiError:
+        return "Routing"
 
 
 def _status_strip(health: dict | None) -> None:
@@ -507,6 +594,7 @@ def _compare_section(res: dict, client: Any) -> None:
             if fresh:
                 payload["no_cache"] = True
             ss.baseline = vm.normalize(client.baseline(payload, "baseline_strong"))
+            _remember(ss.baseline)
             ss.baseline_error = None
         except ApiError as exc:
             ss.baseline, ss.baseline_error = None, exc.as_dict()
@@ -532,7 +620,9 @@ def _compare_section(res: dict, client: Any) -> None:
                     f'style="width:{r["b_frac"] * 100:.1f}%;animation-delay:{i * 70 + 40}ms"></i></div>'
                     f'<span class="num">{ui.esc(r["b_text"])}</span></div></div>'
                     f'<span class="{cls}">{ui.esc(r["delta"])}</span></div>')
-    st.html(f'<div class="nr-vs">{_contender(res, True)}{_contender(base, False)}</div>'
+    fair = vm.like_for_like_note(res, base)       # a backup model answered a side: say so above the numbers
+    st.html((f'<div class="nr-notice">{ui.esc(fair)}</div>' if fair else "")
+            + f'<div class="nr-vs">{_contender(res, True)}{_contender(base, False)}</div>'
             f'<div class="nr-cmp">{"".join(rows)}</div>'
             '<div class="nr-caption">Fixed pipeline = always retrieve → strong model, default budget. '
             'Green = NeuroRoute lower; outlined = same or higher. Cost = estimated cost at reference prices.</div>')
@@ -610,6 +700,29 @@ def render_result(res: dict, models: dict, req: dict | None = None, client: Any 
     _details_section(res)
 
 
+# ---------------------------------------------------------------- access code (optional, Session 3)
+
+def _unlock() -> None:
+    ss = _ss()
+    typed = (ss.get("access_code_input") or "").strip()
+    if typed and hmac.compare_digest(typed.encode(), access_code().encode()):
+        ss.demo_unlocked, ss.hint = True, None
+    else:
+        ss.hint = "That access code isn't right. The Benchmark and Traces pages work without one."
+    ss.access_code_input = ""
+
+
+def _access_gate() -> None:
+    """DEMO_ACCESS_CODE is set: ask for it once per browser session before routing. Benchmark stays open."""
+    st.html('<div style="margin-top:22px"></div><p class="nr-body">This demo asks for an access code before it '
+            'routes questions. The Benchmark page is open to everyone.</p>')
+    with st.container(key="nr_access", horizontal=True, vertical_alignment="bottom", gap="small"):
+        st.text_input("Access code", key="access_code_input", type="password")
+        st.button("Unlock", key="unlock", type="primary", on_click=_unlock)
+    if _ss().hint:
+        ui.hint(_ss().hint)
+
+
 # ---------------------------------------------------------------- page
 
 def render(ctx: dict[str, Any]) -> None:
@@ -621,7 +734,9 @@ def render(ctx: dict[str, Any]) -> None:
     if health is None:
         _offline(ctx.get("health_error") or "")
     _status_strip(health)
-    if health is not None:
+    if health is not None and access_code() and not ss.demo_unlocked:
+        _access_gate()
+    elif health is not None:
         st.html('<div style="margin-top:22px"></div>')
         _input_area(health)
         _run_pending(client)

@@ -153,7 +153,7 @@ class EffortAttempt(Strict):
 class ErrorInfo(Strict):
     """A failure explained for people (reliability session). Built from neuroroute/core/errors.py."""
     type: str                           # an ErrorType value, e.g. "rate_limited"
-    title: str                          # "The free AI service is busy right now."
+    title: str                          # "The free AI service is busy."
     explanation: str                    # one plain sentence
     what_to_try: str
     retry_after_s: float | None = None  # seconds, when the provider told us

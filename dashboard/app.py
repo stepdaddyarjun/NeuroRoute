@@ -48,6 +48,8 @@ try:
     health = client.health()
 except api_client.ApiError as exc:
     health_error = exc.message
+if health is not None:      # Session 3: wait longer than the API's worst case (retries, backup, escalation)
+    client.route_timeout = vm.route_timeout(health)
 
 ctx = {"client": client, "health": health, "health_error": health_error, "models": vm.role_models(health)}
 

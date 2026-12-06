@@ -144,14 +144,14 @@ ERROR_TEXT: dict[str, dict[str, str]] = {
         "try": "Ask a more specific question, or click Try again.",
         "short": "ran out of space while thinking"},
     "rate_limited": {
-        "title": "The free AI service is busy right now.",
+        "title": "The free AI service is busy.",
         "explain": "Too many questions in a short time.",
-        "try": "Try again in about {n} seconds.",
+        "try": "Try again in {n} s.",
         "short": "service busy"},
     "quota_exhausted": {
         "title": "Today's free usage limit has been reached.",
-        "explain": "The free AI plan only allows a set number of questions per day.",
-        "try": "Please watch the demo video, or try again later.",
+        "explain": "The free AI plan allows a set number of questions per day.",
+        "try": "The Benchmark and Traces pages still work, and the demo video shows everything. Try again later.",
         "short": "daily limit reached"},
     "timeout": {
         "title": "The AI took too long to answer.",
@@ -271,6 +271,27 @@ ERROR_TEXT: dict[str, dict[str, str]] = {
         "explain": "Audio is transcribed when you Route.",
         "try": "Click Route, or type the question to preview its plan.",
         "short": "needs text"},
+    # Session 3: public demo protection
+    "demo_busy": {
+        "title": "A few people are using the demo right now.",
+        "explain": "To stay inside the free AI limits, the demo answers a few questions per minute.",
+        "try": "Try again in {n} s.",
+        "short": "demo busy"},
+    "demo_daily_limit": {
+        "title": "Today's demo limit has been reached.",
+        "explain": "This free demo answers up to 300 questions a day to stay free.",
+        "try": "The Benchmark and Traces pages still work, and the demo video shows the full flow.",
+        "short": "demo daily limit"},
+    "demo_admin_off": {
+        "title": "This action is turned off in the public demo.",
+        "explain": "It would change the demo for every visitor.",
+        "try": "Run NeuroRoute on your own computer to use it.",
+        "short": "turned off in the demo"},
+    "session_limit": {          # dashboard only: the per-visitor soft cap (DEMO_SESSION_LIMIT)
+        "title": "You've reached this visitor's question limit for now.",
+        "explain": "To keep this free demo fair for everyone, each visitor gets {limit} questions per 10 minutes.",
+        "try": "Try again in {m} min.",
+        "short": "visitor limit"},
     "unknown": {
         "title": "Something unexpected went wrong.",
         "explain": "The details are below.",
@@ -312,15 +333,18 @@ def _kind(kind: str | None) -> str:
 
 
 def error_view(kind: str | None, raw: str | None = None, *, retried: bool = False,
-               retry_after: float | None = None) -> dict[str, Any]:
+               retry_after: float | None = None, **fmt: Any) -> dict[str, Any]:
     """{kind, title, explain, try, short, raw, retry_after}: what the UI shows for one failure.
     retried=False: an empty answer that was NOT retried (the effort was already the lowest), so the text does not
-    claim a retry. retry_after: seconds the provider asked us to wait (the Try again button counts down)."""
+    claim a retry. retry_after: seconds the provider asked us to wait (the Try again button counts down).
+    fmt: values for other placeholders (session_limit: limit, m)."""
     k = _kind(kind)
     t = dict(ERROR_TEXT[k])
     if k == "empty_after_reasoning" and not retried:
         t["explain"] = "It used its whole word limit planning the answer and didn't get to write it."
-    t["try"] = t["try"].format(n=round(retry_after) if retry_after else DEFAULT_WAIT_S)
+    values = {"n": round(retry_after) if retry_after else DEFAULT_WAIT_S, "limit": 15, "m": 10, **fmt}
+    t["explain"] = t["explain"].format(**values)
+    t["try"] = t["try"].format(**values)
     return {"kind": k, **t, "raw": (raw or "").strip(), "retry_after": retry_after}
 
 
@@ -338,6 +362,8 @@ def api_error_view(err: dict[str, Any] | None) -> dict[str, Any] | None:
     """A dashboard -> API failure ({"kind": offline|timeout|http, "message", "info"?}) in plain words."""
     if not err:
         return None
+    if err.get("view"):          # already in plain words (e.g. the per-visitor cap, built in the dashboard)
+        return err["view"]
     msg = err.get("message") or ""
     if err.get("kind") == "offline":
         return error_view("api_unreachable", msg)
@@ -2032,11 +2058,100 @@ def status_strip(health: dict[str, Any] | None, recent_error: dict[str, Any] | N
         elif not p.get("key_set"):
             value, tone = "not configured", "bad"
         elif (p.get("blocked_for_s") or 0) > 0 or (ago is not None and ago < 300):
-            value = f"busy (rate limited {ago:.0f} s ago)" if ago is not None else "busy"
+            value = f"busy {ago:.0f} s ago" if ago is not None else "busy"
             tone = "warn"
         else:
             value, tone = "OK", "ok"
         items.append({"label": label, "value": value, "tone": tone})
     if busy_kind in ("rate_limited", "quota_exhausted") and not mock:
         items.append({"label": "LAST ERROR", "value": ERROR_TEXT[busy_kind]["short"], "tone": "warn"})
+    # Session 3: the public demo's shared daily count, and Groq's own count when it sent one (never a key)
+    demo = demo_view(health)
+    if demo["public"] and demo["per_day"]:
+        used = demo["used_today"] or 0
+        items.append({"label": "DEMO QUESTIONS TODAY", "value": f"{used} / {demo['per_day']}",
+                      "tone": "warn" if used >= demo["per_day"] else "ok"})
+    left = (providers.get("groq") or {}).get("requests_left")
+    if not mock and isinstance(left, int):
+        items.append({"label": "GROQ REQUESTS LEFT TODAY", "value": f"{left:,}", "tone": "warn" if left < 50 else "ok"})
     return items
+
+
+# ================================================================ Session 3: free-tier limits + public demo
+
+ROUTE_TIMEOUT_MIN_S = 150.0
+TIMEOUT_MARGIN_S = 30.0
+
+
+def route_timeout(health: dict[str, Any] | None) -> float:
+    """The dashboard's HTTP timeout for /route and /baseline: longer than the API's worst case (retries + empty-answer
+    retry + backup model + escalation, computed by the API from its config), so a slow request that still works is
+    never shown as a failure."""
+    worst = (health or {}).get("worst_case_request_s")
+    if not isinstance(worst, (int, float)) or worst <= 0:
+        return ROUTE_TIMEOUT_MIN_S
+    return max(ROUTE_TIMEOUT_MIN_S, float(worst) + TIMEOUT_MARGIN_S)
+
+
+STAGE_MODEL = {"llm_small": "calling the small model", "llm_medium": "calling the medium model",
+               "llm_strong": "calling the strong model", "vision": "looking at the image with the vision model"}
+
+
+def stage_text(plan: dict[str, Any] | None, has_audio: bool = False) -> str:
+    """What the router is about to do, for the line shown while waiting: 'Routing… calling the strong model'.
+    From the /plan dry run (no model call). Unknown -> plain 'Routing'."""
+    if has_audio:
+        return "Routing… transcribing your recording first"
+    nodes = ((plan or {}).get("plan") or {}).get("nodes") or []
+    types = [n.get("type") for n in nodes]
+    parts = []
+    if "retrieve" in types:
+        parts.append("searching the documents")
+    if "calculator" in types:
+        parts.append("using the calculator")
+    model = next((STAGE_MODEL[t] for t in types if t in STAGE_MODEL), None)
+    if model:
+        parts.append(model)
+    if "verify" in types:
+        parts.append("double-checking the answer")
+    return "Routing… " + ", then ".join(parts) if parts else "Routing"
+
+
+SESSION_WINDOW_S = 600.0       # the per-visitor soft cap counts the last 10 minutes
+DEFAULT_SESSION_LIMIT = 15
+
+
+def session_limit_view(times: list[float], *, now: float, limit: int, need: int = 1,
+                       window_s: float = SESSION_WINDOW_S) -> dict[str, Any] | None:
+    """The per-visitor soft cap (public demo): `times` = when this browser session sent its routed requests.
+    None = these `need` requests may go (Compare = 2). Otherwise the session_limit card, with minutes to wait."""
+    recent = sorted(t for t in times if now - t < window_s)
+    over = len(recent) + need - limit
+    if over <= 0:
+        return None
+    oldest = recent[min(over, len(recent)) - 1] if recent else now
+    minutes = max(1, math.ceil((window_s - (now - oldest)) / 60))
+    return error_view("session_limit", f"{len(recent)} questions in the last 10 minutes; the limit is {limit}",
+                      limit=limit, m=minutes)
+
+
+def backup_used(result: dict[str, Any] | None) -> bool:
+    """A backup provider answered at least one step of this result."""
+    return any(r.get("fallback_to") and r.get("status") == "executed" for r in (result or {}).get("node_results") or [])
+
+
+def like_for_like_note(adaptive: dict[str, Any], baseline: dict[str, Any]) -> str | None:
+    """Compare: when a backup model answered a side, the two sides did not run on the configured models."""
+    sides = [name for name, r in (("NeuroRoute", adaptive), ("the fixed pipeline", baseline)) if backup_used(r)]
+    if not sides:
+        return None
+    if len(sides) == 2:
+        return "Not like-for-like this time: NeuroRoute and the fixed pipeline were answered by the backup model."
+    return f"Not like-for-like this time: {sides[0]} was answered by the backup model."
+
+
+def demo_view(health: dict[str, Any] | None) -> dict[str, Any]:
+    """{public, used_today, per_day, max_text_chars} from /health (public demo protection)."""
+    pd = (health or {}).get("public_demo") or {}
+    return {"public": bool(pd.get("enabled")), "used_today": pd.get("used_today"), "per_day": pd.get("per_day"),
+            "max_text_chars": pd.get("max_text_chars")}

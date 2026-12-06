@@ -10,9 +10,10 @@
   learning online: cases run in file order and each request may use records written by EARLIER requests of the
   same run. Its memory file is per run (results/<run>/memory.jsonl) and starts EMPTY. Memory sees only runtime
   signals (confidence, acceptance, escalation, cost, latency), never the grade.
-- Reliability session: a benchmark ALWAYS runs with the answer cache OFF and provider fallback OFF, so published
-  numbers stay comparable (every row is a fresh call to the configured model). run_benchmark refuses to start
-  otherwise (assert_fair_conditions) and records cache=false, fallback=false in run.json.
+- Reliability session + Session 3: a benchmark ALWAYS runs with the answer cache OFF and provider fallback OFF, so
+  published numbers stay comparable (every row is a fresh call to the configured model). run_benchmark FORCES both
+  off whatever the env says (force_fair_conditions), checks it (assert_fair_conditions) and records cache=false,
+  fallback=false in run.json.
 """
 from __future__ import annotations
 
@@ -55,6 +56,21 @@ class UnfairRunError(RuntimeError):
 def benchmark_settings(settings: Settings) -> Settings:
     """The settings a benchmark must use: provider fallback OFF (each row = the configured model, nothing else)."""
     return settings.model_copy(update={"fallback_enabled": False})
+
+
+def force_fair_conditions(router, log: Callable[[str], None] = print) -> None:
+    """Switch the answer cache and provider fallback OFF on this router, whatever .env says (NEUROROUTE_FALLBACK).
+    Every part of the router that holds the settings gets the fallback-off copy."""
+    if router.settings.fallback_enabled:
+        log("Provider fallback switched OFF for this benchmark (each row must be the configured model).")
+    fair = benchmark_settings(router.settings)
+    for part in (router, getattr(router, "executor", None), getattr(router, "planner", None),
+                 getattr(router, "escalator", None)):
+        if part is not None and getattr(part, "settings", None) is not None:
+            part.settings = fair
+    if getattr(router, "answer_cache", None) is not None:
+        log("Answer cache switched OFF for this benchmark.")
+        router.answer_cache = None
 
 
 def assert_fair_conditions(router) -> None:
@@ -131,7 +147,7 @@ def write_run_meta(out_dir: Path, settings: Settings, cases_path: Path | list[Pa
                    "confidence": "heuristic confidence (not a calibrated probability)"},
         # reliability session: every row is a fresh call to the configured model (asserted in run_benchmark)
         "cache": False,
-        "fallback": settings.fallback_enabled,
+        "fallback": settings.fallback_enabled,      # always False: run_benchmark forces it off first
     })
     if case_order:
         meta["case_order"] = case_order
@@ -284,8 +300,9 @@ def run_benchmark(router, cases: list[Case], modes: list[Mode], out_dir: Path, *
                   sources: dict[str, str] | None = None, judge: Judge | None = None, pause_s: float = 0.0,
                   log: Callable[[str], None] = print) -> dict:
     """sources: {case_id: "dev" | "heldout" | ...}; default = the source name of the (single) cases file."""
+    force_fair_conditions(router, log)   # cache OFF and fallback OFF, whatever the env says ...
+    assert_fair_conditions(router)       # ... and checked
     settings: Settings = router.settings
-    assert_fair_conditions(router)       # cache OFF and fallback OFF, or no run at all
     out_dir = Path(out_dir)
     check_run_dir(out_dir, settings.mock)
     if sources is None:

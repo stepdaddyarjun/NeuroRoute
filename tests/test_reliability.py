@@ -388,8 +388,8 @@ def test_each_provider_error_becomes_a_plain_error_card(router, kind):
 
 def test_rate_limited_card_says_how_long_to_wait():
     info = error_info("rate_limited", "HTTP 429", retry_after_s=42.4)
-    assert info.what_to_try == "Try again in about 42 seconds." and info.retry_after_s == 42.4
-    assert error_info("rate_limited").what_to_try == "Try again in about 30 seconds."
+    assert info.what_to_try == "Try again in 42 s." and info.retry_after_s == 42.4
+    assert error_info("rate_limited").what_to_try == "Try again in 30 s."
     assert error_info("no-such-type").type == "unknown"
 
 
@@ -431,7 +431,7 @@ def test_escalation_failed_keeps_the_original_answer(router):
     t = router(f).route(RouteRequest(text=CAPITAL))
     assert t.escalation_count == 1 and t.final_answer == "I'm not sure, I don't know that."
     note = next(n for n in t.notes if n.type == "escalation_failed")
-    assert note.text == "Tried a stronger model but it failed: The free AI service is busy right now."
+    assert note.text == "Tried a stronger model but it failed: The free AI service is busy."
 
 
 def test_retrieval_empty_is_a_note_not_an_error(router):
@@ -631,11 +631,9 @@ def test_mock_result_is_never_cacheable_in_real_mode(settings, router):
 # ---------------------------------------------------------------- A5 benchmark stays honest
 
 def test_benchmark_refuses_fallback_or_cache(settings, tracer, tmp_path):
-    from tests.test_benchmark import CASES
-    cases = [c for c in load_cases(CASES) if c.id == "S01"]
+    # Session 3: run_benchmark now FORCES both off first (tests/test_session3.py); the check itself still refuses
     with pytest.raises(UnfairRunError, match="fallback is ON"):
-        run_benchmark(NeuroRouter(settings, trace_logger=tracer), cases, [Mode.baseline_small], tmp_path / "r",
-                      cases_path=CASES, log=lambda s: None)
+        assert_fair_conditions(NeuroRouter(settings, trace_logger=tracer))
     r = NeuroRouter(benchmark_settings(settings), trace_logger=tracer)
     r.answer_cache = AnswerCache()
     with pytest.raises(UnfairRunError, match="cache"):

@@ -228,7 +228,7 @@ Reprice a recorded run after a price change (no model calls; writes a new direct
 NeuroRoute either answers or says, in plain words, what went wrong and what to do next. It never invents an
 answer after a failed call and never switches to mock on its own.
 
-- **Every failure has a card**: a short title ("The free AI service is busy right now."), one sentence of
+- **Every failure has a card**: a short title ("The free AI service is busy."), one sentence of
   explanation, "What you can do", a **Try again** button (it counts down when the provider said how long to wait),
   and the raw error in a closed **Technical details** box. Keys are never shown.
 - **Kinds of failure**: model ran out of space while thinking, service busy, daily free limit reached, took too
@@ -244,9 +244,27 @@ answer after a failed call and never switches to mock on its own.
   instead."
 - **Same question twice**: answered instantly from an in-memory cache (1 hour). It costs $0 and 0 calls; the
   original run's numbers are shown, labelled as the original. **Run fresh** asks the models again.
-- **The top of the Route page** shows whether the API is reachable, REAL or MOCK mode, and each provider as OK,
-  busy or not configured.
-- **Benchmarks are never affected**: they always run with the cache and the backup models switched off.
+- **The top of the Route page** shows whether the API is reachable, REAL or MOCK mode, each provider as OK,
+  "busy N s ago" or not configured, and (when Groq sends it) "Groq requests left today".
+- **"The free AI service is busy. Try again in 23 s."**: Groq's per-minute limit, and no backup was set up (or the
+  budget could not pay for it). The Try again button counts down and switches on at 0.
+- **"Today's free usage limit has been reached."**: Groq's daily limit. The Benchmark and Traces pages still work;
+  try later, or set a backup model (see `.env.example`).
+- **While a question runs**, Route and Compare are greyed out (no double clicks) and a line says what is happening,
+  e.g. "Routing… calling the strong model". The dashboard waits as long as the slowest possible request (all
+  retries, the backup, an escalation; computed from `config/settings.yaml`, about 14 minutes at most).
+- **Benchmarks are never affected**: they always run with the cache and the backup models switched off, whatever
+  `.env` says, and `run.json` records `cache: false, fallback: false`.
+
+**Public demo link** (`NEUROROUTE_PUBLIC_DEMO=true` on the host; keep it `false` on your own computer):
+- All visitors together get 6 questions per minute and 300 per day (`DEMO_MAX_REQUESTS_PER_MINUTE`,
+  `DEMO_MAX_REQUESTS_PER_DAY`). A cached answer doesn't count. Over the limit: "A few people are using the demo
+  right now ... Try again in N s" or "Today's demo limit has been reached".
+- Each browser session gets 15 questions per 10 minutes (`DEMO_SESSION_LIMIT`; Compare counts 2).
+- Smaller inputs: text up to 2000 characters, images up to 3 MB, audio up to 60 s / 5 MB.
+- Resetting routing memory is turned off, and the Traces page shows each visitor only their own requests.
+- Optional `DEMO_ACCESS_CODE`: visitors type it once before routing; the Benchmark page stays open.
+- All these counts live in memory: a server restart forgets them.
 
 Other tools: `scripts\plan_demo.py` (plans for 8 sample requests, no model call),
 `scripts\make_test_images.py` (regenerates `data/images/`).

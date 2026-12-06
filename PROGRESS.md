@@ -1132,3 +1132,47 @@ the dashboard hint now mention audio.
 - The fixes were NOT re-checked with real calls. `pytest -q` -> 888 passed.
 
 **Next:** Session 3.
+
+### Session 3 of 5: survive free-tier limits + protect the public link (2026-12-06, approved outside the phase plan)
+Why: the demo will be public on a free host for ~7 days; several judges at once could use up the free Groq quota.
+Start: tree had the untracked `results/check-mock-5/` (a mock run); you chose to delete it -> clean. `pytest -q` 888
+passed. No real API calls this session. No new packages.
+
+Already there from the reliability session (checked, kept): FallbackAdapter (429/5xx/timeout/connection only, never
+mock, one try, both sides traced and priced), the answer cache (key, TTL 1 h, 200 entries, successes only, cached
+trace line, Run fresh), Compare showing a cached side's original numbers, buttons disabled while running, the
+Try again countdown, the status strip.
+
+**Works (new or fixed, each with tests):**
+- A. The backup is now budget-checked BEFORE it is sent (`BudgetGuard.fallback`, priced at the backup's model; input
+  tokens estimated when the failed side reported none). Refused -> not sent, the main error (busy, retry_after)
+  stays. Compare: "Not like-for-like this time: <side> was answered by the backup model." `.env.example` suggests
+  gemini-3-flash-preview for all 5 chat roles (commented out). Gemini price stays TODO-VERIFY; free tier billed $0.
+- B. Cache is now true LRU (a hit counts as a use; before, the oldest entry was dropped even if just reused).
+- C. `run_benchmark` FORCES cache and fallback off (it used to refuse to start); logs it; run.json cache=false,
+  fallback=false.
+- D. Texts: "The free AI service is busy." / "Try again in N s."; quota: "...allows a set number of questions per
+  day." / "The Benchmark and Traces pages still work, and the demo video shows everything. Try again later."
+  The dashboard's HTTP timeout = API's worst case (`worst_case_request_s` in /health, from settings.yaml: 820 s)
+  + 30 s (was a fixed 150 s, shorter than the worst case). Waiting line from the /plan dry run: "Routing… calling
+  the strong model".
+- E. Public demo (`NEUROROUTE_PUBLIC_DEMO=true` only): global in-memory limits 6/min, 300/day (UTC) for /route and
+  /baseline, cache hits free, requests refused before any call refunded -> 429 demo_busy (retry_after) /
+  demo_daily_limit; per-browser cap 15 per 10 min (Compare = 2, `DEMO_SESSION_LIMIT`); text cap 2000 (image 3 MB,
+  audio 60 s / 5 MB = same as normal); /memory/reset -> 403 demo_admin_off; /traces returns only the ids asked for
+  and the Traces view shows only this session's requests + the privacy note; optional `DEMO_ACCESS_CODE` (Route
+  only); status strip "Demo questions today: N / 300" and "Groq requests left today" (from
+  x-ratelimit-remaining-requests, recorded via the SDK's raw response). The dashboard reads only DEMO_SESSION_LIMIT
+  and DEMO_ACCESS_CODE from .env (never the keys).
+
+**Checks:** `pytest -q` -> **939 passed** (888 + 47 in tests/test_session3.py + 4 new kinds in the error sweep).
+Tests changed on purpose: the new busy / quota wording, "busy 12 s ago" in the status strip, and the benchmark test
+(it now checks assert_fair_conditions directly, since run_benchmark forces instead of refusing).
+
+**Doesn't / open:**
+- Nothing tested with real calls yet (fallback to Gemini, the Groq header via with_raw_response, the stage line).
+- Demo counts are per API process and reset on restart (by design; documented).
+- The per-visitor cap resets on page refresh (soft cap; the global API limits are the real guard).
+- Worst case is ~14 min; in practice a request takes seconds. Not looked at in a real browser.
+
+**Next:** real check (H), after your approval.

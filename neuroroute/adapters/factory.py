@@ -8,13 +8,15 @@ FallbackAdapter. When the main call still fails after its own retries with rate_
 provider_down / timeout, the SAME messages are sent ONCE to the backup. A bad key (401/403), a bad request (400),
 a safety block or an empty answer are NOT sent to the backup: switching provider would not fix them.
 Both sides are recorded (fallback_from / fallback_to / fallback_reason / fallback_attempts) and both are charged.
+Session 3: the backup is budget-checked BEFORE it is sent (retry_guard.fallback, priced at the backup's model). If
+the budget cannot pay for it, it is not sent and the main provider's error (e.g. "busy, try again in N s") stays.
 """
 from __future__ import annotations
 
 import threading
 from collections.abc import Callable
 
-from neuroroute.adapters.base import Message, ModelAdapter, RetryGuard
+from neuroroute.adapters.base import Message, ModelAdapter, RetryGuard, message_text
 from neuroroute.adapters.mock import MockAdapter
 from neuroroute.adapters.openai_compat import OpenAICompatAdapter
 from neuroroute.adapters.throttle import Throttle
@@ -74,6 +76,17 @@ def combine_fallback(first: LLMCallResult, second: LLMCallResult) -> LLMCallResu
     return second.model_copy(update=update)
 
 
+def estimate_tokens(messages: list[Message]) -> int:
+    """A rough input-token count (~4 characters per token, plus a little per message) for pricing a backup request
+    when the failed main request reported no usage. Images are not counted (their cost is provider-specific)."""
+    return len(message_text(messages)) // 4 + 8 * len(messages)
+
+
+def backup_max_tokens(adapter: ModelAdapter) -> int:
+    settings = getattr(adapter, "settings", None)
+    return settings.max_tokens_for(adapter.role.value) if settings is not None else 512
+
+
 class FallbackAdapter:
     """The role's main adapter, plus ONE try on its backup when the main provider is busy or down."""
     mock = False
@@ -98,8 +111,18 @@ class FallbackAdapter:
         if self.backup_problems:      # a backup is named but cannot be used: say why, keep the main error
             return first.model_copy(update={
                 "error": f"{first.error} (backup not used: {'; '.join(self.backup_problems)})"})
-        second = self._make_backup().complete(messages, max_tokens=max_tokens, temperature=temperature,
-                                              json_mode=json_mode, retry_guard=retry_guard)
+        backup = self._make_backup()
+        check = getattr(retry_guard, "fallback", None)
+        if check is not None:            # Session 3: can the budget pay for the backup request? Ask BEFORE sending.
+            out = max_tokens or backup_max_tokens(backup)
+            tin = first.input_tokens or estimate_tokens(messages)
+            refused = check(first, backup.model, tin, out)
+            if refused:
+                return first.model_copy(update={
+                    "error": f"{first.error} (backup {backup.provider}:{backup.model} not sent: it would go over the "
+                             f"budget ({refused}))"})
+        second = backup.complete(messages, max_tokens=max_tokens, temperature=temperature,
+                                 json_mode=json_mode, retry_guard=retry_guard)
         if second.mock:               # never: a fallback is a real provider (defence in depth)
             raise RuntimeError("a provider fallback must never be a mock")
         return combine_fallback(first, second)

@@ -51,7 +51,9 @@ def test_catalogue_matches_the_engine_and_has_api_unreachable():
         if etype.value in ("input_too_long", "image_invalid"):
             continue                                   # the API sends these with the exact limit filled in
         mine = vm.error_view(etype.value, retry_after=30, retried=True)
-        assert (mine["title"], mine["explain"], mine["try"]) == (title, explain, what.format(n=30)), etype
+        # Session 3: the demo's daily limit is configurable; the API fills it in (dashboard copy: the default 300)
+        assert (mine["title"], mine["explain"], mine["try"]) == (title, explain.format(limit=300),
+                                                                 what.format(n=30)), etype
     unreachable = vm.error_view("api_unreachable")
     assert unreachable["title"] == "NeuroRoute's server isn't running or can't be reached."
     assert vm.error_view("no-such-kind")["title"] == "Something unexpected went wrong."
@@ -82,7 +84,7 @@ def test_each_error_type_renders_its_title_everywhere(settings, tracer, kind):
         assert any(r["note"] == title for r in vm.node_rows(res) if r["status"] == "failed")
         assert_clean(" ".join(lines) + str(vm.metric_strip(res)) + str(vm.node_rows(res)))
         if kind == "rate_limited":
-            assert fv["retry_after"] == 17.0 and fv["try"] == "Try again in about 17 seconds."
+            assert fv["retry_after"] == 17.0 and fv["try"] == "Try again in 17 s."
     traces = c.get("/traces?limit=1").json()["traces"]
     assert vm.trace_rows(traces)[0]["failure"] == CATALOGUE[ErrorType(kind)][0]
 
@@ -105,7 +107,7 @@ def test_compare_with_one_side_failed_says_which_and_is_not_comparable(settings,
     bad = vm.normalize(api(settings, tracer, failing("rate_limited")).post(
         "/baseline?mode=baseline_strong", json={"text": CAPITAL}).json())
     h = vm.compare_headline(good, bad)
-    assert h["emph"] == "the fixed pipeline did not" and "busy right now" in h["tail"]
+    assert h["emph"] == "the fixed pipeline did not" and "service is busy" in h["tail"]
     rows = vm.compare_rows(good, bad)
     assert all(r["delta"] == "NOT COMPARABLE: FIXED PIPELINE FAILED" and r["better"] is None for r in rows)
     assert vm.compare_rows(bad, good)[0]["delta"] == "NOT COMPARABLE: NEUROROUTE FAILED"
@@ -193,7 +195,7 @@ def test_status_strip():
               "providers": {"groq": {"key_set": True, "rate_limited_s_ago": 12.4, "blocked_for_s": 0},
                             "gemini": {"key_set": False}}}
     items = {i["label"]: i["value"] for i in vm.status_strip(health)}
-    assert items == {"API": "reachable", "MODE": "REAL", "GROQ": "busy (rate limited 12 s ago)",
+    assert items == {"API": "reachable", "MODE": "REAL", "GROQ": "busy 12 s ago",
                      "GEMINI": "not configured"}
     health["providers"]["groq"] = {"key_set": True, "rate_limited_s_ago": None}
     assert {i["label"]: i["value"] for i in vm.status_strip(health)}["GROQ"] == "OK"
@@ -235,8 +237,8 @@ def test_compare_one_side_failed_has_its_own_try_again(monkeypatch, settings, tr
     at.button(key="go_compare").click().run()
     assert not at.exception
     page = unescape(_html(at))
-    assert "The fixed pipeline did not answer" in page and "The free AI service is busy right now." in page
-    assert "NOT COMPARABLE: FIXED PIPELINE FAILED" in page and "Try again in about 17 seconds." in page
+    assert "The fixed pipeline did not answer" in page and "The free AI service is busy." in page
+    assert "NOT COMPARABLE: FIXED PIPELINE FAILED" in page and "Try again in 17 s." in page
     assert "Try again in" in page                                    # live countdown script on the button
     routes, baselines = len(fake.route_calls), len(fake.baseline_calls)
     at.button(key="retry_cmp_them").click().run()                     # only that side runs again

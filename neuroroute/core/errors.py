@@ -44,6 +44,10 @@ class ErrorType(StrEnum):
     transcription_failed = "transcription_failed"   # the speech service did not answer
     audio_not_configured = "audio_not_configured"   # AUDIO_PROVIDER / AUDIO_MODEL missing
     plan_needs_text = "plan_needs_text"    # /plan (dry run) got audio: it cannot transcribe
+    # Session 3: public demo protection (only when NEUROROUTE_PUBLIC_DEMO=true)
+    demo_busy = "demo_busy"                # the demo's per-minute limit (all visitors together)
+    demo_daily_limit = "demo_daily_limit"  # the demo's per-day limit (all visitors together)
+    demo_admin_off = "demo_admin_off"      # an admin endpoint (e.g. /memory/reset) in the public demo
     unknown = "unknown"
 
 
@@ -59,13 +63,13 @@ CATALOGUE: dict[ErrorType, tuple[str, str, str]] = {
         "thinking, and that didn't work either.",
         "Ask a more specific question, or click Try again."),
     ErrorType.rate_limited: (
-        "The free AI service is busy right now.",
+        "The free AI service is busy.",
         "Too many questions in a short time.",
-        "Try again in about {n} seconds."),
+        "Try again in {n} s."),
     ErrorType.quota_exhausted: (
         "Today's free usage limit has been reached.",
-        "The free AI plan only allows a set number of questions per day.",
-        "Please watch the demo video, or try again later."),
+        "The free AI plan allows a set number of questions per day.",
+        "The Benchmark and Traces pages still work, and the demo video shows everything. Try again later."),
     ErrorType.timeout: (
         "The AI took too long to answer.",
         "It didn't reply within 30 seconds.",
@@ -158,6 +162,18 @@ CATALOGUE: dict[ErrorType, tuple[str, str, str]] = {
         "The planning preview needs text.",
         "Audio is transcribed when you Route.",
         "Click Route, or type the question to preview its plan."),
+    ErrorType.demo_busy: (
+        "A few people are using the demo right now.",
+        "To stay inside the free AI limits, the demo answers a few questions per minute.",
+        "Try again in {n} s."),
+    ErrorType.demo_daily_limit: (
+        "Today's demo limit has been reached.",
+        "This free demo answers up to {limit} questions a day to stay free.",
+        "The Benchmark and Traces pages still work, and the demo video shows the full flow."),
+    ErrorType.demo_admin_off: (
+        "This action is turned off in the public demo.",
+        "It would change the demo for every visitor.",
+        "Run NeuroRoute on your own computer to use it."),
     ErrorType.unknown: (
         "Something unexpected went wrong.",
         "The details are below.",
