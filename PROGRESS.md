@@ -1267,4 +1267,11 @@ already-installed `websockets` package; script kept outside the repo).
   cache-counting bug. Render's logs would show it as an extra POST /route.
 - Not checked live: an image or audio upload (the XSRF 403 risk in the README), sleeping / waking after 15 min,
   the demo limits, the backup model.
+- Audio on the live site (your check, 2026-12-06): voice input worked.
+- Bug found by you: after typing "who is elon musk" and getting the answer, adding a recording ("what is the day
+  today") sent BOTH (typed text + transcript are sent together by design, and the old question was still in the
+  box), so the answer mixed the two. FIXED: adding a recording clears the box when it still holds the question that
+  was already sent, with the hint "Previous question cleared, so your recording is sent on its own. You can still
+  type extra context to send with it."; text typed since the last request is kept. Regression test (5 cases) in
+  tests/test_audio.py. `pytest -q` -> 976 passed. Not re-checked on the live site.
 

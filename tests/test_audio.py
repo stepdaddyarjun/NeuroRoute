@@ -634,3 +634,24 @@ def test_audio_callback_keeps_a_recording_with_its_format(monkeypatch):
     assert ss.audio["format"] == "m4a"
     route_view._remove_audio()
     assert ss.audio is None and ss.audio_n == 1
+
+
+@pytest.mark.parametrize("typed,sent,cleared", [
+    ("who is elon musk", "who is elon musk", True),           # the bug: last question left in the box -> cleared
+    ("  who is elon musk ", "who is elon musk", True),
+    ("only answer in French", "who is elon musk", False),     # typed since the last request -> kept as context
+    ("some context", None, False),                            # nothing sent yet -> kept
+    ("", "who is elon musk", False),
+])
+def test_adding_audio_clears_the_question_that_was_already_sent(monkeypatch, typed, sent, cleared):
+    """Session 4 live-check bug: typed text + transcript are sent together, so the previous question was glued onto
+    the new recording ("who is elon musk" + "what day is it today")."""
+    from dashboard.views import route as route_view
+    ss = _State(audio=None, audio_n=0, hint=None, error=None, prompt=typed,
+                last_pending={"text": sent} if sent else None)
+    ss["recorder_0"] = SimpleNamespace(name="", type="audio/wav", getvalue=lambda: TONE_2S)
+    monkeypatch.setattr(route_view, "_ss", lambda: ss)
+    route_view._audio_added("recorder_0")
+    assert ss.audio["bytes"] == TONE_2S
+    assert (ss.prompt == "") is (cleared or typed == "")
+    assert (ss.hint == route_view.AUDIO_CLEARED_HINT) is cleared

@@ -167,6 +167,10 @@ def audio_format(name: str | None, mime: str | None) -> str | None:
     return AUDIO_MIME.get((mime or "").split(";")[0].strip().lower())
 
 
+AUDIO_CLEARED_HINT = ("Previous question cleared, so your recording is sent on its own. You can still type extra "
+                      "context to send with it.")
+
+
 def _audio_added(key: str) -> None:
     """A recording (st.audio_input) or an uploaded file. Too large -> the plain card, no request is sent."""
     ss = _ss()
@@ -183,6 +187,14 @@ def _audio_added(key: str) -> None:
     ss.audio = {"name": getattr(f, "name", "") or "recording.wav", "bytes": data,
                 "format": audio_format(getattr(f, "name", ""), getattr(f, "type", "")) or "wav"}
     ss.hint = None
+    # Session 4 fix: typed text + transcript are sent together, so a question left in the box from the LAST request
+    # would be glued onto the recording ("who is elon musk" + "what day is it today"). Clear it when it was already
+    # sent; text typed since then is kept as extra context.
+    sent = (ss.get("last_pending") or {}).get("text")
+    typed = (ss.get("prompt") or "").strip()
+    if typed and sent and typed == sent.strip():
+        ss.prompt = ""
+        ss.hint = AUDIO_CLEARED_HINT
 
 
 def _remove_audio() -> None:
