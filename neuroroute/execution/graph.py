@@ -303,7 +303,7 @@ class NeuroRouter:
         def make(mem: RoutingMemory | None) -> ExecutionPlan:
             return self.planner.plan(state["analysis"], state["estimate"], request_id=req.request_id,
                                      budget_preset=req.budget_preset, confidence_threshold=req.confidence_threshold,
-                                     memory=mem, use_memory_override=req.use_memory)
+                                     memory=mem, use_memory_override=req.use_memory, cost_penalty=req.cost_penalty)
         try:
             plan = make(memory)
         except (OSError, ValueError, KeyError, TypeError) as exc:

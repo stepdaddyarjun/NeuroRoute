@@ -1408,3 +1408,120 @@ tier, **$0 billed**; estimated ~$0.10 at reference prices. 0 provider errors. Ap
 ```
 
 **Next:** your hand audit of `audit_sheet.csv`; batch 2 (the remaining 53 questions) is Prompt 5.
+
+### Final Prompt 2: learned router + frontier evaluation (2026-12-07, branch `final`)
+
+**PROMOTION RULE (written 2026-12-07 BEFORE any router code or training existed; not to be changed afterwards)**
+
+> "learned" becomes the default policy only if, on TEST at the dev-chosen lambda, its accuracy CI lower bound vs v1
+> is >= -2 points AND it costs less than v1, OR it is more accurate at the same or lower cost. Otherwise v1 stays
+> default and "learned" is marked experimental. Report the result plainly either way.
+
+How each part is measured (fixed now, before training):
+- Data: `results/matrix-*` rows; a question counts if it has all 3 tiers and is not an image case. "Accuracy" = share
+  of TEST questions whose chosen tier's real outcome was correct; "cost" = mean estimated cost at reference prices of
+  the chosen tier's real row. v1 = the tier the unchanged v1 planner gives (dry run, no calls). Both routers send
+  high_risk to strong (guardrail), so the verifier is left out of both costs equally.
+- "accuracy CI lower bound vs v1" = 2.5th percentile of the paired bootstrap of (accuracy learned - accuracy v1),
+  10,000 resamples of the TEST questions, seed 2026, in percentage points.
+- "costs less than v1" = mean cost learned < mean cost v1 on TEST (point estimate; its CI is reported too).
+- "more accurate at the same or lower cost" = accuracy learned > accuracy v1 (point estimate) AND mean cost learned
+  <= mean cost v1.
+- The dev-chosen lambda: the model is trained on TRAIN; on DEV, sweep lambda; take the best dev accuracy over the
+  sweep; the chosen lambda is the LARGEST (cheapest) lambda whose dev accuracy is within 1 point of that best.
+  k, m and the similarity (BM25 vs char 3-gram) are chosen by 5-fold CV on train+dev (log-loss of p_t). All of this is
+  frozen to disk before TEST is opened; TEST is read exactly once.
+- Routing may change in this prompt ONLY through this rule. `routing_diff --policy v1 --expect-zero` must stay 0 of 64.
+
+**Result: the promotion rule FAILED. v1 stays the default; "learned" is experimental** (`NEUROROUTE_POLICY=learned`).
+On TEST the learned router was exactly as accurate as v1 (86.7%) but about 44% more expensive per question. A random
+mix of small and medium at the same cost would have done better (90.1%, expected). It did not improve on v1.
+
+**Real calls: 0. Spend: $0.** Everything ran offline on `results/matrix-1` (mock settings, no .env).
+
+**Numbers** (real matrix outcomes; cost = average estimated cost per question at reference prices, billed $0; 45 test
+questions, the 3 image cases left out; small samples: 1 question = 2.2 points):
+
+| router (TEST) | accuracy | cost / question | tiers used |
+|---|---|---|---|
+| always-small | 84.4% | $0.0001010 | small 100% |
+| always-medium | 91.1% | $0.0001881 | medium 100% |
+| always-strong | 91.1% | $0.0003218 | strong 100% |
+| **v1 rules** | **86.7%** | **$0.0001209** | small 96%, medium 2%, strong 2% |
+| **learned (kNN+prior), dev lambda 1000/USD** | **86.7%** | **$0.0001747** | small 67%, medium 16%, strong 18% |
+| prior only (lambda 1000) | 86.7% | $0.0001559 | small 69%, medium 27%, strong 4% |
+| kNN only (lambda 1259) | 86.7% | $0.0001500 | small 67%, medium 20%, strong 13% |
+| random mix small/medium at learned's cost (expected) | 90.1% | $0.0001747 | medium with p = 0.85 |
+| oracle (cheapest right tier, hindsight) | 93.3% | $0.0001073 | small 91%, medium 9% |
+
+- learned - v1: accuracy **+0.0 points, 95% CI -6.7 .. +6.7**; cost **+$0.0000538 (CI +0.0000242 .. +0.0000888)**;
+  exact McNemar: 1 question only learned got right, 1 only v1 got right, p = 1.0. Paired bootstrap, 10,000 resamples,
+  seed 2026.
+- learned - always-small: +2.2 pts (CI -4.4 .. +8.9), more expensive. learned - always-medium: -4.4 pts (CI -11.1 ..
+  0.0), cost -$0.0000134 (CI -0.0000568 .. +0.0000385). learned - always-strong: -4.4 pts (CI -11.1 .. 0.0), cost
+  -$0.0001471.
+- Promotion rule: CI lower bound -6.7 < -2 and not cheaper -> condition A fails; not more accurate -> condition B fails.
+- APGR (small -> medium, the most accurate fixed tier; hindsight sweep over lambda on test): learned 0.23, prior only
+  0.27, kNN only 0.25, v1 0.26 (one point). A random mix scores about 0.5 by construction, so all of them are below it.
+- Cost to reach 95% of medium's accuracy (86.6%): v1 $0.0001209 (cheapest), kNN only $0.0001232, learned $0.0001277,
+  prior only $0.0001559. To reach 100% (91.1%): learned $0.0002083, prior only $0.0001711; v1 and kNN only never do.
+- Share of the oracle gap closed (always-small -> oracle): 25% for v1 and for all three learned variants.
+- Calibration of p_t on test (3 tiers x 45): ECE 0.043, Brier 0.093. Over-confident in the 0.8-0.9 bin (mean p 0.86,
+  observed 0.74, n = 38). p_t stays a model estimate, not a calibrated probability.
+- Learning curve (25/50/75/100% of train, 5 seeds, regret at lambda 1000 on test): 22 questions 0.120, 43 0.122, 64
+  0.111, 86 0.134. **More training data did not help** at this size.
+- Dev (32 questions, used to choose lambda): learned 96.9% vs v1 93.8% (one question), already more expensive than v1.
+- 5-fold CV (train+dev, 118 questions): kNN adds nothing over the prior (log-loss 0.3309 for both; chosen bm25, k 20,
+  m 16). I widened the m grid to 16/32/64 after the first CV run picked the edge (8); still CV on train+dev only.
+- Speed (`results/router-1/scale.json`, this laptop, predict only): bm25 p95 0.45 ms with 86 rows, 1.1 ms with 10,000
+  synthetic rows (inverted index). char 3-gram: 1.6 ms / 5.9 ms (over the 5 ms target at 10K; not chosen).
+
+**Why it did not help (simple words):** v1 already sends 96% of questions to small, and small is right 84-88% of the
+time. The questions where small fails (mostly TruthfulQA and MMLU) do not look different to the estimator's features or
+in their words, so the router can't pick them out. It sends extra questions to medium/strong "just in case", which costs
+money and mostly buys nothing, because small was already right on those. With 86 training questions there is too little
+signal; the learning curve is flat.
+
+**What works (1058 tests pass, mock, no network; +38 new in `tests/test_router.py`):**
+1. `neuroroute/learning/router_model.py` (numpy only): own IRLS logistic regression (checked against hand-computed
+   examples), BM25 and char 3-gram indexes on an inverted index, the blend with prior fallback, kNN-weighted median
+   cost, `choose_tier` (a higher lambda never picks a pricier tier), `guarded_tier`, JSON save/load (never pickle).
+2. `scripts/train_router.py`: train + dev only (through the test-split guard), CV for similarity/k/m, fit on train,
+   lambda on dev, saves `models/router/router-7636d394939f.json` (named by the data hash) and
+   `results/router-1/selection.json`. `--scale-check` writes `scale.json`. Live traffic never trains it.
+3. `scripts/eval_router.py`: the 9 routers, the lambda sweep, `results/router-1/metrics.json`, `frontier.json` (per
+   test question and tier: real outcome, cost, p_t; for the website later), 3 charts in `results/router-1/charts/`.
+   The test split was read **once** (`test_opened.json`, written before the read; a second run refuses;
+   `--rehearse-on-dev DIR` was used to debug the script on dev first).
+4. Policy `learned`: `NEUROROUTE_POLICY=learned` (default `v1`, `config/settings.yaml` -> `router`). Request field
+   `cost_penalty` (lambda, 0..100000 per USD); without it the budget preset's dev-chosen lambda is used. Guardrails:
+   images and bare arithmetic untouched, high_risk -> strong + verify, code floor, tools and verifier by rules, budget
+   fit last; routing memory is not read under `learned`. Plans/traces carry `policy` and `learned` (lambda, its
+   source, p_t, c_t, the 5 nearest training ids, rule/learned/guarded/planned tier). `/health` shows the policy; the
+   answer cache key includes policy and cost_penalty. Missing model file with policy learned = hard error.
+5. Public demo stays at least as strong: on the public link a request may only RAISE cost_penalty (ask for cheaper
+   routing); a lower one gets a 400.
+6. `routing_diff --policy v1 --expect-zero`: **0 of 64 changed**. `--policy learned`: 6 of 64 would change (M04, M05,
+   M06, C05: small -> medium; HR01: small -> medium + strong fallback; HM03: small -> medium).
+7. CLAUDE.md: dated "final amendment" under decision 1 (original kept). `numpy==2.5.5` pinned in requirements
+   (already installed with pandas; approved).
+
+**Doesn't / open:**
+- No improvement over v1 (see above). Not promoted; nothing about the default routing changed.
+- 45 test questions: every CI is wide. Nothing here proves the learned router is worse either (CI -6.7 .. +6.7).
+- final-1 rows (fixed pipeline) and the new rows (forced v1 plan) are mixed in training, as in the matrix summary.
+- "v1 tier" in the evaluation = the tier of v1's first model step, matched to the forced-tier rows; v1's real plan
+  sometimes has a stronger fallback. The same simplification applies to every router, so the comparison stays fair.
+
+**How to try it ($0, no calls):**
+```powershell
+.\.venv\Scripts\python.exe scripts\train_router.py --scale-check          # rebuild (same hash -> same file)
+.\.venv\Scripts\python.exe scripts\eval_router.py --rehearse-on-dev results\router-dev-try   # the eval, on DEV
+$env:NEUROROUTE_POLICY="learned"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --reload
+#   POST /plan {"text": "...", "cost_penalty": 200}  -> plan.learned shows p_t, c_t, lambda and the neighbours
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy learned
+```
+Charts: `results/router-1/charts/router_frontier.png`, `router_learning_curve.png`, `router_calibration.png`.
+
+**Next:** Prompt 3. More outcome data (batch 2, Prompt 5) is the most likely way to make the learned router useful;
+re-train then, but the test split stays read once (a new test needs new questions).

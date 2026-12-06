@@ -15,6 +15,11 @@ Policy in plain words:
 - Verification for high_risk (always) and complex (only if the budget allows)
 - P10 routing memory (optional): after the rule-based tier and BEFORE the budget fit, similar past requests
   may move the starting tier one step (learning/memory.py has the policy). The budget fit always wins.
+- Final Prompt 2, policy "learned" (NEUROROUTE_POLICY=learned): after the rule tier and BEFORE the budget fit, the
+  learned router (learning/router_model.py) picks the ANSWERING tier: argmax_t p_t - lambda * c_t. Rules still win:
+  images and bare arithmetic are never changed, high_risk -> strong + verify, code tasks keep their floor; tools
+  (retrieve, calculator, vision, transcribe) and the verifier are planned by the rules; routing memory is not read
+  under this policy (one learned layer at a time). The budget fit has the last word. Policy "v1" is unchanged.
 - If the plan's estimated cost doesn't fit the budget: drop optional verification, then step the
   model down a tier (never for high_risk). Every choice is written to routing_decisions.
 - Session 2, audio: the recording was already transcribed in the analyze step (the estimator needs text). The plan
@@ -37,12 +42,16 @@ from neuroroute.core.config import ConfigError, Settings
 from neuroroute.core.pricing import PriceTable
 from neuroroute.core.schemas import (FALLBACK_CONDITIONS, TRANSCRIBE_NODE_ID, BudgetAllocation, ComplexityCategory,
                                      ComplexityEstimate, Condition, ExecutionPlan, InputAnalysis, LLMTask, Modality,
-                                     NodeStatus, NodeType, PlanComplexity, PlanEstimate, PlanNode, RoutingDecision,
-                                     StoppingCondition, TaskType)
+                                     LearnedInfluence, NodeStatus, NodeType, PlanComplexity, PlanEstimate, PlanNode,
+                                     RoutingDecision, StoppingCondition, TaskType)
 from neuroroute.planning.registry import TEXT_TIERS, estimate_call, max_tier, spec, tier_down, tier_up
 
 if TYPE_CHECKING:
     from neuroroute.learning.memory import RoutingMemory
+    from neuroroute.learning.router_model import RouterModel
+
+_TIER_NODE = {"small": NodeType.llm_small, "medium": NodeType.llm_medium, "strong": NodeType.llm_strong}
+_NODE_TIER = {v: k for k, v in _TIER_NODE.items()}
 
 STOPPING_CONDITIONS = [StoppingCondition.confidence_met, StoppingCondition.max_escalations_reached,
                        StoppingCondition.budget_exhausted, StoppingCondition.deadline_exceeded,
@@ -114,10 +123,58 @@ def audio_decision(analysis: InputAnalysis) -> RoutingDecision | None:
 
 
 class Planner:
-    def __init__(self, settings: Settings, prices: PriceTable) -> None:
+    def __init__(self, settings: Settings, prices: PriceTable, router: "RouterModel | None" = None) -> None:
         self.settings = settings
         self.cfg = settings.app.planner
         self.prices = prices
+        self._router = router          # policy "learned": loaded from router.model_file on first use
+
+    # ------------------------------------------------------------ learned router (Final Prompt 2)
+    def router(self) -> "RouterModel":
+        if self._router is None:
+            from neuroroute.core.config import ROOT
+            from neuroroute.learning.router_model import load_router
+            mf = self.settings.app.router.model_file
+            if not mf or not (ROOT / mf).is_file():
+                raise ConfigError(f"policy learned: router model file {mf!r} not found "
+                                  "(build it with scripts/train_router.py)")
+            self._router = load_router(ROOT / mf)
+        return self._router
+
+    def cost_penalty(self, preset: str, requested: float | None) -> tuple[float, str]:
+        rc = self.settings.app.router
+        if requested is not None:
+            if not rc.cost_penalty_min <= requested <= rc.cost_penalty_max:
+                raise ValueError(f"cost_penalty must be between {rc.cost_penalty_min:g} and "
+                                 f"{rc.cost_penalty_max:g} (per US dollar)")
+            return float(requested), "request"
+        presets = self.router().lambda_presets
+        if preset in presets:
+            return presets[preset], f"preset {preset}"
+        return presets["normal"], f"preset normal (no lambda for preset {preset})"
+
+    def _learned(self, analysis: InputAnalysis, est: ComplexityEstimate, rule_tier: NodeType | None, *,
+                 has_image: bool, bare: bool, preset: str, requested: float | None) -> LearnedInfluence:
+        from neuroroute.learning.router_model import choose_tier, feature_vector, guarded_tier
+        model = self.router()
+        lam, source = self.cost_penalty(preset, requested)
+        base = {"model_id": model.data_hash[:12], "cost_penalty": lam, "lambda_source": source,
+                "rule_tier": _NODE_TIER.get(rule_tier) if rule_tier is not None else None}
+        if has_image or bare or rule_tier is None:
+            _, why = guarded_tier("small", category=est.category.value, has_image=has_image, bare=bare,
+                                  code_task=False)
+            return LearnedInfluence(applied=False, reason=why, **base)
+        pred = model.predict(analysis.text, feature_vector(est, analysis, bare), est.category.value)
+        choice = choose_tier(pred.p, pred.c, lam)
+        guarded, why = guarded_tier(choice, category=est.category.value, has_image=False, bare=False,
+                                    code_task=est.task_type == TaskType.code_tool,
+                                    code_min_tier=_NODE_TIER[self.cfg.code_min_tier])
+        nb = pred.neighbours[:5]
+        return LearnedInfluence(
+            applied=True, learned_tier=choice, guarded_tier=guarded, reason=why,
+            p={t: round(v, 4) for t, v in pred.p.items()}, c={t: round(v, 8) for t, v in pred.c.items()},
+            neighbours=[i for i, _ in nb], neighbour_similarity=[round(s, 3) for _, s in nb],
+            cost_source=pred.cost_source, **base)
 
     # ------------------------------------------------------------ estimates
     def estimate_nodes(self, nodes: list[PlanNode]) -> PlanEstimate:
@@ -245,8 +302,10 @@ class Planner:
     # ------------------------------------------------------------ main entry
     def plan(self, analysis: InputAnalysis, est: ComplexityEstimate, *, request_id: str | None = None,
              budget_preset: str | None = None, confidence_threshold: float | None = None,
-             memory: "RoutingMemory | None" = None, use_memory_override: bool | None = None) -> ExecutionPlan:
-        """memory=None: routing memory is neither read nor written for this plan (plan.memory stays None)."""
+             memory: "RoutingMemory | None" = None, use_memory_override: bool | None = None,
+             cost_penalty: float | None = None) -> ExecutionPlan:
+        """memory=None: routing memory is neither read nor written for this plan (plan.memory stays None).
+        cost_penalty: lambda for policy "learned" (None = the budget preset's lambda); ignored under v1."""
         budgets = self.settings.app.budgets
         preset = budget_preset or self.settings.default_budget_preset
         if preset not in budgets:
@@ -264,6 +323,11 @@ class Planner:
             threshold = confidence_threshold
         if use_memory_override is not None:
             overrides["use_memory"] = "on" if use_memory_override else "off"
+        policy = self.settings.policy
+        if cost_penalty is not None:
+            overrides["cost_penalty"] = float(cost_penalty)
+            if policy == "learned":
+                self.cost_penalty(preset, cost_penalty)          # range check before any work
 
         t = analysis.transcription
         if t is not None and t.status != NodeStatus.executed:
@@ -316,6 +380,21 @@ class Planner:
         math_plan = est.needs_tool and not has_image and bare is None
         math_tier = NodeType.llm_small
 
+        # Final Prompt 2, policy "learned": the learned router picks the answering tier (rules still win).
+        learned_info = None
+        if policy == "learned":
+            rule_tier = None if (has_image or bare is not None) else (math_tier if math_plan else tier)
+            learned_info = self._learned(analysis, est, rule_tier, has_image=has_image, bare=bare is not None,
+                                    preset=preset, requested=cost_penalty)
+            if learned_info.applied and learned_info.guarded_tier is not None:
+                new = _TIER_NODE[learned_info.guarded_tier]
+                if math_plan:
+                    math_tier = new
+                elif new != tier:
+                    tier_reason += f"; learned router: {tier.value} -> {new.value}"
+                    tier = new
+            memory = None              # one learned layer at a time: routing memory is not read under this policy
+
         # P10 routing memory: may move the starting tier one step, BEFORE the budget fit (which always wins).
         influence = None
         rule_text_tier = tier
@@ -345,6 +424,27 @@ class Planner:
             v_reason = fit["verify_note"]
         if fit["notes"]:
             tier_reason += "; " + "; ".join(fit["notes"])
+        if learned_info is not None:
+            if learned_info.applied:
+                planned_tier = _NODE_TIER[math_tier if math_plan else tier]
+                learned_info = learned_info.model_copy(update={"planned_tier": planned_tier})
+                lam = learned_info.cost_penalty
+                scores = ", ".join(f"{t} p={learned_info.p[t]:.2f} c=${learned_info.c[t]:.6f}"
+                                   for t in learned_info.p)
+                choice = f"{learned_info.rule_tier} -> {learned_info.planned_tier}"
+                reason = (f"argmax p_t - lambda*c_t, lambda={lam:g}/USD ({learned_info.lambda_source}): {scores}; "
+                          f"learned {learned_info.learned_tier}; {learned_info.reason}")
+                if learned_info.planned_tier != learned_info.guarded_tier:
+                    reason += f"; the budget fit then planned {learned_info.planned_tier}"
+                near = ", ".join(learned_info.neighbours) or "none (prior only)"
+                reason += (f"; nearest training questions: {near}"
+                           " (p_t is a model estimate, not a calibrated probability)")
+            else:
+                choice, reason = "rules", learned_info.reason
+            decisions.append(RoutingDecision(decision="learned_router", choice=choice, reason=reason))
+            decisions.append(RoutingDecision(decision="memory", choice="not read",
+                                             reason="policy learned: routing memory is not read (one learned "
+                                                    "layer at a time)"))
 
         if influence is not None:
             if influence.rule_tier is not None:
@@ -382,10 +482,10 @@ class Planner:
                        "(saves the LLM phrasing call)"))
         elif est.needs_tool:
             fb = max_tier(max_tier(tier, NodeType.llm_medium), math_tier).value
-            learned = " (tier from routing memory)" if math_tier != NodeType.llm_small else ""
+            mem_note = " (tier from routing memory)" if math_tier != NodeType.llm_small else ""
             model_decision = RoutingDecision(
                 decision="model", choice=f"{math_tier.value} + calculator",
-                reason=f"math detected: {math_tier.value}{learned} extracts the expression, the calculator computes "
+                reason=f"math detected: {math_tier.value}{mem_note} extracts the expression, the calculator computes "
                        f"it; if the tool fails, {fb} answers directly")
         else:
             model_decision = RoutingDecision(decision="model", choice=tier.value, reason=tier_reason)
@@ -412,6 +512,7 @@ class Planner:
             routing_decisions=decisions, nodes=nodes, answer_node=answer, budget=budget,
             estimate=plan_est, verification_required=verify, confidence_threshold=threshold,
             overrides=overrides, stopping_conditions=STOPPING_CONDITIONS, memory=influence,
+            policy=policy, learned=learned_info,
         )
 
 
@@ -427,7 +528,8 @@ class DryRunResult(BaseModel):
 def dry_run(text: str, image_b64: str | None = None, *, settings: Settings, prices: PriceTable | None = None,
             probe: RetrievalProbe | None = None, budget_preset: str | None = None,
             confidence_threshold: float | None = None, request_id: str | None = None,
-            memory: "RoutingMemory | None" = None, use_memory_override: bool | None = None) -> DryRunResult:
+            memory: "RoutingMemory | None" = None, use_memory_override: bool | None = None,
+            cost_penalty: float | None = None) -> DryRunResult:
     """Analyze -> estimate -> plan, without calling any model. With `memory`, routing memory is READ (never
     written) so the dry run shows what memory would change."""
     prices = prices or PriceTable.load(settings.pricing_path)
@@ -435,5 +537,5 @@ def dry_run(text: str, image_b64: str | None = None, *, settings: Settings, pric
     est = estimate(analysis, settings.app.estimator, probe)
     plan = Planner(settings, prices).plan(analysis, est, request_id=request_id, budget_preset=budget_preset,
                                           confidence_threshold=confidence_threshold, memory=memory,
-                                          use_memory_override=use_memory_override)
+                                          use_memory_override=use_memory_override, cost_penalty=cost_penalty)
     return DryRunResult(analysis=analysis, estimate=est, plan=plan)

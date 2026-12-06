@@ -8,7 +8,8 @@ Two references (both from final-1, never edited):
 The settings used to rebuild plans come from results/final-1/run.json (the models and reasoning efforts final-1
 ran with), in mock mode, never from .env: so the diff is the same on any machine, and no model is ever called.
 
-Policies: only "v1" exists (the rule-based planner, routing memory off, budget preset "normal").
+Policies: "v1" (the rule-based planner, routing memory off, budget preset "normal") and, since Final Prompt 2,
+"learned" (the learned router picks the answering tier; rules keep the guardrails). --expect-zero is meant for v1.
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FINAL1_DIR = ROOT / "results" / "final-1"
 FINAL1_CASE_FILES = [ROOT / "data" / "eval" / "cases.jsonl", ROOT / "data" / "eval" / "heldout.jsonl"]
 SNAPSHOT_PATH = ROOT / "data" / "matrix" / "final1_plans.jsonl"
-POLICIES = ("v1",)
+POLICIES = ("v1", "learned")
 
 _ROLE_PREFIX = {"small": "SMALL_LLM", "medium": "MEDIUM_LLM", "strong": "STRONG_LLM", "vision": "VISION_LLM",
                 "verifier": "VERIFIER_LLM"}
@@ -117,6 +118,8 @@ def build_plan(case: Case, settings: Settings, probe, policy: str = "v1") -> Exe
     if policy not in POLICIES:
         raise ValueError(f"unknown policy {policy!r}; choose one of {', '.join(POLICIES)}")
     from neuroroute.planning.planner import dry_run      # local import: keeps this module light for tests
+    if settings.policy != policy:
+        settings = settings.model_copy(update={"policy": policy})
     img = base64.b64encode((IMAGES_DIR / case.image).read_bytes()).decode() if case.image else None
     return dry_run(case.input, img, settings=settings, probe=probe, request_id=f"diff_{case.id}").plan
 

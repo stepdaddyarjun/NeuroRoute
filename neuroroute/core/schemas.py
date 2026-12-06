@@ -415,6 +415,26 @@ class MemoryInfluence(Strict):
     reason: str
 
 
+class LearnedInfluence(Strict):
+    """What the learned router (policy "learned", Final Prompt 2) saw and chose for one plan. p_t is a model
+    estimate of P(correct | question, tier); c_t is the estimated cost at reference prices (USD)."""
+    policy: str = "learned"
+    model_id: str                           # data hash prefix of the router model file
+    cost_penalty: float                     # lambda (per USD): LOW = willing to pay more
+    lambda_source: str                      # "preset normal" | "request"
+    applied: bool                           # False = a rule decided (image, bare arithmetic)
+    rule_tier: str | None = None            # v1's tier for the answering step
+    learned_tier: str | None = None         # argmax_t p_t - lambda * c_t
+    guarded_tier: str | None = None         # after the guardrails (high_risk -> strong, code floor)
+    planned_tier: str | None = None         # in the final plan (after the budget fit, which has the last word)
+    p: dict[str, float] = Field(default_factory=dict)
+    c: dict[str, float] = Field(default_factory=dict)
+    neighbours: list[str] = Field(default_factory=list)          # ids of the (at most 5) nearest training questions
+    neighbour_similarity: list[float] = Field(default_factory=list)
+    cost_source: str = ""                   # knn | category | global
+    reason: str
+
+
 def topological_order(nodes: list[PlanNode]) -> list[str]:
     """Kahn's algorithm. Keeps the plan's listed order among ready nodes. Raises on cycles."""
     ids = [n.id for n in nodes]
@@ -468,6 +488,8 @@ class ExecutionPlan(Strict):
     overrides: dict[str, str | float] = Field(default_factory=dict)
     stopping_conditions: list[StoppingCondition] = Field(min_length=1)
     memory: MemoryInfluence | None = None   # P10: None = memory was not consulted for this plan
+    policy: str = "v1"                      # Final Prompt 2: v1 (rules) | learned
+    learned: LearnedInfluence | None = None   # policy "learned" only
 
     @model_validator(mode="after")
     def _validate_graph(self) -> "ExecutionPlan":
@@ -559,6 +581,9 @@ class RouteRequest(Strict):
     request_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
     use_memory: bool | None = None   # P10: None = settings memory.enabled; false = neither read nor write memory
     no_cache: bool = False           # reliability session: skip the API's answer cache ("Run fresh")
+    # Final Prompt 2: lambda for policy "learned" (per USD; low = pay more for accuracy). Range checked against
+    # config router.cost_penalty_min/max; ignored under policy v1 (recorded in overrides).
+    cost_penalty: float | None = Field(default=None, ge=0.0, le=1e6)
 
     @model_validator(mode="after")
     def _not_empty(self) -> "RouteRequest":

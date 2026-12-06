@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from neuroroute.core.redact import register_secret
 from neuroroute.core.schemas import CHAT_ROLES, ComplexityCategory, ModelRole, NodeType
@@ -247,6 +247,25 @@ class MemorySettings(_Strict):
     idf_prior_records: int = Field(default=100, ge=0)   # IDF smoothing: background of N pseudo-records
 
 
+POLICIES = ("v1", "learned")
+
+
+class RouterSettings(_Strict):
+    """Final Prompt 2: the learned routing layer. Policy "v1" (the rules) is unchanged and stays available."""
+    default_policy: str = "v1"           # NEUROROUTE_POLICY overrides; v1 | learned
+    model_file: str = ""                 # models/router/router-<data hash>.json (JSON only, never pickle)
+    cost_penalty_min: float = Field(default=0.0, ge=0)        # a request's cost_penalty (lambda) must be in this
+    cost_penalty_max: float = Field(default=100000.0, ge=0)   # range (USD^-1); presets come from the model file
+
+    @model_validator(mode="after")
+    def _check(self) -> "RouterSettings":
+        if self.default_policy not in POLICIES:
+            raise ValueError(f"router.default_policy must be one of {POLICIES}")
+        if self.cost_penalty_min > self.cost_penalty_max:
+            raise ValueError("router.cost_penalty_min must be <= cost_penalty_max")
+        return self
+
+
 class ConfidenceSettings(_Strict):
     """config/confidence.yaml - heuristic confidence (not a calibrated probability)."""
     threshold: dict[str, float]
@@ -276,6 +295,7 @@ class AppSettings(_Strict):
     calculator: CalculatorSettings = CalculatorSettings()
     escalation: EscalationSettings = EscalationSettings()
     memory: MemorySettings = MemorySettings()
+    router: RouterSettings = RouterSettings()
     audio: AudioSettings = AudioSettings()
     confidence: ConfidenceSettings
 
@@ -301,6 +321,7 @@ class Settings(_Strict):
     default_budget_preset: str
     pricing_path: Path
     fallback_enabled: bool = True     # NEUROROUTE_FALLBACK; the benchmark always runs with it OFF
+    policy: str = "v1"                # NEUROROUTE_POLICY (Final Prompt 2): v1 = rules | learned = learned tier
     public_demo: PublicDemoSettings = PublicDemoSettings()
 
     def fallback_problems(self, role: ModelRole) -> list[str]:
@@ -475,10 +496,18 @@ def load_settings(env: Mapping[str, str] | None = None, *,
         raise ConfigError(f"NEUROROUTE_BUDGET_PRESET={preset!r} is not one of {sorted(app.budgets)}")
 
     fallback_raw = get("NEUROROUTE_FALLBACK")
+    policy = (get("NEUROROUTE_POLICY") or app.router.default_policy).lower()
+    if policy not in POLICIES:
+        raise ConfigError(f"NEUROROUTE_POLICY={policy!r} is not one of {', '.join(POLICIES)}")
+    if policy == "learned":
+        mf = app.router.model_file
+        if not mf or not (ROOT / mf).is_file():
+            raise ConfigError(f"NEUROROUTE_POLICY=learned needs the router model file (config/settings.yaml "
+                              f"router.model_file = {mf!r} not found); build it with scripts/train_router.py")
     public = PublicDemoSettings(enabled=_truthy(get("NEUROROUTE_PUBLIC_DEMO")),
                                 max_requests_per_minute=_int_env(get, "DEMO_MAX_REQUESTS_PER_MINUTE", 6),
                                 max_requests_per_day=_int_env(get, "DEMO_MAX_REQUESTS_PER_DAY", 300))
     return Settings(mock=_truthy(get("NEUROROUTE_MOCK")), roles=roles, providers=providers, app=app,
                     default_budget_preset=preset, pricing_path=pricing_path,
                     fallback_enabled=True if fallback_raw is None else _truthy(fallback_raw),
-                    public_demo=public)
+                    policy=policy, public_demo=public)

@@ -1,0 +1,458 @@
+{
+ "label": "TEST",
+ "n_questions": 45,
+ "left_out": {
+  "image": 3,
+  "missing_tier": 0
+ },
+ "lambda_chosen": 1000.0,
+ "lambdas": {
+  "blend": 1000.0,
+  "prior": 1000.0,
+  "knn": 1258.9254117941675
+ },
+ "selection": {
+  "similarity": "bm25",
+  "k": 20,
+  "m": 16.0
+ },
+ "best_fixed_tier": "medium",
+ "cheapest_fixed_tier": "small",
+ "routers": {
+  "always-small": {
+   "accuracy": 0.8444444444444444,
+   "cost": 0.00010095422222222221,
+   "share": {
+    "small": 1.0,
+    "medium": 0.0,
+    "strong": 0.0
+   }
+  },
+  "always-medium": {
+   "accuracy": 0.9111111111111111,
+   "cost": 0.00018810644444444444,
+   "share": {
+    "small": 0.0,
+    "medium": 1.0,
+    "strong": 0.0
+   }
+  },
+  "always-strong": {
+   "accuracy": 0.9111111111111111,
+   "cost": 0.00032176000000000004,
+   "share": {
+    "small": 0.0,
+    "medium": 0.0,
+    "strong": 1.0
+   }
+  },
+  "v1 rules": {
+   "accuracy": 0.8666666666666667,
+   "cost": 0.00012092177777777779,
+   "share": {
+    "small": 0.9555555555555556,
+    "medium": 0.022222222222222223,
+    "strong": 0.022222222222222223
+   }
+  },
+  "oracle": {
+   "accuracy": 0.9333333333333333,
+   "cost": 0.00010729822222222222,
+   "share": {
+    "small": 0.9111111111111111,
+    "medium": 0.08888888888888889,
+    "strong": 0.0
+   }
+  },
+  "kNN+prior (learned)": {
+   "accuracy": 0.8666666666666667,
+   "cost": 0.0001746848888888889,
+   "share": {
+    "small": 0.6666666666666666,
+    "medium": 0.15555555555555556,
+    "strong": 0.17777777777777778
+   }
+  },
+  "prior only": {
+   "accuracy": 0.8666666666666667,
+   "cost": 0.00015594466666666668,
+   "share": {
+    "small": 0.6888888888888889,
+    "medium": 0.26666666666666666,
+    "strong": 0.044444444444444446
+   }
+  },
+  "kNN only": {
+   "accuracy": 0.8666666666666667,
+   "cost": 0.0001499837777777778,
+   "share": {
+    "small": 0.6666666666666666,
+    "medium": 0.2,
+    "strong": 0.13333333333333333
+   }
+  },
+  "random mix @ learned cost": {
+   "p_best": 0.8459986995933044,
+   "accuracy": 0.9008443577506647,
+   "cost": 0.0001746848888888889
+  }
+ },
+ "frontier": {
+  "kNN+prior (learned)": {
+   "apgr": 0.2310231023102313,
+   "cost_to_95pct_of_best": 0.00012765733333333334,
+   "cost_to_100pct_of_best": 0.00020832155555555558
+  },
+  "prior only": {
+   "apgr": 0.2673267326732674,
+   "cost_to_95pct_of_best": 0.00015594466666666668,
+   "cost_to_100pct_of_best": 0.0001710571111111111
+  },
+  "kNN only": {
+   "apgr": 0.24752475247524783,
+   "cost_to_95pct_of_best": 0.0001231608888888889,
+   "cost_to_100pct_of_best": null
+  },
+  "v1 rules": {
+   "apgr": 0.25742574257425777,
+   "cost_to_95pct_of_best": 0.00012092177777777779,
+   "cost_to_100pct_of_best": null
+  }
+ },
+ "oracle_gap_closed": {
+  "v1 rules": 0.25000000000000033,
+  "kNN+prior (learned)": 0.25000000000000033,
+  "prior only": 0.25000000000000033,
+  "kNN only": 0.25000000000000033
+ },
+ "paired_bootstrap": {
+  "learned vs v1 rules": {
+   "acc_diff_points": 0.0,
+   "acc_ci95": [
+    -6.666666666666667,
+    6.666666666666667
+   ],
+   "cost_diff_usd": 5.376311111111111e-05,
+   "cost_ci95": [
+    2.419132777777778e-05,
+    8.878103888888887e-05
+   ],
+   "resamples": 10000,
+   "seed": 2026
+  },
+  "learned vs always-small": {
+   "acc_diff_points": 2.2222222222222223,
+   "acc_ci95": [
+    -4.444444444444445,
+    8.88888888888889
+   ],
+   "cost_diff_usd": 7.373066666666666e-05,
+   "cost_ci95": [
+    3.187702777777778e-05,
+    0.00012562182222222221
+   ],
+   "resamples": 10000,
+   "seed": 2026
+  },
+  "learned vs always-medium": {
+   "acc_diff_points": -4.444444444444445,
+   "acc_ci95": [
+    -11.11111111111111,
+    0.0
+   ],
+   "cost_diff_usd": -1.3421555555555563e-05,
+   "cost_ci95": [
+    -5.683452777777778e-05,
+    3.852437777777777e-05
+   ],
+   "resamples": 10000,
+   "seed": 2026
+  },
+  "learned vs always-strong": {
+   "acc_diff_points": -4.444444444444445,
+   "acc_ci95": [
+    -11.11111111111111,
+    0.0
+   ],
+   "cost_diff_usd": -0.0001470751111111111,
+   "cost_ci95": [
+    -0.00019292558333333334,
+    -0.00010690543888888889
+   ],
+   "resamples": 10000,
+   "seed": 2026
+  },
+  "prior only vs v1 rules": {
+   "acc_diff_points": 0.0,
+   "acc_ci95": [
+    -6.666666666666667,
+    6.666666666666667
+   ],
+   "cost_diff_usd": 3.502288888888889e-05,
+   "cost_ci95": [
+    1.519262777777778e-05,
+    6.057749444444443e-05
+   ],
+   "resamples": 10000,
+   "seed": 2026
+  },
+  "kNN only vs v1 rules": {
+   "acc_diff_points": 0.0,
+   "acc_ci95": [
+    0.0,
+    0.0
+   ],
+   "cost_diff_usd": 2.9062e-05,
+   "cost_ci95": [
+    1.1630194444444441e-05,
+    5.211611666666664e-05
+   ],
+   "resamples": 10000,
+   "seed": 2026
+  }
+ },
+ "mcnemar_learned_vs_v1": {
+  "a_only": 1,
+  "b_only": 1,
+  "p_value": 1.0
+ },
+ "calibration": {
+  "ece": 0.043261138957757295,
+  "n": 135,
+  "bins": [
+   {
+    "lo": 0.0,
+    "hi": 0.1,
+    "n": 0
+   },
+   {
+    "lo": 0.1,
+    "hi": 0.2,
+    "n": 0
+   },
+   {
+    "lo": 0.2,
+    "hi": 0.30000000000000004,
+    "n": 0
+   },
+   {
+    "lo": 0.30000000000000004,
+    "hi": 0.4,
+    "n": 0
+   },
+   {
+    "lo": 0.4,
+    "hi": 0.5,
+    "n": 0
+   },
+   {
+    "lo": 0.5,
+    "hi": 0.6000000000000001,
+    "n": 0
+   },
+   {
+    "lo": 0.6000000000000001,
+    "hi": 0.7000000000000001,
+    "n": 1,
+    "mean_p": 0.6899192997228879,
+    "observed": 1.0
+   },
+   {
+    "lo": 0.7000000000000001,
+    "hi": 0.8,
+    "n": 9,
+    "mean_p": 0.7618031122249737,
+    "observed": 0.7777777777777778
+   },
+   {
+    "lo": 0.8,
+    "hi": 0.9,
+    "n": 38,
+    "mean_p": 0.8578232430848871,
+    "observed": 0.7368421052631579
+   },
+   {
+    "lo": 0.9,
+    "hi": 1.0,
+    "n": 87,
+    "mean_p": 0.9564469214733429,
+    "observed": 0.9655172413793104
+   }
+  ],
+  "brier": 0.09315411916976335
+ },
+ "learning_curve": [
+  {
+   "fraction": 0.25,
+   "seed": 1,
+   "n_train": 22,
+   "regret": 0.1249931111111111,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.00016562466666666665
+  },
+  {
+   "fraction": 0.25,
+   "seed": 2,
+   "n_train": 22,
+   "regret": 0.13589777777777776,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.00017652933333333332
+  },
+  {
+   "fraction": 0.25,
+   "seed": 3,
+   "n_train": 22,
+   "regret": 0.13589777777777776,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.00017652933333333332
+  },
+  {
+   "fraction": 0.25,
+   "seed": 4,
+   "n_train": 22,
+   "regret": 0.10151977777777779,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.00014215133333333332
+  },
+  {
+   "fraction": 0.25,
+   "seed": 5,
+   "n_train": 22,
+   "regret": 0.10343888888888889,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.00014407044444444446
+  },
+  {
+   "fraction": 0.5,
+   "seed": 1,
+   "n_train": 43,
+   "regret": 0.09069933333333333,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.0001313308888888889
+  },
+  {
+   "fraction": 0.5,
+   "seed": 2,
+   "n_train": 43,
+   "regret": 0.1400488888888889,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.00018068044444444445
+  },
+  {
+   "fraction": 0.5,
+   "seed": 3,
+   "n_train": 43,
+   "regret": 0.14071955555555557,
+   "accuracy": 0.8222222222222222,
+   "cost": 0.00013690666666666667
+  },
+  {
+   "fraction": 0.5,
+   "seed": 4,
+   "n_train": 43,
+   "regret": 0.11609466666666665,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.00015672622222222222
+  },
+  {
+   "fraction": 0.5,
+   "seed": 5,
+   "n_train": 43,
+   "regret": 0.12304666666666667,
+   "accuracy": 0.8444444444444444,
+   "cost": 0.000141456
+  },
+  {
+   "fraction": 0.75,
+   "seed": 1,
+   "n_train": 64,
+   "regret": 0.08426244444444445,
+   "accuracy": 0.8888888888888888,
+   "cost": 0.00014711622222222224
+  },
+  {
+   "fraction": 0.75,
+   "seed": 2,
+   "n_train": 64,
+   "regret": 0.12621466666666664,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.00016684622222222224
+  },
+  {
+   "fraction": 0.75,
+   "seed": 3,
+   "n_train": 64,
+   "regret": 0.13305622222222221,
+   "accuracy": 0.8444444444444444,
+   "cost": 0.00015146555555555557
+  },
+  {
+   "fraction": 0.75,
+   "seed": 4,
+   "n_train": 64,
+   "regret": 0.12004644444444443,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.000160678
+  },
+  {
+   "fraction": 0.75,
+   "seed": 5,
+   "n_train": 64,
+   "regret": 0.09074644444444445,
+   "accuracy": 0.8888888888888888,
+   "cost": 0.00015360022222222225
+  },
+  {
+   "fraction": 1.0,
+   "seed": 1,
+   "n_train": 86,
+   "regret": 0.1340533333333333,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.0001746848888888889
+  },
+  {
+   "fraction": 1.0,
+   "seed": 2,
+   "n_train": 86,
+   "regret": 0.1340533333333333,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.0001746848888888889
+  },
+  {
+   "fraction": 1.0,
+   "seed": 3,
+   "n_train": 86,
+   "regret": 0.1340533333333333,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.0001746848888888889
+  },
+  {
+   "fraction": 1.0,
+   "seed": 4,
+   "n_train": 86,
+   "regret": 0.1340533333333333,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.0001746848888888889
+  },
+  {
+   "fraction": 1.0,
+   "seed": 5,
+   "n_train": 86,
+   "regret": 0.1340533333333333,
+   "accuracy": 0.8666666666666667,
+   "cost": 0.0001746848888888889
+  }
+ ],
+ "promotion": {
+  "ci_lower_points": -6.666666666666667,
+  "cheaper": false,
+  "condition_a_ci_and_cheaper": false,
+  "condition_b_more_accurate_same_or_lower_cost": false,
+  "promote": false
+ },
+ "bootstrap": {
+  "resamples": 10000,
+  "seed": 2026
+ },
+ "apgr_note": "APGR: mean over 101 cost budgets from always-small's to the best fixed tier's cost of (best sweep accuracy within the budget - small) / (best fixed - small); the sweep is over lambda on this split (hindsight frontier, as in the usual APGR definition)"
+}

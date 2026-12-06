@@ -41,6 +41,7 @@ Spec sources: `docs/MASTER_PROMPT.md` (sections 4, 6, 7, 8 and 10) and the fixed
 | 23 | Answer cache | `neuroroute/api/cache.py` | Same question again within 1 h: answered from memory, 0 calls, $0, original numbers shown. `no_cache` / Run fresh skips it. |
 | 24 | Public-demo limits | `neuroroute/api/demo_limits.py` | Only with `NEUROROUTE_PUBLIC_DEMO=true`: 6/min and 300/day for all visitors, 15 per visitor per 10 min, smaller inputs, no memory reset, own traces only. |
 | 25 | Hosted start | `scripts/start_hosted.py` | Render: API on 127.0.0.1:8000 (private) + dashboard on the public port; if one stops, both stop. |
+| 26 | Learned router (Final Prompt 2) | `neuroroute/learning/router_model.py` (+ `router_data.py`, `router_eval.py`) | Policy `learned` only (`NEUROROUTE_POLICY`; default `v1`): picks the answering tier by p_t - lambda*c_t from a logistic prior + BM25 kNN over the outcome matrix. Guardrails, tools and the budget fit stay rules. Experimental: not promoted on test (section 10). |
 
 The benchmark always runs with the cache and the backup models **off** (`run.json`: `cache: false, fallback: false`).
 
@@ -475,3 +476,23 @@ mode `adaptive_memory` uses `results/<run>/memory.jsonl`, starting **empty**, an
 each request can only learn from earlier requests of the same run (online learning). Plain `adaptive` runs with
 memory off. Inspect with `GET /memory/stats`, clear with `POST /memory/reset?confirm=true`. Settings:
 `config/settings.yaml` → `memory:`.
+
+---
+
+## 10. Learned router (Final Prompt 2): experimental, not the default
+
+**Idea in one line:** for each question, predict p_t = P(correct | question, tier) and the cost c_t of small, medium
+and strong from the outcome matrix (what each tier really answered), then pick the tier with the largest
+p_t - lambda * c_t. lambda is the penalty per dollar (low = willing to pay more).
+
+- **Prior:** one L2 logistic regression per tier (own Newton/IRLS, numpy) on the estimator's features.
+- **kNN:** BM25 (the retrieval tokeniser) over the TRAIN questions, top k, weighted by similarity; blended with the
+  prior: p_t = (sum w_i y_i,t + m prior_t) / (sum w_i + m). No close neighbour -> exactly the prior.
+- **Cost:** kNN-weighted median tokens per tier x reference price (category median as fallback).
+- **Where:** in the plan step after the rule tier, before the budget fit; routing memory is not read under this
+  policy. Rules win: images and bare arithmetic unchanged, high_risk -> strong + verify, code floor, tools by rules.
+- **Data:** `scripts/train_router.py` (train + dev of `results/matrix-*`, never test, never live traffic) ->
+  `models/router/router-<data hash>.json` (JSON, never pickle). `scripts/eval_router.py` reads the frozen test split
+  once -> `results/router-1/`.
+- **Result (test, 45 questions):** same accuracy as v1 (86.7%) at a higher estimated cost, so the pre-registered
+  promotion rule failed; v1 stays the default. Details in PROGRESS.md.

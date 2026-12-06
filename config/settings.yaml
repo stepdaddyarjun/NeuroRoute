@@ -122,6 +122,12 @@ memory:            # P10 routing memory (learns from its OWN traces; never from 
   # similar after each new record on that topic (P10 real demo: 0.80 -> 0.63 -> 0.48). Not a threshold.
   idf_prior_records: 100
 
+router:            # Final Prompt 2: learned routing layer (trained on results/matrix-*; live traffic never trains it)
+  default_policy: v1            # NEUROROUTE_POLICY=learned switches it on; v1 = the rules, unchanged
+  model_file: models/router/router-7636d394939f.json   # named by the hash of its training data (JSON, no pickle)
+  cost_penalty_min: 0           # a request may pass cost_penalty (lambda, per US dollar) in this range;
+  cost_penalty_max: 100000      # presets normal/tight/minimal map to lambdas chosen on dev (in the model file)
+
 budgets:
   normal:
     max_model_calls: 6

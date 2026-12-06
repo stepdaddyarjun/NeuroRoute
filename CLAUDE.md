@@ -14,6 +14,10 @@ important decisions in simple words.
 ## Fixed decisions (these win over MASTER_PROMPT)
 0. **Tiny API budget (user is a student): free tiers first (Groq primary, Gemini backup), at most $1–3 total paid spend, and only if really needed. Ask before anything that could cost money.** Use mock mode by default. Make real calls only for smoke tests, demos and the benchmark, and say beforehand roughly how many calls a command will make.
 1. No LiteLLM. One adapter on the official `openai` SDK. Providers: groq, gemini, openai_compatible. **Five** roles SMALL/MEDIUM/STRONG/VISION/VERIFIER_LLM via `*_PROVIDER`/`*_MODEL` env vars, plus an optional 6th role AUDIO (`AUDIO_PROVIDER`/`AUDIO_MODEL`, speech-to-text; approved in Session 2). The medium tier is required (brief: "moderate → RAG + medium model"). Tiers: trivial/simple → small, moderate → medium, complex → strong, high_risk → strong + verify. Escalation goes one tier up. Timeout 30 s, max 2 retries on 429/5xx (exponential backoff, honour Retry-After), per-provider RPM throttle. Record model, tokens (from `usage`), latency, status and error.
+   - final amendment (approved by the user, 2026-12-07): under policy "learned" (`NEUROROUTE_POLICY=learned`) the
+     answering tier comes from the learned router (argmax p_t - lambda*c_t); high_risk -> strong + verify, tools and
+     the budget fit stay rules. The tier table above is unchanged and is policy "v1", the default unless the
+     promotion rule in PROGRESS.md (Final Prompt 2) is met.
 2. Mock: `NEUROROUTE_MOCK=true` → MockAdapter, outputs start with `[MOCK]`, `mock=true` on every trace and benchmark row. A missing key with mock off is a hard error that names the env var. Never fall back to mock silently. Never fabricate an answer after a failed call.
 3. Cost: `config/pricing.yaml` (source URL + checked date, `TODO-VERIFY` placeholders). Wording: "estimated cost at reference prices". Free tier = $0.
 4. Estimator: rule-based, no LLM, score 0–1 + category + reasons. Length is only a weak feature.

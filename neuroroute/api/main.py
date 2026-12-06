@@ -190,6 +190,18 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
         if req.budget_preset is not None and req.budget_preset not in settings.app.budgets:
             detail = f"unknown budget_preset {req.budget_preset!r}; use one of {sorted(settings.app.budgets)}"
             return _json(error_payload("bad_request", ErrorType.invalid_request, detail), 400)
+        if req.cost_penalty is not None:              # Final Prompt 2: lambda for policy "learned"
+            rc = settings.app.router
+            if not rc.cost_penalty_min <= req.cost_penalty <= rc.cost_penalty_max:
+                detail = (f"cost_penalty must be between {rc.cost_penalty_min:g} and {rc.cost_penalty_max:g} "
+                          "(per US dollar)")
+                return _json(error_payload("bad_request", ErrorType.invalid_request, detail), 400)
+            if public and settings.policy == "learned":
+                floor = router.planner.cost_penalty(req.budget_preset or settings.default_budget_preset, None)[0]
+                if req.cost_penalty < floor:          # the public link may only ask for CHEAPER routing
+                    detail = (f"on the public demo cost_penalty may not be below the preset's {floor:g} "
+                              "(it can only make routing cheaper)")
+                    return _json(error_payload("bad_request", ErrorType.invalid_request, detail), 400)
         if public and len(req.text) > max_chars:      # public cap (2000): refused before any work or count
             return _json(error_payload("bad_input", ErrorType.input_too_long,
                                        f"text is {len(req.text)} characters; the public demo limit is {max_chars}",
@@ -287,6 +299,7 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
                             **(demo.stats() if demo is not None else {})},
             "escalation_enabled": settings.app.escalation.enabled,
             "memory_enabled": settings.app.memory.enabled,
+            "policy": settings.policy,
             "retrieval": {"documents": router.retriever.doc_count, "chunks": len(router.retriever.chunks),
                           "relevance_threshold": settings.app.retrieval.relevance_threshold},
             "budget_presets": sorted(settings.app.budgets),
@@ -306,7 +319,7 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
         result = dry_run(req.text, req.image_b64, settings=settings, prices=router.prices, probe=router.probe,
                          budget_preset=req.budget_preset, confidence_threshold=req.confidence_threshold,
                          request_id=req.request_id, memory=router.memory_for(req),
-                         use_memory_override=req.use_memory)
+                         use_memory_override=req.use_memory, cost_penalty=req.cost_penalty)
         return _json(result)
 
     @app.post("/route")

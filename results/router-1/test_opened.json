@@ -1,0 +1,6 @@
+{
+ "opened_utc": "2026-12-06T21:36:40+00:00",
+ "model_file": "models/router/router-7636d394939f.json",
+ "selection_sha256": "34691e6457dc6a145b70afb96422fb640c05d00fd261c11ffbbf95b30ef12122",
+ "note": "written BEFORE the test split was read; the test split is read exactly once"
+}
