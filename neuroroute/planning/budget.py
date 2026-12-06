@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pydantic import BaseModel, ConfigDict
 
 from neuroroute.core.pricing import PriceTable
-from neuroroute.core.schemas import BudgetAllocation, BudgetSnapshot, LLMCallResult, PlanEstimate
+from neuroroute.core.schemas import BudgetAllocation, BudgetSnapshot, LLMCallResult, PlanEstimate, TranscriptionResult
 
 
 class BudgetError(RuntimeError):
@@ -69,6 +69,17 @@ class BudgetManager:
             cost += self.prices.reference_cost(model, tin, tout)[0]
             self.billed_cost_usd += self.prices.billed_cost(provider, model, tin, tout)
         self.estimated_cost_usd += cost
+        return cost
+
+    def charge_transcription(self, actual: TranscriptionResult) -> float:
+        """Session 2: a transcription is 1 model call, priced per billed second of audio (no tokens). A failed
+        call counts as a call too, at $0 (nothing was transcribed, so nothing is billed)."""
+        self.model_calls += 1
+        if actual.status != "ok":
+            return 0.0
+        cost = self.prices.audio_reference_cost(actual.model, actual.billed_s)[0]
+        self.estimated_cost_usd += cost
+        self.billed_cost_usd += self.prices.audio_billed_cost(actual.provider, actual.model, actual.billed_s)
         return cost
 
     def record_escalation(self) -> None:

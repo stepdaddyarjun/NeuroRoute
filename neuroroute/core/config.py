@@ -8,6 +8,9 @@ Design rules:
 - Reliability session: a role may name a BACKUP (*_FALLBACK_PROVIDER / *_FALLBACK_MODEL). It is used only when the
   main provider is busy or down (429 / 5xx / timeout / connection), never for a bad key or a bad request, never
   mock. NEUROROUTE_FALLBACK=false switches it off; the benchmark always switches it off.
+- Session 2: a 6th role AUDIO (AUDIO_PROVIDER / AUDIO_MODEL, speech-to-text, no reasoning effort, no backup). It is
+  OPTIONAL: text and image requests never need it. An audio request without it fails with audio_not_configured
+  (in mock mode too: setting AUDIO_* is how voice input is switched on).
 """
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from neuroroute.core.redact import register_secret
-from neuroroute.core.schemas import ComplexityCategory, ModelRole, NodeType
+from neuroroute.core.schemas import CHAT_ROLES, ComplexityCategory, ModelRole, NodeType
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SETTINGS_PATH = ROOT / "config" / "settings.yaml"
@@ -65,7 +68,10 @@ ROLE_ENV_PREFIX: dict[ModelRole, str] = {
     ModelRole.strong: "STRONG_LLM",
     ModelRole.vision: "VISION_LLM",
     ModelRole.verifier: "VERIFIER_LLM",
+    ModelRole.audio: "AUDIO",            # AUDIO_PROVIDER / AUDIO_MODEL (Session 2)
 }
+OPTIONAL_ROLES = {ModelRole.audio}
+AUDIO_SETUP_HINT = "add AUDIO_PROVIDER=groq and AUDIO_MODEL=whisper-large-v3-turbo to .env"
 
 
 class ProviderConfig(_Strict):
@@ -106,6 +112,7 @@ class RoleConfig(_Strict):
     reasoning_effort: str | None = None   # *_REASONING_EFFORT; None/empty = not sent
     fallback_provider: str | None = None  # *_FALLBACK_PROVIDER; None = no backup for this role
     fallback_model: str | None = None     # *_FALLBACK_MODEL (no reasoning effort is sent to the backup)
+    provider_set: bool = True             # *_PROVIDER was given (chat roles default to groq; AUDIO must name it)
 
     @property
     def has_fallback(self) -> bool:
@@ -150,6 +157,21 @@ class AdapterSettings(_Strict):
 class AnalyzerSettings(_Strict):
     max_image_bytes: int = 3_000_000
     max_text_chars: int = 8000
+
+
+AUDIO_FORMATS = ("flac", "mp3", "mp4", "mpeg", "mpga", "m4a", "ogg", "wav", "webm")
+
+
+class AudioSettings(_Strict):
+    """Session 2: limits for voice input, checked BEFORE any call (WAV length too; other formats after transcription)."""
+    max_mb: float = Field(default=5, gt=0, le=25)          # Groq's free tier allows 25 MB
+    max_seconds: float = Field(default=60, gt=0, le=3600)
+    no_speech_prob: float = Field(default=0.6, ge=0, le=1)  # every segment above this = no speech
+    formats: list[str] = Field(default_factory=lambda: list(AUDIO_FORMATS))
+
+    @property
+    def max_bytes(self) -> int:
+        return int(self.max_mb * 1_000_000)
 
 
 class EstimatorSettings(_Strict):
@@ -251,6 +273,7 @@ class AppSettings(_Strict):
     calculator: CalculatorSettings = CalculatorSettings()
     escalation: EscalationSettings = EscalationSettings()
     memory: MemorySettings = MemorySettings()
+    audio: AudioSettings = AudioSettings()
     confidence: ConfidenceSettings
 
 
@@ -288,6 +311,11 @@ class Settings(_Strict):
         """Everything that would stop a REAL call for this role (empty list = ready)."""
         rc = self.roles[role]
         problems: list[str] = []
+        if role == ModelRole.audio and (rc.model == UNSET_MODEL or not rc.provider_set):
+            missing = [v for v, ok in (("AUDIO_PROVIDER", rc.provider_set), ("AUDIO_MODEL", rc.model != UNSET_MODEL))
+                       if not ok]
+            return [f"{' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set: voice input is off "
+                    f"({AUDIO_SETUP_HINT})"]
         if rc.provider not in self.providers:
             return [f"{rc.env_prefix}_PROVIDER={rc.provider!r} is not a known provider "
                     f"(use one of: {', '.join(PROVIDER_SPECS)})"]
@@ -313,7 +341,16 @@ class Settings(_Strict):
         return rc, self.providers[rc.provider]
 
     def real_mode_problems(self) -> dict[str, list[str]]:
-        return {r.value: p for r in ModelRole if (p := self.role_problems(r))}
+        """Problems of the chat roles (AUDIO is optional: see audio_problems)."""
+        return {r.value: p for r in CHAT_ROLES if (p := self.role_problems(r))}
+
+    def audio_problems(self) -> list[str]:
+        """Why an audio request cannot be transcribed. Mock mode needs no key, but AUDIO_* must still be set."""
+        if self.mock:
+            rc = self.roles[ModelRole.audio]
+            probs = self.role_problems(ModelRole.audio)
+            return probs if (rc.model == UNSET_MODEL or not rc.provider_set) else []
+        return self.role_problems(ModelRole.audio)
 
     def model_for(self, role: ModelRole) -> str:
         return self.roles[role].model
@@ -371,6 +408,11 @@ def load_settings(env: Mapping[str, str] | None = None, *,
 
     roles: dict[ModelRole, RoleConfig] = {}
     for role, prefix in ROLE_ENV_PREFIX.items():
+        if role == ModelRole.audio:     # speech-to-text: no reasoning effort, no backup model
+            roles[role] = RoleConfig(role=role, provider=(get("AUDIO_PROVIDER") or "groq").lower(),
+                                     model=get("AUDIO_MODEL") or UNSET_MODEL,
+                                     provider_set=get("AUDIO_PROVIDER") is not None)
+            continue
         effort = (get(f"{prefix}_REASONING_EFFORT") or "").lower() or None
         if effort is not None and effort not in REASONING_EFFORTS:
             raise ConfigError(f"{prefix}_REASONING_EFFORT={effort!r} must be one of {', '.join(REASONING_EFFORTS)} "

@@ -22,7 +22,10 @@ def test_health_never_shows_keys(tracer):
     body = r.json()
     assert body["mock"] is True and body["status"] == "ok"
     assert body["providers"]["groq"]["key_set"] is True and body["providers"]["gemini"]["key_set"] is False
-    assert set(body["roles"]) == {"small", "medium", "strong", "vision", "verifier"}
+    # Session 2: a 6th, OPTIONAL role (voice input). Not set up here, and the status is still "ok".
+    assert set(body["roles"]) == {"small", "medium", "strong", "vision", "verifier", "audio"}
+    assert body["roles"]["audio"]["optional"] is True and body["roles"]["audio"]["ready"] is False
+    assert body["audio"]["enabled"] is False
     assert FAKE_KEY not in r.text
 
 
@@ -103,7 +106,7 @@ def test_empty_input_is_a_readable_400(client):
     r = client.post("/route", json={"text": "   "})
     body = r.json()
     assert r.status_code == 400 and body["type"] == "input_empty" and body["title"] == "There is nothing to answer."
-    assert "request needs text, an image, or both" in body["detail"]
+    assert "request needs text, an image, audio, or a combination" in body["detail"]   # Session 2 wording
 
 
 def test_real_mode_missing_key_is_503(tracer):

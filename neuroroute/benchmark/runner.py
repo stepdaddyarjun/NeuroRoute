@@ -30,7 +30,7 @@ from neuroroute.benchmark.dataset import IMAGES_DIR, Case, GraderName, source_na
 from neuroroute.benchmark.graders import Grade, Judge, grade
 from neuroroute.core.config import ConfigError, Settings
 from neuroroute.core.pricing import PriceTable
-from neuroroute.core.schemas import ModelRole, Mode, NodeStatus, NodeType, RouteRequest, Trace
+from neuroroute.core.schemas import CHAT_ROLES, ModelRole, Mode, NodeStatus, NodeType, RouteRequest, Trace
 from neuroroute.learning.memory import RoutingMemory, plan_tier
 from neuroroute.planning.planner import dry_run
 
@@ -121,11 +121,11 @@ def write_run_meta(out_dir: Path, settings: Settings, cases_path: Path | list[Pa
         "cases_files": sorted(set(meta.get("cases_files", [])) | {str(p) for p in _paths(cases_path)}),
         "sources": sorted(set(meta.get("sources", [])) | {source_name(p) for p in _paths(cases_path)}),
         "modes": sorted(set(meta.get("modes", [])) | {m.value for m in modes}),
-        "models": {r.value: settings.model_for(r) for r in ModelRole},
-        "reasoning_effort": {r.value: settings.roles[r].reasoning_effort for r in ModelRole},
-        "role_labels": {r.value: settings.label_for(r) for r in ModelRole},
+        "models": {r.value: settings.model_for(r) for r in CHAT_ROLES},
+        "reasoning_effort": {r.value: settings.roles[r].reasoning_effort for r in CHAT_ROLES},
+        "role_labels": {r.value: settings.label_for(r) for r in CHAT_ROLES},
         "judge": f"llm_judge uses the VERIFIER_LLM role ({settings.model_for(ModelRole.verifier)})",
-        "prices": PriceTable.load(settings.pricing_path).snapshot([settings.model_for(r) for r in ModelRole],
+        "prices": PriceTable.load(settings.pricing_path).snapshot([settings.model_for(r) for r in CHAT_ROLES],
                                                                   settings.pricing_path),
         "labels": {"cost": "estimated cost at reference prices",
                    "confidence": "heuristic confidence (not a calibrated probability)"},

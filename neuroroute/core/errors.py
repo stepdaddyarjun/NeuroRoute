@@ -36,6 +36,14 @@ class ErrorType(StrEnum):
     image_invalid = "image_invalid"
     invalid_request = "invalid_request"    # OUR API rejected the request (bad JSON / field / mode / preset)
     not_found = "not_found"                # e.g. no trace with this request_id
+    # Session 2: voice input
+    audio_invalid = "audio_invalid"        # unknown format / not decodable
+    audio_too_long = "audio_too_long"      # longer than audio.max_seconds
+    audio_too_large = "audio_too_large"    # bigger than audio.max_mb
+    empty_transcript = "empty_transcript"  # the recording had no speech we could hear
+    transcription_failed = "transcription_failed"   # the speech service did not answer
+    audio_not_configured = "audio_not_configured"   # AUDIO_PROVIDER / AUDIO_MODEL missing
+    plan_needs_text = "plan_needs_text"    # /plan (dry run) got audio: it cannot transcribe
     unknown = "unknown"
 
 
@@ -104,8 +112,8 @@ CATALOGUE: dict[ErrorType, tuple[str, str, str]] = {
         "Pick a larger budget, or ask a simpler question."),
     ErrorType.input_empty: (
         "There is nothing to answer.",
-        "The question is empty and no image was attached.",
-        "Type a question, attach an image, or both."),
+        "The question is empty and no image or audio was attached.",
+        "Type a question, attach an image or record a question."),
     ErrorType.input_too_long: (
         "The question is too long.",
         "It is {length} characters; the limit is {limit}.",
@@ -122,6 +130,34 @@ CATALOGUE: dict[ErrorType, tuple[str, str, str]] = {
         "That wasn't found.",
         "There is no saved request with this id.",
         "Check the id, or pick one from the Traces list."),
+    ErrorType.audio_invalid: (
+        "This audio format isn't supported.",
+        "We accept mp3, wav, m4a, ogg, webm, flac and mp4.",
+        "Record again, or upload one of those formats."),
+    ErrorType.audio_too_long: (
+        "This recording is too long.",
+        "The demo accepts up to 60 seconds (5 MB).",
+        "Ask a shorter question."),
+    ErrorType.audio_too_large: (
+        "This recording is too long.",
+        "The demo accepts up to 60 seconds (5 MB).",
+        "Ask a shorter question."),
+    ErrorType.empty_transcript: (
+        "We couldn't hear any speech.",
+        "The recording seems silent or too quiet.",
+        "Try again closer to the microphone."),
+    ErrorType.transcription_failed: (
+        "We couldn't turn the audio into text.",
+        "The speech service didn't answer.",
+        "Try again, or type your question."),
+    ErrorType.audio_not_configured: (
+        "Voice input isn't set up on this server.",
+        "The speech model isn't configured.",
+        "Type your question instead."),
+    ErrorType.plan_needs_text: (
+        "The planning preview needs text.",
+        "Audio is transcribed when you Route.",
+        "Click Route, or type the question to preview its plan."),
     ErrorType.unknown: (
         "Something unexpected went wrong.",
         "The details are below.",

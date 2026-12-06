@@ -19,10 +19,12 @@ TERMINATION_TEXT = {
     "unrecoverable_error": "unrecoverable error",
     "baseline_complete": "fixed pipeline complete",
     "no_fix_available": "no fix available",
+    "empty_transcript": "no speech heard",
+    "audio_too_long": "recording too long",
 }
 
 NODE_ROLE = {"llm_small": "small", "llm_medium": "medium", "llm_strong": "strong", "vision": "vision",
-             "verify": "verifier"}
+             "verify": "verifier", "transcribe": "audio"}
 MODEL_NODES = set(NODE_ROLE)
 TIER_WORD = {"llm_small": "the small model", "llm_medium": "the medium model", "llm_strong": "the strong model",
              "vision": "the vision model"}
@@ -56,7 +58,7 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
             "evaluation": cs.get("evaluation"), "evaluations": cs.get("evaluations") or [],
             "escalation_count": data.get("escalation_count", 0), "escalations": data.get("escalations") or [],
             "budget": budget, "input_text": data.get("input_text", ""), "timestamp": data.get("timestamp"),
-            "has_image": bool(data.get("has_image")),
+            "has_image": bool(data.get("has_image")), "has_audio": bool(data.get("has_audio")),
             # reliability session (older traces: absent -> no card, no notes, not cached)
             "error_info": data.get("error_info"), "notes": data.get("notes") or [],
             "cached": bool(data.get("cached")), "cached_age_s": data.get("cached_age_s"),
@@ -204,8 +206,8 @@ ERROR_TEXT: dict[str, dict[str, str]] = {
         "short": "time limit reached"},
     "input_empty": {
         "title": "There is nothing to answer.",
-        "explain": "The question is empty and no image was attached.",
-        "try": "Type a question, attach an image, or both.",
+        "explain": "The question is empty and no image or audio was attached.",
+        "try": "Type a question, attach an image or record a question.",
         "short": "empty question"},
     "input_too_long": {
         "title": "The question is too long.",
@@ -233,6 +235,42 @@ ERROR_TEXT: dict[str, dict[str, str]] = {
         "explain": "There is no saved request with this id.",
         "try": "Check the id, or pick one from the Traces list.",
         "short": "not found"},
+    # Session 2: voice input
+    "audio_invalid": {
+        "title": "This audio format isn't supported.",
+        "explain": "We accept mp3, wav, m4a, ogg, webm, flac and mp4.",
+        "try": "Record again, or upload one of those formats.",
+        "short": "audio format"},
+    "audio_too_long": {
+        "title": "This recording is too long.",
+        "explain": "The demo accepts up to 60 seconds (5 MB).",
+        "try": "Ask a shorter question.",
+        "short": "recording too long"},
+    "audio_too_large": {
+        "title": "This recording is too long.",
+        "explain": "The demo accepts up to 60 seconds (5 MB).",
+        "try": "Ask a shorter question.",
+        "short": "recording too large"},
+    "empty_transcript": {
+        "title": "We couldn't hear any speech.",
+        "explain": "The recording seems silent or too quiet.",
+        "try": "Try again closer to the microphone.",
+        "short": "no speech heard"},
+    "transcription_failed": {
+        "title": "We couldn't turn the audio into text.",
+        "explain": "The speech service didn't answer.",
+        "try": "Try again, or type your question.",
+        "short": "transcription failed"},
+    "audio_not_configured": {
+        "title": "Voice input isn't set up on this server.",
+        "explain": "The speech model isn't configured.",
+        "try": "Type your question instead.",
+        "short": "voice input off"},
+    "plan_needs_text": {
+        "title": "The planning preview needs text.",
+        "explain": "Audio is transcribed when you Route.",
+        "try": "Click Route, or type the question to preview its plan.",
+        "short": "needs text"},
     "unknown": {
         "title": "Something unexpected went wrong.",
         "explain": "The details are below.",
@@ -557,9 +595,10 @@ PAD_TOP, PAD_BOTTOM = 4, 8
 
 # colour family of each node type (the three logo clusters are the three model tiers)
 TIER = {"llm_small": "small", "llm_medium": "medium", "llm_strong": "strong", "vision": "vision",
-        "verify": "verify", "retrieve": "tool", "calculator": "tool"}
+        "verify": "verify", "retrieve": "tool", "calculator": "tool", "transcribe": "audio"}
 TIER_LABEL = {"llm_small": "Small model", "llm_medium": "Medium model", "llm_strong": "Strong model",
-              "vision": "Vision model", "verify": "Verifier", "retrieve": "Retrieval", "calculator": "Calculator"}
+              "vision": "Vision model", "verify": "Verifier", "retrieve": "Retrieval", "calculator": "Calculator",
+              "transcribe": "Speech-to-text"}
 
 
 def node_layers(nodes: list[dict]) -> dict[str, int]:
@@ -591,8 +630,41 @@ def _short_condition(cond: str | None) -> str:
     return SHORT_CONDITION.get(cond, cond.replace("if_", "if ").replace("_", " "))
 
 
+# ---------------------------------------------------------------- audio (Session 2)
+
+def audio_view(result: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The transcribe node of the FIRST attempt (an escalation never re-transcribes): what was heard, how long, what
+    it cost. None when the request had no audio."""
+    for r in (result or {}).get("node_results") or []:
+        if r.get("type") == "transcribe":
+            a = r.get("audio") or {}
+            return {"status": r.get("status"), "model": model_label(r) or "speech model",
+                    "transcript": (a.get("transcript") or "").strip(), "duration_s": a.get("duration_s"),
+                    "billed_s": a.get("billed_s"), "words": a.get("word_count", 0), "no_speech": a.get("no_speech"),
+                    "format": a.get("audio_format"), "latency_ms": r.get("latency_ms"), "cost_usd": r.get("cost_usd")}
+    return None
+
+
+def fmt_seconds(s: float | None) -> str:
+    return NOT_RECORDED if s is None else f"{s:.1f} s"
+
+
+def heard_line(result: dict[str, Any] | None) -> str | None:
+    """'Heard: “what is …” · 4.0 s audio' - exactly what the router received from the recording."""
+    av = audio_view(result)
+    if av is None:
+        return None
+    if av["status"] != "executed" or not av["transcript"]:
+        why = (node_failure(next(r for r in result["node_results"] if r.get("type") == "transcribe")) or {})
+        return f"Heard: nothing usable · {why.get('title', 'no transcript')}"
+    return f"Heard: “{av['transcript']}” · {fmt_seconds(av['duration_s'])} audio"
+
+
 def _node_sub(node: dict, res: dict | None, models: dict[str, str]) -> str:
     t = node["type"]
+    if t == "transcribe" and res and res.get("status") == "executed":
+        a = res.get("audio") or {}
+        return f"{model_label(res)} · {fmt_seconds(a.get('duration_s'))}"
     if t == "retrieve":
         return f"bm25 k={node.get('params', {}).get('top_k', '?')}"
     if t == "calculator":
@@ -673,7 +745,9 @@ def layout_graph(result: dict[str, Any], models: dict[str, str] | None = None) -
 
     words = len((result.get("input_text") or "").split())
     has_image = result.get("has_image") or any(n["type"] == "vision" for a in atts for n in a["plan"]["nodes"])
-    req_sub = (f"{words} words" if words else "no text") + (" + image" if has_image else "")
+    has_audio = result.get("has_audio") or any(n["type"] == "transcribe" for a in atts for n in a["plan"]["nodes"])
+    req_sub = ((f"{words} words" if words else "no text") + (" + image" if has_image else "")
+               + (" + audio" if has_audio else ""))
     prev = stage("s:input", "REQUEST", req_sub)
     est = stage("s:analyze", "ESTIMATE",
                 f"complexity {cx['score']:.2f} · {cx['category'].replace('_', ' ')}" if cx else f"fixed · {mode}")
@@ -822,6 +896,9 @@ def _node_line(node: dict, res: dict, plan_node: dict, escalation: bool) -> dict
     elif t == "verify":
         m = re.search(r": (supported|unsupported|unsure)", reason)
         text = f"{model_label(res)} · verdict {m.group(1) if m else 'missing'}"
+    elif t == "transcribe":
+        a = res.get("audio") or {}
+        text = f"{model_label(res)} · {fmt_seconds(a.get('duration_s'))} audio → {a.get('word_count', 0)} words"
     else:
         text = f"{model_label(res)} · {res.get('input_tokens', 0)}→{res.get('output_tokens', 0)} tok"
         if res.get("reasoning_tokens") is not None:
@@ -1100,6 +1177,10 @@ def _row_note(r: dict[str, Any]) -> str:
     nf = node_failure(r)
     if nf:
         return nf["title"]
+    if r.get("type") == "transcribe" and r.get("audio"):
+        a = r["audio"]
+        return (f"{fmt_seconds(a.get('duration_s'))} audio, billed {fmt_seconds(a.get('billed_s'))}, "
+                f"{a.get('word_count', 0)} words")
     if r.get("fallback_from"):
         parts = [f"{_provider(a.get('provider'))}: {a.get('output_tokens', 0)} tok, {fmt_usd(a.get('cost_usd'))}"
                  for a in r.get("fallback_attempts") or []]
@@ -1346,8 +1427,14 @@ def why_cards(result: dict[str, Any], models: dict[str, str] | None = None) -> l
     if any(n["type"] == "vision" for n in plan["nodes"]):
         items.append({"title": "Vision", "text": "The request carries an image, so it goes only to the vision "
                                                  "model.", "rule": ""})
-    used = [t for t, on in (("Documents", "Why retrieval?" in qs), ("calculator", "Why the calculator?" in qs),
-                            ("verifier", "Why verify?" in qs), ("image", any(i["title"] == "Vision" for i in items)))
+    has_audio = any(n["type"] == "transcribe" for n in plan["nodes"])
+    if has_audio:
+        audio_rule = _decisions(plan).get("audio", {}).get("reason", "")
+        items.insert(0, {"title": "Audio", "text": "Audio detected → transcribed first, then routed as text.",
+                         "rule": audio_rule})
+    used = [t for t, on in (("audio", has_audio), ("Documents", "Why retrieval?" in qs),
+                            ("calculator", "Why the calculator?" in qs), ("verifier", "Why verify?" in qs),
+                            ("image", any(i["title"] == "Vision" for i in items)))
             if on]
     headline = " + ".join(used) if used else "Model only"
     cards.append({"kicker": "CONTEXT & TOOLS", "tone": "tool", "headline": headline[:1].upper() + headline[1:],
@@ -1824,6 +1911,7 @@ def trace_rows(traces: list[dict[str, Any]], query: str = "") -> list[dict[str, 
                     "cached": bool(t.get("cached")),
                     "learned": bool(mv and mv["changed"]),
                     "text": text if len(text) <= 70 else text[:69].rstrip() + "…", "has_image": bool(t.get("has_image")),
+                    "has_audio": bool(t.get("has_audio")),
                     "complexity": cx.get("score"), "category": cx.get("category"),
                     "nodes": len(t.get("nodes_executed") or []), "latency_ms": t.get("total_latency_ms"),
                     "cost": t.get("estimated_cost_usd"), "confidence": t.get("confidence"),

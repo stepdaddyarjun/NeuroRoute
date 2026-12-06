@@ -15,6 +15,9 @@
   provider_down, invalid_key, model_not_found, content_blocked, bad_request, bad_response. A 429 with Retry-After
   blocks the shared provider throttle for that long, so other requests wait (or fail fast) instead of each
   hitting the same 429. A queue wait over max_queue_wait_s fails fast as rate_limited.
+- Session 2: transcribe() sends a recording to the OpenAI-compatible /audio/transcriptions endpoint (Groq Whisper),
+  with the SAME timeout, 429/5xx retries + Retry-After, shared per-provider throttle (so it queues with Groq chat
+  calls) and redaction. The audio bytes are sent and then forgotten: never logged, never returned.
 """
 from __future__ import annotations
 
@@ -26,13 +29,13 @@ from typing import Any
 
 import openai
 
-from neuroroute.adapters.base import Message, RetryGuard, clean_output, guard_image
+from neuroroute.adapters.base import Message, RetryGuard, clean_output, guard_audio, guard_image
 from neuroroute.adapters.throttle import Throttle, ThrottleWaitTooLong
 from neuroroute.core.config import AdapterSettings, is_gpt_oss
 from neuroroute.core.errors import ErrorType
 from neuroroute.core.redact import redact
 from neuroroute.core.schemas import (EMPTY_ANSWER_ERROR, RETRIED_EMPTY_AFTER_REASONING, CallStatus, EffortAttempt,
-                                     LLMCallResult, ModelRole)
+                                     LLMCallResult, ModelRole, TranscriptionResult)
 
 
 def _status_code(exc: Exception) -> int | None:
@@ -216,15 +219,15 @@ class OpenAICompatAdapter:
             kwargs["extra_body"] = {"include_reasoning": False}
         return kwargs
 
-    def _request(self, kwargs: dict[str, Any], effort: str | None) -> LLMCallResult:
-        """One request, with the 429/5xx retries."""
-        start = self._clock()
+    def _send(self, call: Callable[[], Any]) -> tuple[Any, int, dict[str, Any] | None]:
+        """Send one request with the throttle and the 429/5xx retries. Returns (response, attempts, None) or
+        (None, attempts, error fields). Shared by chat calls and transcriptions."""
         attempts = 0
         while True:
             attempts += 1
             try:
                 self.throttle.wait(self.settings.max_queue_wait_s)
-                resp = self.client.chat.completions.create(**kwargs)
+                return call(), attempts, None
             except Exception as exc:  # noqa: BLE001 - every failure becomes a recorded error result
                 retry_after = exc.wait_s if isinstance(exc, ThrottleWaitTooLong) else _retry_after_seconds(exc)
                 code = _status_code(exc)
@@ -243,34 +246,86 @@ class OpenAICompatAdapter:
                         self._sleep(delay)
                         continue
                     message += f" (server asked to wait {delay:.0f}s - likely a free-tier limit; not waiting)"
-                return self._result(CallStatus.error, start, attempts, effort, error=message, error_type=kind.value,
-                                    retry_after_s=round(retry_after, 1) if retry_after is not None else None)
+                return None, attempts, {"error": message, "error_type": kind.value,
+                                        "retry_after_s": round(retry_after, 1) if retry_after is not None else None}
 
-            try:
-                usage = getattr(resp, "usage", None)
-                choice = resp.choices[0] if getattr(resp, "choices", None) else None
-                if choice is None:
-                    raise ValueError("the reply had no choices")
-                raw_text = choice.message.content if choice.message else None
-                if raw_text is not None and not isinstance(raw_text, str):
-                    raise ValueError(f"the reply's content is a {type(raw_text).__name__}, not text")
-                text = clean_output(raw_text)
-                finish = getattr(choice, "finish_reason", None)
-                input_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
-                output_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
-            except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
-                return self._result(CallStatus.error, start, attempts, effort, error_type=ErrorType.bad_response.value,
-                                    error=redact(f"malformed reply: {type(exc).__name__}: {exc}")[:500])
-            if isinstance(finish, str) and finish.lower() in BLOCKED_FINISH and not text:
-                return self._result(CallStatus.error, start, attempts, effort, finish_reason=finish,
-                                    error_type=ErrorType.content_blocked.value,
-                                    input_tokens=input_tokens, output_tokens=output_tokens,
-                                    usage_reported=usage is not None,
-                                    error=f"the provider blocked the reply (finish_reason={finish!r})")
-            return self._result(
-                CallStatus.ok, start, attempts, effort, text=text,
-                finish_reason=finish, truncated=finish == "length",
-                input_tokens=input_tokens, output_tokens=output_tokens,
-                reasoning_tokens=_reasoning_tokens(usage) if usage is not None else None,
-                usage_reported=usage is not None,
-            )
+    def _request(self, kwargs: dict[str, Any], effort: str | None) -> LLMCallResult:
+        """One request, with the 429/5xx retries."""
+        start = self._clock()
+        resp, attempts, err = self._send(lambda: self.client.chat.completions.create(**kwargs))
+        if err is not None:
+            return self._result(CallStatus.error, start, attempts, effort, **err)
+        try:
+            usage = getattr(resp, "usage", None)
+            choice = resp.choices[0] if getattr(resp, "choices", None) else None
+            if choice is None:
+                raise ValueError("the reply had no choices")
+            raw_text = choice.message.content if choice.message else None
+            if raw_text is not None and not isinstance(raw_text, str):
+                raise ValueError(f"the reply's content is a {type(raw_text).__name__}, not text")
+            text = clean_output(raw_text)
+            finish = getattr(choice, "finish_reason", None)
+            input_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+            output_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            return self._result(CallStatus.error, start, attempts, effort, error_type=ErrorType.bad_response.value,
+                                error=redact(f"malformed reply: {type(exc).__name__}: {exc}")[:500])
+        if isinstance(finish, str) and finish.lower() in BLOCKED_FINISH and not text:
+            return self._result(CallStatus.error, start, attempts, effort, finish_reason=finish,
+                                error_type=ErrorType.content_blocked.value,
+                                input_tokens=input_tokens, output_tokens=output_tokens,
+                                usage_reported=usage is not None,
+                                error=f"the provider blocked the reply (finish_reason={finish!r})")
+        return self._result(
+            CallStatus.ok, start, attempts, effort, text=text,
+            finish_reason=finish, truncated=finish == "length",
+            input_tokens=input_tokens, output_tokens=output_tokens,
+            reasoning_tokens=_reasoning_tokens(usage) if usage is not None else None,
+            usage_reported=usage is not None,
+        )
+
+    # ------------------------------------------------------------ speech-to-text (Session 2)
+    def transcribe(self, audio_bytes: bytes, filename: str, fmt: str, *,
+                   no_speech_prob: float = 0.6, min_billed_s: float = 10.0) -> TranscriptionResult:
+        """One transcription (Groq Whisper via the OpenAI SDK). Never raises; never invents a transcript.
+        duration_s = end of the last segment (0 if none); billed_s = max(duration_s, min_billed_s);
+        no_speech = the text is empty or every segment's no_speech_prob is above the threshold."""
+        guard_audio(self.role)
+        start = self._clock()
+        resp, attempts, err = self._send(lambda: self.client.audio.transcriptions.create(
+            file=(filename, audio_bytes), model=self.model, response_format="verbose_json", temperature=0))
+
+        def result(status: CallStatus, **kw: Any) -> TranscriptionResult:
+            return TranscriptionResult(provider=self.provider, model=self.model, status=status, attempts=attempts,
+                                       latency_ms=round((self._clock() - start) * 1000, 1), **kw)
+        if err is not None:
+            return result(CallStatus.error, **err)
+        try:
+            text, segments = transcript_fields(resp)
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            return result(CallStatus.error, error_type=ErrorType.bad_response.value,
+                          error=redact(f"malformed transcription: {type(exc).__name__}: {exc}")[:500])
+        duration = max((s["end"] for s in segments), default=0.0)
+        silent = not text or (bool(segments) and all(s["no_speech_prob"] > no_speech_prob for s in segments))
+        return result(CallStatus.ok, text=text, duration_s=round(duration, 2), segments=len(segments),
+                      billed_s=round(max(duration, min_billed_s), 2), no_speech=silent)
+
+
+def _field(obj: Any, name: str) -> Any:
+    return obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
+
+
+def transcript_fields(resp: Any) -> tuple[str, list[dict[str, float]]]:
+    """(text, segments with end / no_speech_prob) from a verbose_json reply (an SDK object, a dict or a string)."""
+    if isinstance(resp, str):
+        return resp.strip(), []
+    text = _field(resp, "text")
+    if text is not None and not isinstance(text, str):
+        raise ValueError(f"the transcript is a {type(text).__name__}, not text")
+    segments = []
+    for seg in _field(resp, "segments") or []:
+        end = _field(seg, "end")
+        prob = _field(seg, "no_speech_prob")
+        segments.append({"end": float(end) if end is not None else 0.0,
+                         "no_speech_prob": float(prob) if prob is not None else 0.0})
+    return (text or "").strip(), segments

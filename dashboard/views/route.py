@@ -17,6 +17,12 @@ from dashboard.components.flow import build_pathway
 ROOT = Path(__file__).resolve().parents[2]
 IMAGES = ROOT / "data" / "images"
 IMAGE_TYPES = ["png", "jpg", "jpeg", "webp", "gif"]
+# Session 2: voice input. Same list and limit as config/settings.yaml (the API checks again and has the last word).
+AUDIO_TYPES = ["mp3", "wav", "m4a", "ogg", "webm", "flac", "mp4", "mpeg", "mpga"]
+AUDIO_MAX_BYTES = 5_000_000
+AUDIO_MIME = {"audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav", "audio/mpeg": "mp3",
+              "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/ogg": "ogg", "audio/webm": "webm",
+              "audio/flac": "flac", "video/mp4": "mp4", "video/webm": "webm"}
 
 
 # ---------------------------------------------------------------- demo scenarios (read from the P4 script)
@@ -48,6 +54,8 @@ def _init_state(health: dict | None) -> None:
     ss.setdefault("prompt", "")
     ss.setdefault("image", None)          # {"name", "bytes"}
     ss.setdefault("uploader_n", 0)
+    ss.setdefault("audio", None)          # {"name", "bytes", "format"} (Session 2)
+    ss.setdefault("audio_n", 0)
     ss.setdefault("preset", (health or {}).get("default_budget_preset", "normal"))
     if "threshold" not in ss:
         ss.threshold = _default_threshold(health)
@@ -87,12 +95,44 @@ def _remove_image() -> None:
     ss.uploader_n += 1
 
 
+def audio_format(name: str | None, mime: str | None) -> str | None:
+    """'question.MP3' -> 'mp3'; a recording with no usable name -> from its type (st.audio_input gives audio/wav)."""
+    ext = (name or "").rsplit(".", 1)[-1].lower() if "." in (name or "") else ""
+    if ext in AUDIO_TYPES:
+        return ext
+    return AUDIO_MIME.get((mime or "").split(";")[0].strip().lower())
+
+
+def _audio_added(key: str) -> None:
+    """A recording (st.audio_input) or an uploaded file. Too large -> the plain card, no request is sent."""
+    ss = _ss()
+    f = ss.get(key)
+    if f is None:
+        return
+    data = f.getvalue()
+    if len(data) > AUDIO_MAX_BYTES:
+        ss.audio = None
+        ss.audio_n += 1
+        ss.error = {"kind": "http", "status": None, "info": {"type": "audio_too_large"},
+                    "message": f"the recording is {len(data):,} bytes; the limit is {AUDIO_MAX_BYTES:,} (5 MB)"}
+        return
+    ss.audio = {"name": getattr(f, "name", "") or "recording.wav", "bytes": data,
+                "format": audio_format(getattr(f, "name", ""), getattr(f, "type", "")) or "wav"}
+    ss.hint = None
+
+
+def _remove_audio() -> None:
+    ss = _ss()
+    ss.audio = None
+    ss.audio_n += 1
+
+
 def _submit(compare: bool, health: dict | None) -> None:
     ss = _ss()
     text = (ss.prompt or "").strip()
     ss.hint = None
-    if not text and not ss.image:
-        ss.hint = "Type a question or attach an image first."
+    if not text and not ss.image and not ss.get("audio"):
+        ss.hint = "Type a question, attach an image or record a question first."
         return
     if ss.needs_image and not ss.image:
         ss.hint = "This scenario asks about an image: attach one with [ + IMAGE ] or pick the scenario again."
@@ -100,9 +140,12 @@ def _submit(compare: bool, health: dict | None) -> None:
     payload: dict[str, Any] = {"text": text, "budget_preset": ss.preset, "use_memory": bool(ss.use_memory)}
     if ss.image:
         payload["image_b64"] = base64.b64encode(ss.image["bytes"]).decode("ascii")
+    if ss.get("audio"):
+        payload["audio_b64"] = base64.b64encode(ss.audio["bytes"]).decode("ascii")
+        payload["audio_format"] = ss.audio["format"]
     if abs(float(ss.threshold) - _default_threshold(health)) > 1e-9:
         payload["confidence_threshold"] = round(float(ss.threshold), 2)
-    ss.pending = {"payload": payload, "text": text, "image": ss.image, "compare": compare}
+    ss.pending = {"payload": payload, "text": text, "image": ss.image, "audio": ss.get("audio"), "compare": compare}
     ss.error = None
 
 
@@ -145,6 +188,7 @@ def _ask_baseline() -> None:
 # ---------------------------------------------------------------- input area
 
 TIER_COLOR = {"small": "c-small", "medium": "c-medium", "strong": "c-strong", "vision": "c-vision", "tool": "c-tool",
+              "audio": "c-audio",
               "verify": "c-verify", "ok": "c-ok", "warn": "c-warn", "esc": "c-esc", "stage": "ink"}
 
 
@@ -194,6 +238,16 @@ def _input_area(health: dict) -> None:
                 key = f"uploader_{ss.uploader_n}"
                 st.file_uploader("Image (PNG, JPG, WEBP, GIF · max 3 MB)", type=IMAGE_TYPES, key=key,
                                  on_change=_uploaded, args=(key,))
+        if ss.get("audio"):
+            st.audio(ss.audio["bytes"], format=f"audio/{ss.audio['format']}", width=220)
+            st.button("× Remove audio", key="rm_audio", type="tertiary", on_click=_remove_audio)
+        else:
+            with st.popover("+ Audio"):
+                rec = f"recorder_{ss.audio_n}"
+                st.audio_input("Record a question", key=rec, on_change=_audio_added, args=(rec,))
+                up = f"audio_upload_{ss.audio_n}"
+                st.file_uploader("Or upload (MP3, WAV, M4A, OGG, WEBM, FLAC, MP4 · max 5 MB, 60 s)", type=AUDIO_TYPES,
+                                 key=up, on_change=_audio_added, args=(up,))
         with st.popover("Settings"):
             presets = health.get("budget_presets") or ["normal"]
             st.segmented_control("Budget preset", presets, key="preset", required=True)
@@ -282,8 +336,12 @@ def _request_section(res: dict, req: dict | None) -> None:
     if img:
         b64 = base64.b64encode(img["bytes"]).decode("ascii")
         pic = f'<img src="data:{_mime(img["bytes"])};base64,{b64}" alt="attached image">'
+    audio = vm.audio_view(res)
+    empty = "(voice question)" if audio else "(image only)"
     st.html(f'<div class="nr-req"><h2 class="nr-title{" italic" if tv["question"] else ""}">'
-            f'{ui.esc(tv["text"] or "(image only)")}</h2>{pic}</div>')
+            f'{ui.esc(tv["text"] or empty)}</h2>{pic}</div>')
+    if (heard := vm.heard_line(res)) is not None:      # exactly what the router received from the recording
+        st.html(f'<div class="nr-heard">{ui.esc(heard)}</div>')
     ev = vm.final_evaluation(res)
     cx = res.get("complexity") or {}
     a_type, _ = vm.answer_model(res)

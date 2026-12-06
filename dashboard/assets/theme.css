@@ -493,6 +493,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
 .nr-table .tag.mock { background: var(--c-warn); color: var(--bg); }
 .nr-table .tag.esc { background: var(--c-esc); color: var(--bg); }
 .nr-table .tag.img { background: var(--c-vision); color: var(--bg); margin: 0 8px 0 0; }
+.nr-table .tag.aud { background: var(--c-audio); color: var(--bg); margin: 0 8px 0 0; }
 /* filters + pickers */
 .st-key-nr_filters, .st-key-nr_runpick { margin-top: 18px; }
 .st-key-nr_filters > div { flex-wrap: wrap; row-gap: 12px; }
@@ -564,3 +565,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
 /* backup provider used (e.g. Gemini answered because Groq was busy): clearly visible, not alarming */
 .nr-notice { margin-top: 8px; padding: 6px 10px; border-left: 3px solid #c8a24a;
   background: rgba(200, 162, 74, 0.12); color: var(--ink); font-family: var(--serif-body); font-size: 16px; }
+
+/* Session 2: "Heard: ..." under the request - what the router received from the recording */
+.nr-heard { font-family: var(--mono); font-size: 13px; color: var(--ink); border-left: 3px solid var(--c-audio);
+  background: var(--bg3); padding: 7px 12px; margin: -4px 0 14px 0; overflow-wrap: anywhere; }

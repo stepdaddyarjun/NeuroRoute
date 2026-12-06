@@ -38,6 +38,7 @@ def _list(rows: list[dict[str, Any]], selected: str | None) -> None:
             tags += f'<div class="nr-caption">{ui.esc(r["failure"])}</div>'
         mem = ui.esc(r["memory"]) + (' <span class="tag esc">LEARNED</span>' if r["learned"] else "")
         img = '<span class="tag img">IMG</span>' if r["has_image"] else ""
+        img += '<span class="tag aud">AUDIO</span>' if r.get("has_audio") else ""
         cls = ' class="sel"' if r["request_id"] == selected else ""
         body.append(f'<tr{cls}><td>{ui.esc(r["time"])}</td><td class="wrap">{img}{ui.esc(r["text"]) or "<i>(image only)</i>"}</td>'
                     f'<td class="num">{_num(r["complexity"], missing="fixed pipeline")}'
@@ -91,6 +92,8 @@ def render(ctx: dict[str, Any]) -> None:
     if res.get("mock") and not ctx.get("mock_banner"):
         st.html('<div class="nr-mockbar">■ MOCK TRACE: simulated output, excluded from benchmark claims</div>')
     note = " · THE IMAGE ITSELF IS NOT STORED IN TRACES" if res.get("has_image") else ""
+    if res.get("has_audio"):
+        note += " · THE AUDIO ITSELF IS NOT STORED (ONLY ITS TRANSCRIPT)"
     st.html(f'<p class="nr-meta">TRACE {ui.esc(res["request_id"])} · {ui.esc(by_id[ss.trace_sel]["time"])} UTC'
             f' · REPLAYED FROM THE TRACE FILE, NOT RE-RUN{note}</p>')
     route.render_result(res, ctx.get("models") or {}, {"text": res.get("input_text") or "", "image": None}, None)

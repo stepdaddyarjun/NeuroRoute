@@ -24,6 +24,11 @@ analyzer:
   max_image_bytes: 3000000 # Groq's base64 image limit is ~4 MB; stay under it
   max_text_chars: 8000
 
+audio:                     # Session 2: voice input (AUDIO role, Groq Whisper). Checked BEFORE any call.
+  max_mb: 5                # Groq's free tier allows 25 MB; the demo keeps recordings small
+  max_seconds: 60          # WAV length is read before the call; other formats are checked after transcription
+  no_speech_prob: 0.6      # every segment above this (or an empty transcript) = "we couldn't hear any speech"
+
 estimator:
   # Each feature that fires adds its weight; the total is clipped to [0, 1].
   weights:

@@ -21,7 +21,11 @@ from neuroroute.adapters.throttle import ThrottleWaitTooLong
 from neuroroute.api.main import config_error_type, create_app
 from neuroroute.core.config import load_settings
 from neuroroute.core.schemas import NodeResult, NodeStatus, NodeType, TerminationReason
+from neuroroute.adapters.mock import MockAdapter
+from neuroroute.core.schemas import ModelRole
+from neuroroute.execution import graph as graph_mod
 from neuroroute.execution.graph import failure_info
+from tests.audio_fixtures import LONG_WAV_B64, SILENCE_B64, TONE_B64, audio_env
 from tests.conftest import env
 
 
@@ -43,6 +47,27 @@ def _api_kinds(settings, tracer) -> dict[str, str]:
         "invalid_request": c.post("/route", content=b"{", headers={"content-type": "application/json"}).json()["type"],
         "not_found": c.get("/traces/req_nope").json()["type"],
     }
+
+
+def _audio_kinds(settings, tracer, monkeypatch) -> dict[str, str]:
+    """Session 2: every audio kind, through the real API (voice input on, and off for audio_not_configured)."""
+    s = load_settings(audio_env())
+    c = TestClient(create_app(s, trace_logger=tracer, use_cache=False), raise_server_exceptions=False)
+    off = TestClient(create_app(settings, trace_logger=tracer), raise_server_exceptions=False)
+    wav = {"audio_b64": TONE_B64, "audio_format": "wav", "use_memory": False}
+    big = base64.b64encode(b"\0" * 5_000_001).decode()
+    out = {
+        "audio_invalid": c.post("/route", json={**wav, "audio_format": "aiff"}).json()["type"],
+        "audio_too_large": c.post("/route", json={**wav, "audio_b64": big, "audio_format": "mp3"}).json()["type"],
+        "audio_too_long": c.post("/route", json={**wav, "audio_b64": LONG_WAV_B64}).json()["type"],
+        "empty_transcript": c.post("/route", json={**wav, "audio_b64": SILENCE_B64}).json()["error_info"]["type"],
+        "plan_needs_text": c.post("/plan", json=wav).json()["type"],
+        "audio_not_configured": off.post("/route", json=wav).json()["type"],
+    }
+    monkeypatch.setattr(graph_mod, "create_audio_adapter",
+                        lambda _s: MockAdapter(ModelRole.audio, "whisper-large-v3-turbo", fail_with="HTTP 503"))
+    out["transcription_failed"] = c.post("/route", json=wav).json()["error_info"]["type"]
+    return out
 
 
 def _missing_key_kind(tracer, monkeypatch) -> str:
@@ -81,6 +106,8 @@ def produced(settings, tracer, monkeypatch) -> dict[str, str]:
     out[_missing_key_kind(tracer, monkeypatch)] = "API, real mode without a key"
     for kind in _api_kinds(settings, tracer).values():
         out[kind] = "API input check"
+    for kind in _audio_kinds(settings, tracer, monkeypatch).values():
+        out[kind] = "API audio check / router audio stop"
     # router: a failed node's own type wins; with no failed node the stop reason decides
     out[failure_info([_failed("empty_after_reasoning")], TerminationReason.unrecoverable_error, None, None).type] = \
         "executor: empty answer after reasoning"

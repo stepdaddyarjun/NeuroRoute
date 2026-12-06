@@ -17,6 +17,10 @@ Policy in plain words:
   may move the starting tier one step (learning/memory.py has the policy). The budget fit always wins.
 - If the plan's estimated cost doesn't fit the budget: drop optional verification, then step the
   model down a tier (never for high_risk). Every choice is written to routing_decisions.
+- Session 2, audio: the recording was already transcribed in the analyze step (the estimator needs text). The plan
+  starts with node "n0" (transcribe, already executed, priced at its real billed seconds) and every first node
+  depends on it; from there the plan is exactly the plan for the same text. If nothing usable was heard (no
+  speech, transcription failed, too long), the plan is ONLY n0: no model runs after it.
 """
 from __future__ import annotations
 
@@ -31,10 +35,10 @@ from neuroroute.analysis.estimator import RetrievalProbe, estimate
 from neuroroute.components.calculator import bare_expression
 from neuroroute.core.config import ConfigError, Settings
 from neuroroute.core.pricing import PriceTable
-from neuroroute.core.schemas import (FALLBACK_CONDITIONS, BudgetAllocation, ComplexityCategory, ComplexityEstimate,
-                                     Condition, ExecutionPlan, InputAnalysis, LLMTask, Modality, NodeType,
-                                     PlanComplexity, PlanEstimate, PlanNode, RoutingDecision, StoppingCondition,
-                                     TaskType)
+from neuroroute.core.schemas import (FALLBACK_CONDITIONS, TRANSCRIBE_NODE_ID, BudgetAllocation, ComplexityCategory,
+                                     ComplexityEstimate, Condition, ExecutionPlan, InputAnalysis, LLMTask, Modality,
+                                     NodeStatus, NodeType, PlanComplexity, PlanEstimate, PlanNode, RoutingDecision,
+                                     StoppingCondition, TaskType)
 from neuroroute.planning.registry import TEXT_TIERS, estimate_call, max_tier, spec, tier_down, tier_up
 
 if TYPE_CHECKING:
@@ -66,15 +70,47 @@ def validate_plan(data: dict | ExecutionPlan) -> ExecutionPlan:
 
 
 class _Builder:
-    def __init__(self) -> None:
+    def __init__(self, analysis: InputAnalysis | None = None) -> None:
+        """With an audio analysis, the builder starts with n0 (transcribe) and every node added without
+        dependencies depends on it (the transcript is the input of the whole plan)."""
         self.nodes: list[PlanNode] = []
+        self.root: str | None = None
+        if analysis is not None and analysis.transcription is not None:
+            self.nodes.append(transcribe_node(analysis))
+            self.root = TRANSCRIBE_NODE_ID
 
     def add(self, node_type: NodeType, depends_on: list[str] | None = None,
             condition: Condition = Condition.always, **params: object) -> str:
-        node_id = f"n{len(self.nodes) + 1}"
-        self.nodes.append(PlanNode(id=node_id, type=node_type, depends_on=depends_on or [],
+        node_id = f"n{len(self.nodes) + (0 if self.root else 1)}"
+        deps = depends_on or ([self.root] if self.root else [])
+        self.nodes.append(PlanNode(id=node_id, type=node_type, depends_on=deps,
                                    condition=condition, params={k: v for k, v in params.items() if v is not None}))
         return node_id
+
+
+def transcribe_node(analysis: InputAnalysis) -> PlanNode:
+    """Node n0 of an audio plan: already executed in the analyze step; params carry what it cost."""
+    t = analysis.transcription
+    assert t is not None
+    audio = t.audio
+    return PlanNode(id=TRANSCRIBE_NODE_ID, type=NodeType.transcribe,
+                    params={"billed_s": audio.billed_s if audio else 0.0,
+                            "audio_format": audio.audio_format if audio else None})
+
+
+def audio_decision(analysis: InputAnalysis) -> RoutingDecision | None:
+    """The routing decision that says audio was heard (or why the request stops here)."""
+    t = analysis.transcription
+    if t is None:
+        return None
+    a = t.audio
+    if t.status != NodeStatus.executed:
+        return RoutingDecision(decision="audio", choice="stop after transcribe",
+                               reason=f"{t.error or t.reason}: no model runs after it")
+    secs = f"{a.duration_s:.1f} s audio, billed {a.billed_s:g} s" if a else "audio"
+    return RoutingDecision(decision="audio", choice="transcribe first",
+                           reason=f"audio detected -> transcribed first ({secs}, {a.word_count if a else 0} words), "
+                                  "then routed as text")
 
 
 class Planner:
@@ -95,7 +131,8 @@ class Planner:
                 continue
             ctx_ref = n.params.get("use_context_from") or n.params.get("evidence_from")
             ctx = top_k.get(ctx_ref, 0) * self.cfg.context_tokens_per_chunk if ctx_ref else 0
-            call = estimate_call(n.type, self.settings, self.prices, task=n.params.get("task"), context_tokens=ctx)
+            call = estimate_call(n.type, self.settings, self.prices, task=n.params.get("task"), context_tokens=ctx,
+                                 billed_s=n.params.get("billed_s"))
             calls += 1
             tin += call.input_tokens
             tout += call.output_tokens
@@ -118,7 +155,7 @@ class Planner:
     # ------------------------------------------------------------ graph shapes
     def _build(self, analysis: InputAnalysis, est: ComplexityEstimate, tier: NodeType,
                verify: bool, top_k: int, math_tier: NodeType = NodeType.llm_small) -> tuple[list[PlanNode], str]:
-        b = _Builder()
+        b = _Builder(analysis)
         retrieve_id: str | None = None
         answer_ids: list[str] = []
 
@@ -227,6 +264,20 @@ class Planner:
             threshold = confidence_threshold
         if use_memory_override is not None:
             overrides["use_memory"] = "on" if use_memory_override else "off"
+
+        t = analysis.transcription
+        if t is not None and t.status != NodeStatus.executed:
+            # Session 2: nothing usable was heard. The plan is only n0; the request stops after it.
+            nodes = [transcribe_node(analysis)]
+            plan_est = self.estimate_nodes(nodes)
+            decision = audio_decision(analysis)
+            assert decision is not None
+            return ExecutionPlan(
+                plan_id=f"pl_{uuid.uuid4().hex[:8]}", request_id=request_id or f"req_{uuid.uuid4().hex[:10]}",
+                complexity=PlanComplexity(score=est.score, category=est.category, task_type=est.task_type),
+                routing_decisions=[decision], nodes=nodes, answer_node=TRANSCRIBE_NODE_ID, budget=budget,
+                estimate=plan_est, verification_required=False, confidence_threshold=threshold,
+                overrides=overrides, stopping_conditions=STOPPING_CONDITIONS)
 
         decisions: list[RoutingDecision] = []
         cat = est.category
@@ -339,6 +390,8 @@ class Planner:
         else:
             model_decision = RoutingDecision(decision="model", choice=tier.value, reason=tier_reason)
         decisions.insert(0, model_decision)
+        if (audio := audio_decision(analysis)) is not None:
+            decisions.insert(0, audio)
 
         decisions.append(RoutingDecision(decision="verification", choice="verify" if verify else "skip",
                                          reason=v_reason))

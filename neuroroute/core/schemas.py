@@ -23,11 +23,17 @@ class ModelRole(StrEnum):
     strong = "strong"
     vision = "vision"
     verifier = "verifier"
+    audio = "audio"         # Session 2: speech-to-text (AUDIO_PROVIDER / AUDIO_MODEL); optional, not a chat model
+
+
+# The chat-model roles (every request may need them). AUDIO is optional: only audio requests need it.
+CHAT_ROLES = (ModelRole.small, ModelRole.medium, ModelRole.strong, ModelRole.vision, ModelRole.verifier)
 
 
 class Modality(StrEnum):
     text = "text"
     image = "image"
+    audio = "audio"
 
 
 class TaskType(StrEnum):
@@ -58,8 +64,12 @@ class NodeType(StrEnum):
     llm_medium = "llm_medium"
     llm_strong = "llm_strong"
     verify = "verify"
+    # Session 2: speech -> text. Always the FIRST node ("n0", no dependencies) of a plan for an audio request. It
+    # runs in the analyze step (the estimator needs text), so the plan records it as already executed.
+    transcribe = "transcribe"
 
 
+TRANSCRIBE_NODE_ID = "n0"
 LLM_NODE_TYPES = {NodeType.llm_small, NodeType.llm_medium, NodeType.llm_strong}
 
 
@@ -198,6 +208,37 @@ class LLMCallResult(Strict):
         return max(1, len(self.effort_attempts))
 
 
+class TranscriptionResult(Strict):
+    """What adapter.transcribe returns (Session 2). On error, text is None: we never invent a transcript."""
+    role: ModelRole = ModelRole.audio
+    provider: str
+    model: str
+    status: CallStatus
+    text: str | None = None
+    duration_s: float = 0.0      # end of the last segment (Groq's verbose_json has no documented top-level duration)
+    billed_s: float = 0.0        # max(duration_s, minimum billed length) - what the provider charges for
+    latency_ms: float = 0.0
+    attempts: int = 1
+    no_speech: bool = False      # empty text, or every segment has no_speech_prob > 0.6
+    segments: int = 0
+    error: str | None = None
+    error_type: str | None = None
+    retry_after_s: float | None = None
+    mock: bool = False
+
+
+class AudioNodeInfo(Strict):
+    """The transcribe node's facts, kept in the trace. The audio itself is NEVER stored (only these numbers and the
+    transcript text, which is redacted like everything else in a trace)."""
+    audio_format: str
+    audio_bytes: int = 0
+    duration_s: float = 0.0
+    billed_s: float = 0.0
+    word_count: int = 0
+    no_speech: bool = False
+    transcript: str = ""
+
+
 # ---------------------------------------------------------------- analysis / estimation
 
 class InputAnalysis(Strict):
@@ -208,6 +249,12 @@ class InputAnalysis(Strict):
     image_bytes: int = 0
     # The image itself: kept out of JSON output, traces and reprs.
     image_data_url: str | None = Field(default=None, exclude=True, repr=False)
+    # Session 2: an audio request. text = typed text + transcript (the router works on that, exactly like text).
+    has_audio: bool = False
+    typed_text: str | None = None         # what the user typed (None when the request had no audio)
+    transcript: str | None = None
+    # The transcribe node's recorded result (it ran in the analyze step); the executor re-emits it as node n0.
+    transcription: "NodeResult | None" = Field(default=None, exclude=True, repr=False)
     word_count: int
     sub_question_count: int
     markers: dict[str, list[str]] = Field(default_factory=dict)
@@ -274,6 +321,12 @@ class VerifyParams(Strict):
     evidence_from: str | None = None
 
 
+class TranscribeParams(Strict):
+    """What the transcription cost (it ran before planning). billed_s prices the node in the plan estimate."""
+    billed_s: float = Field(default=0.0, ge=0, le=3600)
+    audio_format: str | None = Field(default=None, max_length=8)
+
+
 PARAMS_MODEL: dict[NodeType, type[Strict]] = {
     NodeType.retrieve: RetrieveParams,
     NodeType.calculator: CalculatorParams,
@@ -282,6 +335,7 @@ PARAMS_MODEL: dict[NodeType, type[Strict]] = {
     NodeType.llm_medium: LLMParams,
     NodeType.llm_strong: LLMParams,
     NodeType.verify: VerifyParams,
+    NodeType.transcribe: TranscribeParams,
 }
 
 # Param fields that refer to other node ids (they must be ancestors of the node).
@@ -454,6 +508,13 @@ class ExecutionPlan(Strict):
                     and by_id[n.params["use_context_from"]].type != NodeType.retrieve:
                 raise ValueError(f"node {n.id!r}: use_context_from must point to a retrieve node")
 
+        for i, n in enumerate(self.nodes):
+            if n.type != NodeType.transcribe:
+                continue
+            if i != 0 or n.depends_on or n.condition != Condition.always:
+                raise ValueError(f"node {n.id!r}: transcribe is allowed only as the first node, with no "
+                                 "dependencies and condition always")
+
         has_verify = any(n.type == NodeType.verify for n in self.nodes)
         if has_verify != self.verification_required:
             raise ValueError("verification_required must be true exactly when the plan has a verify node")
@@ -477,14 +538,22 @@ class TerminationReason(StrEnum):
     unrecoverable_error = "unrecoverable_error"
     baseline_complete = "baseline_complete"   # fixed pipelines have no confidence loop
     no_fix_available = "no_fix_available"     # low confidence, but no escalation step could change anything
+    empty_transcript = "empty_transcript"     # Session 2: the recording had no speech; no model ran after it
+    audio_too_long = "audio_too_long"         # Session 2: a non-WAV recording turned out longer than allowed
 
 
 # ---------------------------------------------------------------- request
 
+EMPTY_REQUEST_MESSAGE = "request needs text, an image, audio, or a combination"
+
+
 class RouteRequest(Strict):
-    """What a client sends to /plan, /route and /baseline. Images are base64 (or a data URL) in JSON."""
+    """What a client sends to /plan, /route and /baseline. Images and audio are base64 (or a data URL) in JSON."""
     text: str = Field(default="", max_length=8000)
     image_b64: str | None = Field(default=None, repr=False)
+    # Session 2: a recording (mp3, wav, m4a, ...). audio_format may be left out when audio_b64 is a data URL.
+    audio_b64: str | None = Field(default=None, repr=False)
+    audio_format: str | None = Field(default=None, max_length=16)
     budget_preset: str | None = None
     confidence_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     request_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
@@ -493,8 +562,8 @@ class RouteRequest(Strict):
 
     @model_validator(mode="after")
     def _not_empty(self) -> "RouteRequest":
-        if not self.text.strip() and not self.image_b64:
-            raise ValueError("request needs text, an image, or both")
+        if not self.text.strip() and not self.image_b64 and not self.audio_b64:
+            raise ValueError(EMPTY_REQUEST_MESSAGE)
         return self
 
 
@@ -546,6 +615,7 @@ class NodeResult(Strict):
     fallback_to: str | None = None
     fallback_reason: str | None = None
     fallback_attempts: list[EffortAttempt] = Field(default_factory=list)  # both sides, each with tokens + cost
+    audio: AudioNodeInfo | None = None    # Session 2: the transcribe node (length, billed seconds, transcript)
 
 
 class EscalationRecord(Strict):
@@ -614,6 +684,7 @@ class Trace(Strict):
     mock: bool
     input_text: str
     has_image: bool
+    has_audio: bool = False                # Session 2: input_text then = typed text + transcript (see node n0)
     overrides: dict[str, str | float] = Field(default_factory=dict)
     complexity: ComplexityEstimate | None = None   # None for baseline modes
     initial_plan: ExecutionPlan | None = None
@@ -647,3 +718,6 @@ class Trace(Strict):
     cached: bool = False                    # this request was answered from the API's answer cache (0 calls, $0)
     cached_from_request_id: str | None = None
     cached_age_s: float | None = None
+
+
+InputAnalysis.model_rebuild()

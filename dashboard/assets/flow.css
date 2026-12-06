@@ -17,7 +17,7 @@ html, body { margin: 0; padding: 0; background: transparent; color: var(--ink); 
 .sw { width: 11px; height: 11px; display: inline-block; flex: none; }
 .sw-small { background: var(--c-small); } .sw-medium { background: var(--c-medium); }
 .sw-strong { background: var(--c-strong); } .sw-vision { background: var(--c-vision); }
-.sw-tool { background: var(--c-tool); }
+.sw-tool { background: var(--c-tool); } .sw-audio { background: var(--c-audio); }
 .sw-verify { background: var(--c-verify); transform: rotate(45deg) scale(0.8); }
 .sw-skip { border: 1.5px dashed var(--c-skip); }
 .sw-fail { background: repeating-linear-gradient(45deg, var(--c-fail) 0 2px, transparent 2px 4px); border: 1.5px solid var(--c-fail); }
@@ -75,7 +75,7 @@ html, body { margin: 0; padding: 0; background: transparent; color: var(--ink); 
 .node.plan.ghost .bar { fill: var(--c-skip); }
 .node.tier-small .bar { fill: var(--c-small); } .node.tier-medium .bar { fill: var(--c-medium); }
 .node.tier-strong .bar { fill: var(--c-strong); } .node.tier-vision .bar { fill: var(--c-vision); }
-.node.tier-tool .bar { fill: var(--c-tool); }
+.node.tier-tool .bar { fill: var(--c-tool); } .node.tier-audio .bar { fill: var(--c-audio); }
 .node.ghost .bar { opacity: 0.45; }
 
 .node.st-executed .shape { stroke: var(--line); }
@@ -85,6 +85,7 @@ html, body { margin: 0; padding: 0; background: transparent; color: var(--ink); 
 .node.tier-vision.st-executed .shape { fill: var(--c-vision); } .node.tier-vision.st-executed text { fill: var(--t-vision); }
 .node.tier-tool.st-executed .shape { fill: var(--c-tool); } .node.tier-tool.st-executed text { fill: var(--t-tool); }
 .node.tier-verify.st-executed .shape { fill: var(--c-verify); } .node.tier-verify.st-executed text { fill: var(--t-verify); }
+.node.tier-audio.st-executed .shape { fill: var(--c-audio); } .node.tier-audio.st-executed text { fill: var(--t-audio); }
 .node.st-executed .bar { fill: var(--line); opacity: 0.25; }
 .node.st-executed .t-lat { opacity: 1; }
 .node.tier-verify .t-lat.out { fill: var(--ink); }

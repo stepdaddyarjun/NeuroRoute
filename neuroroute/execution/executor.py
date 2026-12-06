@@ -13,6 +13,8 @@ Rules (simple words):
   "not_implemented".
 - verify (P4) calls VERIFIER_LLM with the question, the answer and the evidence (retrieved context or the
   calculator result) and parses {"verdict", "issues"} strictly. Invalid JSON = verdict missing, never a pass.
+- transcribe (Session 2) ran in the analyze step, before planning. Here its recorded result is only re-emitted as
+  node n0 (no second call, no second charge). A plan with a transcribe node for a request without audio is refused.
 """
 from __future__ import annotations
 
@@ -285,9 +287,23 @@ class Executor:
         models: list[str] = []
         labels: list[str] = []
         stopped: str | None = None
+        if any(n.type == NodeType.transcribe for n in plan.nodes) and analysis.transcription is None:
+            raise ValueError("invalid plan: a transcribe node is allowed only when the request has audio")
 
         for node_id in plan.order():
             node = plan.node(node_id)
+
+            if node.type == NodeType.transcribe:      # already ran in the analyze step: record it, never re-run
+                t = analysis.transcription
+                assert t is not None
+                rec = t.model_copy(update={"node_id": node.id})
+                results.append(rec)
+                outputs[node.id] = NodeOutput(status=rec.status, text=analysis.transcript or None)
+                if rec.model and rec.model not in models:
+                    models.append(rec.model)
+                if rec.model_label and rec.model_label not in labels:
+                    labels.append(rec.model_label)
+                continue
 
             if stopped:
                 results.append(NodeResult(node_id=node.id, type=node.type, status=NodeStatus.skipped,

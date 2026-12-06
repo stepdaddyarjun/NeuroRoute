@@ -132,7 +132,7 @@ def test_route_view_empty_input_sends_nothing(live):
         at.text_area(key="prompt").input("")
         at.button(key=button).click().run()
         audit(at, f"empty {button}")
-        assert "Type a question or attach an image first." in "\n".join(_texts(at))
+        assert "Type a question, attach an image or record a question first." in "\n".join(_texts(at))
 
 
 def test_route_view_image_reaches_the_api_as_base64(live, monkeypatch):

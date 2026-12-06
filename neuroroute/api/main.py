@@ -17,6 +17,10 @@ Reliability session:
 - /route and /baseline use an in-memory answer cache (api/cache.py): a repeated question is answered instantly
   (cached=true, 0 calls, $0) with the ORIGINAL run's metrics under original_metrics. "no_cache": true skips it.
 
+Session 2, audio: "audio_b64" (+ "audio_format") on /route and /baseline. A bad / too large / too long (WAV)
+recording -> 400 audio_invalid / audio_too_large / audio_too_long, before any call. Voice input not configured ->
+503 audio_not_configured. /plan with audio -> 400 plan_needs_text (a dry run makes no call, so it cannot transcribe).
+
 Start (PowerShell, repo root):
   .\\.venv\\Scripts\\python.exe -m uvicorn neuroroute.api.main:app --port 8000
 """
@@ -39,7 +43,8 @@ from neuroroute.api.cache import AnswerCache, cache_key, cacheable, cached_trace
 from neuroroute.core.config import ConfigError, Settings, load_settings
 from neuroroute.core.errors import ErrorType, NoteType, age_text, error_info, note
 from neuroroute.core.redact import install_log_redaction, redact, redact_obj
-from neuroroute.core.schemas import CONFIDENCE_LABEL, Mode, ModelRole, RouteRequest, Trace
+from neuroroute.core.config import OPTIONAL_ROLES
+from neuroroute.core.schemas import CONFIDENCE_LABEL, EMPTY_REQUEST_MESSAGE, Mode, ModelRole, RouteRequest, Trace
 from neuroroute.execution.graph import NeuroRouter
 from neuroroute.observability.tracing import TraceLogger
 from neuroroute.planning.planner import dry_run
@@ -142,7 +147,7 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
             length = len(raw[0].get("input") or "") or None
             return _json({**error_payload("bad_input", ErrorType.input_too_long, detail, limit=max_chars,
                                           length=length), "errors": errors}, 400)
-        if raw and all("request needs text, an image, or both" in str(e.get("msg", "")) for e in raw):
+        if raw and all(EMPTY_REQUEST_MESSAGE in str(e.get("msg", "")) for e in raw):
             return _json({**error_payload("bad_input", ErrorType.input_empty, detail), "errors": errors}, 400)
         if any(e.get("type") == "json_invalid" for e in raw):
             detail = "the request body is not valid JSON"
@@ -151,9 +156,11 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
     @app.exception_handler(InputError)
     async def _bad_input(_: Request, exc: InputError) -> JSONResponse:
         reason = str(exc)
+        # audio_not_configured is a server setup problem (like a missing key), not the caller's mistake
+        status = 503 if exc.kind == ErrorType.audio_not_configured.value else 400
         return _json(error_payload("bad_input", exc.kind, reason, limit=exc.limit or max_chars, length=exc.length,
                                    reason=(reason[:1].upper() + reason[1:]).rstrip(".") + ".",
-                                   limit_mb=round(settings.app.analyzer.max_image_bytes / 1_000_000, 1)), 400)
+                                   limit_mb=round(settings.app.analyzer.max_image_bytes / 1_000_000, 1)), status)
 
     @app.exception_handler(ConfigError)
     async def _config(_: Request, exc: ConfigError) -> JSONResponse:
@@ -218,12 +225,18 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
         roles = {}
         for role in ModelRole:
             rc = settings.roles[role]
-            problems = [] if settings.mock else settings.role_problems(role)
+            if role == ModelRole.audio:
+                problems = settings.audio_problems()
+            else:
+                problems = [] if settings.mock else settings.role_problems(role)
             roles[role.value] = {"provider": rc.provider, "model": rc.model,
                                  "reasoning_effort": rc.reasoning_effort, "label": rc.label,
-                                 "ready": not problems, "problems": problems}
+                                 "ready": not problems, "problems": problems, "optional": role in OPTIONAL_ROLES}
         return _json({
-            "status": "ok" if all(r["ready"] for r in roles.values()) else "degraded",
+            # AUDIO is optional: voice input off does not make the server "degraded"
+            "status": "ok" if all(r["ready"] for r in roles.values() if not r["optional"]) else "degraded",
+            "audio": {"enabled": roles[ModelRole.audio.value]["ready"], "max_mb": settings.app.audio.max_mb,
+                      "max_seconds": settings.app.audio.max_seconds, "formats": settings.app.audio.formats},
             "mode": "mock" if settings.mock else "real",
             "mock": settings.mock,
             "roles": roles,
@@ -250,6 +263,9 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
     def plan(req: RouteRequest) -> JSONResponse:
         if (bad := rejected(req)) is not None:
             return bad
+        if req.audio_b64:     # a dry run makes no model call, so it cannot transcribe
+            return _json(error_payload("bad_request", ErrorType.plan_needs_text,
+                                       "The planning preview needs text. Audio is transcribed when you Route."), 400)
         # With memory on, the dry run READS routing memory (never writes) to show what it would change.
         result = dry_run(req.text, req.image_b64, settings=settings, prices=router.prices, probe=router.probe,
                          budget_preset=req.budget_preset, confidence_threshold=req.confidence_threshold,

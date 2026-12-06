@@ -3,7 +3,8 @@
 Why: on free tiers, the same demo question asked twice should not spend a second rate-limited call.
 
 Rules (simple words):
-- The key is: normalised question text + image fingerprint + mode + budget preset + confidence threshold +
+- The key is: normalised question text + image fingerprint + audio fingerprint and format + mode + budget preset +
+  confidence threshold +
   use_memory + every role's provider / model / reasoning effort (and its backup). Change any of those and it is a
   different question.
 - Only SUCCESSFUL answers are stored: an answer exists, nothing failed to answer, not abstained, not low confidence,
@@ -33,10 +34,14 @@ def normalise_text(text: str) -> str:
     return " ".join((text or "").split()).lower()
 
 
+def _fingerprint(b64: str | None) -> str | None:
+    payload = (b64 or "").strip()
+    if payload.startswith("data:"):
+        payload = payload.partition(",")[2]
+    return hashlib.sha256(payload.encode()).hexdigest() if payload else None
+
+
 def cache_key(req: RouteRequest, mode: str, settings: Settings, *, use_memory: bool) -> str:
-    image = req.image_b64 or ""
-    if image.startswith("data:"):
-        image = image.partition(",")[2]
     roles = {}
     for role in ModelRole:
         rc = settings.roles[role]
@@ -45,7 +50,9 @@ def cache_key(req: RouteRequest, mode: str, settings: Settings, *, use_memory: b
                              rc.fallback_model if settings.fallback_enabled else None]
     material = {
         "text": normalise_text(req.text),
-        "image": hashlib.sha256(image.strip().encode()).hexdigest() if image else None,
+        "image": _fingerprint(req.image_b64),
+        "audio": _fingerprint(req.audio_b64),           # Session 2: a different recording = a different question
+        "audio_format": (req.audio_format or "").lower() or None,
         "mode": mode,
         "budget": req.budget_preset or settings.default_budget_preset,
         "threshold": req.confidence_threshold,

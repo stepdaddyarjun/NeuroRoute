@@ -20,6 +20,16 @@ class ImageNotAllowedError(ValueError):
     """Raised when an image is about to be sent to a non-vision role."""
 
 
+class AudioNotAllowedError(ValueError):
+    """Raised when audio is about to be sent to any role but AUDIO (Session 2)."""
+
+
+def guard_audio(role: ModelRole) -> None:
+    """Audio may ONLY go to the AUDIO role, the same way images only go to VISION."""
+    if role != ModelRole.audio:
+        raise AudioNotAllowedError(f"audio may only be sent to the AUDIO role, not the {role.value} role")
+
+
 class ModelAdapter(Protocol):
     role: ModelRole
     provider: str

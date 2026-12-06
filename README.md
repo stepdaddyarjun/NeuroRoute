@@ -9,6 +9,8 @@
 - a high-risk question goes to the strong model **plus an independent verifier**,
 - a calculation uses a **safe calculator** tool, an image goes to the **vision** model.
 
+Audio is supported (Groq Whisper) but not part of the benchmark.
+
 After answering, NeuroRoute checks a **heuristic confidence score**. If the answer looks weak (the model hedged,
 retrieval missed part of the question, the calculator failed, the verifier disagreed), it **escalates once**
 (a stronger model and/or wider retrieval) **if the budget allows**. If the budget is used up, it stops and says

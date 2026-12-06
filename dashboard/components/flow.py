@@ -15,8 +15,8 @@ from dashboard.components.ui import ASSETS, esc, font_css, json_attr
 
 FOOT_H = 46
 MIN_GRAPH_H = 500           # the right column (terminal + inspector) needs at least this much
-LEGEND = [("small", "small model"), ("medium", "medium model"), ("strong", "strong model"),
-          ("vision", "vision model"), ("tool", "retrieve / calc"), ("verify", "verifier ◇"),
+LEGEND = [("audio", "audio / transcribe"), ("small", "small model"), ("medium", "medium model"),
+          ("strong", "strong model"), ("vision", "vision model"), ("tool", "retrieve / calc"), ("verify", "verifier ◇"),
           ("skip", "skipped"), ("fail", "failed"), ("esc", "escalation")]
 
 
@@ -101,6 +101,17 @@ def _inspector_data(result: dict[str, Any], layout: dict[str, Any]) -> dict[str,
             nf = vm.node_failure(r)
             model = vm.model_label(r) or ("" if nf else n["sub"]) or models_hint(n)
             rows = [["status", "failed · " + nf["short"] if nf else n["status"]], ["model", model]]
+            if n["type"] == "transcribe":          # Session 2: priced per second of audio, no tokens
+                a = r.get("audio") or {}
+                rows += [["audio length", vm.fmt_seconds(a.get("duration_s"))],
+                         ["billed", vm.fmt_seconds(a.get("billed_s"))],
+                         ["latency", vm.fmt_ms(r.get("latency_ms")) if r.get("latency_ms") else "under 1 ms"],
+                         ["est. cost", vm.fmt_usd(r.get("cost_usd"))], ["words", str(a.get("word_count", 0))]]
+                note = f"heard: {a.get('transcript') or '(nothing)'}"[:260]
+                if nf:
+                    note = f"{nf['title']}. {nf['explain']} Details: {r.get('error') or r.get('reason') or ''}"[:420]
+                out[k] = {"title": n["label"], "tier": n["tier"], "rows": rows, "note": note}
+                continue
             if n["status"] == "executed":
                 rows += [["latency", vm.fmt_ms(r.get("latency_ms")) if r.get("latency_ms") else "under 1 ms"],
                          ["tokens", f"{r.get('input_tokens', 0)} → {r.get('output_tokens', 0)}"],

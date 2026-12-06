@@ -18,8 +18,8 @@ Spec sources: `docs/MASTER_PROMPT.md` (sections 4, 6, 7, 8 and 10) and the fixed
 |---|-----------|--------|--------------|
 | 1 | Config | `neuroroute/core/config.py` | Loads `.env` (roles, keys, mock flag), `config/settings.yaml` (estimator weights, budgets, retrieval), `config/confidence.yaml` (confidence weights + thresholds) and `config/pricing.yaml`. |
 | 2 | Schemas | `neuroroute/core/schemas.py` | All Pydantic v2 models (`extra="forbid"`): request, analysis, complexity, plan, node result, trace. |
-| 3 | Model adapter | `neuroroute/adapters/` | One `OpenAICompatAdapter` (official `openai` SDK, any base URL) plus a `MockAdapter`. Handles timeout, retries, throttling, usage capture and key redaction. |
-| 4 | Input analyzer | `neuroroute/analysis/analyzer.py` | Detects modality (text / image) and task type (conversation, factual, math, knowledge, document, image, code/tool, multi-step). |
+| 3 | Model adapter | `neuroroute/adapters/` | One `OpenAICompatAdapter` (official `openai` SDK, any base URL) plus a `MockAdapter`. Handles timeout, retries, throttling, usage capture and key redaction. Also `transcribe()` for the AUDIO role (Session 2). |
+| 4 | Input analyzer | `neuroroute/analysis/analyzer.py` | Detects modality (text / image / audio) and task type (conversation, factual, math, knowledge, document, image, code/tool, multi-step). `analysis/audio.py` checks a recording (format, size, WAV length) before any call. |
 | 5 | Complexity estimator | `neuroroute/analysis/estimator.py` | Rule-based features → score 0–1, category, flags and human-readable reasons. **No LLM call.** |
 | 6 | Budget manager | `neuroroute/planning/budget.py` | Tracks max/used model calls, escalations, tokens, estimated and actual cost and the latency deadline. Answers "can I afford X?". |
 | 7 | Component registry | `neuroroute/planning/registry.py` | Enum of allowed node types and their runner functions. Nothing outside it can run. |
@@ -38,7 +38,7 @@ Spec sources: `docs/MASTER_PROMPT.md` (sections 4, 6, 7, 8 and 10) and the fixed
 | 20 | Dashboard | `dashboard/app.py` | Streamlit, talks to the API over HTTP only. |
 | 21 | Routing memory (P10) | `neuroroute/learning/memory.py` | Remembers how its own past requests went (first tier, confidence, escalation, cost, latency) and lets similar past requests move the starting tier ±1. No benchmark labels. See section 9. |
 
-### The seven registered components (MASTER_PROMPT 4E + the brief's medium tier)
+### The eight registered components (MASTER_PROMPT 4E + the brief's medium tier + audio)
 
 | Node type | Backed by | Configured by |
 |-----------|-----------|---------------|
@@ -49,6 +49,22 @@ Spec sources: `docs/MASTER_PROMPT.md` (sections 4, 6, 7, 8 and 10) and the fixed
 | `retrieve` | BM25 index | `config/settings.yaml` → `retrieval.*` |
 | `calculator` | safe ast evaluator | `config/settings.yaml` → `calculator.*` |
 | `verify` | VERIFIER_LLM | `VERIFIER_LLM_PROVIDER`, `VERIFIER_LLM_MODEL` |
+| `transcribe` (Session 2) | AUDIO (Groq `whisper-large-v3-turbo`) | `AUDIO_PROVIDER`, `AUDIO_MODEL` (optional role: voice input off when empty) |
+
+**Audio (Session 2).** A request may carry `audio_b64` + `audio_format` (flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav,
+webm; max 5 MB, max 60 s in `config/settings.yaml` -> `audio`). The recording is transcribed in the **analyze**
+step, because the complexity estimator needs text: format / size / WAV length are checked first (no call), then the
+budget is asked whether one transcription fits (1 model call + its cost), then the AUDIO role transcribes it. The
+router then works on `typed text + "\n\n" + transcript`, and from there routing is **exactly the same as for
+text**. The plan starts with node `n0` (`transcribe`, already executed, no dependencies); every first node depends on
+it. Rules: `transcribe` is allowed only as the first node and only when the request has audio; escalation never
+re-transcribes (an amended plan reuses the transcript); the fixed pipeline transcribes too (its own call), so Compare
+stays like-for-like; `/plan` (dry run, no calls) refuses audio with a 400. If nothing usable was heard (no speech,
+transcription failed, too long, budget refused), the plan is only `n0` and the request stops with
+`termination_reason` `empty_transcript` / `unrecoverable_error` / `audio_too_long` / `budget_exhausted`. Cost =
+billed seconds / 3600 x the per-hour price in `pricing.yaml` -> `audio_models` (billed seconds = max(length, 10 s)).
+The audio bytes are never written to traces, routing memory or logs; the trace keeps length, billed seconds,
+latency, cost, word count, no_speech and the (redacted) transcript. Audio is not part of the benchmark.
 
 A `synthesize` node type is added only if a later phase genuinely needs one.
 
@@ -70,17 +86,19 @@ jumps straight to strong. That matters because only 1 escalation is allowed.
 ## 2. Data flow
 
 ```
-                 POST /route {text, image_b64?, budget_preset?, confidence_threshold?}
+                 POST /route {text, image_b64?, audio_b64?, audio_format?, budget_preset?, confidence_threshold?}
                                      │
                     ┌────────────────▼────────────────┐   LangGraph StateGraph (outer loop)
-                    │ analyze   InputAnalyzer          │   modality, task type
+                    │ analyze   [audio: check → budget │   Session 2: n0 transcribe (AUDIO role) FIRST;
+                    │            → transcribe → text]  │   no speech → stop (plan = n0 only)
+                    │           InputAnalyzer          │   modality, task type
                     │           ComplexityEstimator    │   score, category, flags, reasons
                     ├──────────────────────────────────┤
                     │ plan      Planner + Budget       │   ExecutionPlan (validated)
                     │           rule tier → ROUTING MEMORY (read: ±1 tier, P10) → budget fit
                     ├──────────────────────────────────┤
                     │ execute   DAG executor           │   runs nodes in topological order
-                    │             retrieve / calculator / vision / llm_* / verify
+                    │             (n0 transcribe →) retrieve / calculator / vision / llm_* / verify
                     ├──────────────────────────────────┤
                     │ evaluate  ConfidenceEvaluator    │   heuristic score + signals
                     └───────┬───────────────┬──────────┘
@@ -100,7 +118,7 @@ Routing memory is used only when it is on for the request (`memory.enabled` in s
 the request body). Off = it is neither read nor written. Baselines never touch it.
 
 Baseline modes skip analyze/plan/escalate and run a fixed pipeline
-(`retrieve top-k → STRONG_LLM`, or `VISION_LLM` for images). They write traces in the same format, so
+(`retrieve top-k → STRONG_LLM`, or `VISION_LLM` for images; an audio request is transcribed first, `n0 → n1 → n2`). They write traces in the same format, so
 the benchmark compares like with like.
 
 ---
@@ -135,7 +153,7 @@ is rejected.
 **PlanNode**
 
 - `id`: short unique string (`n1`, `n2`, …).
-- `type`: **only** a value from the registry enum: `retrieve | calculator | vision | llm_small | llm_medium | llm_strong | verify`.
+- `type`: **only** a value from the registry enum: `retrieve | calculator | vision | llm_small | llm_medium | llm_strong | verify | transcribe`.
 - `depends_on`: list of node IDs that must finish first.
 - `condition`: one value from a fixed enum: `always`, `if_retrieval_relevant`, `if_retrieval_not_relevant`,
   `if_tool_succeeded`, `if_tool_failed`.
@@ -152,6 +170,8 @@ is rejected.
 6. Conditions make sense: `if_retrieval_*` needs a `retrieve` node among the node's ancestors, and
    `if_tool_*` needs a `calculator` node among them.
 7. Budget numbers are positive and `max_escalations ≤ 1`.
+8. (Session 2) `transcribe` only as the first node, with no dependencies and condition `always`; the executor
+   refuses a plan with a `transcribe` node when the request has no audio.
 
 **Dependency semantics (as implemented in P2):** nodes run in topological order. A node runs when its condition is true and its *required* inputs executed: the calculator needs its expression node, `phrase_tool_result` needs the tool result, and `verify` needs at least one executed answer node. Retrieval context is *optional*: if retrieval did not run or was not relevant, an answer node runs without context. So a `verify` node that depends on both branches of a conditional runs after whichever branch executed. A budget check happens before every model call; if it fails, execution stops and the remaining nodes are recorded as skipped. Node statuses: `executed`, `skipped`, `failed`, `not_implemented` (stub).
 
@@ -347,7 +367,7 @@ NeuroRoute/
 |------------|------------|
 | Which model should run | Planner `model` decision: `llm_small` / `llm_strong` / `vision` |
 | Whether retrieval is necessary | BM25 probe in the estimator + relevance gate after `retrieve` |
-| Whether vision/audio processing is required | Vision: yes (`vision` node). **Audio: out of scope for the MVP** (an explicit, documented limitation) |
+| Whether vision/audio processing is required | Vision: `vision` node. Audio (Session 2): `transcribe` node `n0` (AUDIO role, Groq Whisper), then routed as text |
 | Whether an external tool should be invoked | `calculator` node |
 | Whether another model should verify | `verify` node with VERIFIER_LLM (different model family) |
 | How much computational budget | Budget presets `normal` / `tight` + per-request override |
@@ -355,7 +375,7 @@ NeuroRoute/
 | Easy → small model (~120 ms) | `trivial`/`simple` → `llm_small` (greeting plan 4.1) |
 | Moderate → RAG + medium model (~600 ms) | `retrieve` → `llm_medium` (MEDIUM_LLM, qwen3.8-27b), with `llm_strong` as fallback (plan 4.2) |
 | High-risk → multiple models + verification (~2.5 s) | `retrieve` → `llm_strong` → `verify` (plan 4.3) |
-| ≥3 components/models, dynamic routing, confidence, cost/latency tracking, automatic escalation, measurable improvement over a fixed pipeline | 6 registered components; planner; heuristic confidence; per-node tokens/latency/cost in traces; escalation controller; P5 benchmark vs `baseline_strong` |
+| ≥3 components/models, dynamic routing, confidence, cost/latency tracking, automatic escalation, measurable improvement over a fixed pipeline | 8 registered components (incl. `transcribe`); planner; heuristic confidence; per-node tokens/latency/cost in traces; escalation controller; P5 benchmark vs `baseline_strong` |
 
 The latency figures in the brief are illustrative. We report the **measured** latencies, whatever
 they turn out to be.
@@ -381,11 +401,11 @@ they turn out to be.
 
 | # | Decision | Brief requirement satisfied (MASTER_PROMPT) |
 |---|----------|----------------------------------------------|
-| 1 | One `openai`-SDK adapter, 3 providers, 5 env-configured roles (SMALL, MEDIUM, STRONG, VISION, VERIFIER), usage/latency capture, timeout, retry, throttle, redaction | 4E common adapter interface, independent env config, no hard-coded provider; 8 timeouts/errors, never expose keys; 4L tokens & latency |
+| 1 | One `openai`-SDK adapter, 3 providers, 5 env-configured chat roles (SMALL, MEDIUM, STRONG, VISION, VERIFIER) + the optional AUDIO role (Session 2), usage/latency capture, timeout, retry, throttle, redaction | 4E common adapter interface, independent env config, no hard-coded provider; 8 timeouts/errors, never expose keys; 4L tokens & latency |
 | 2 | Mock mode, `[MOCK]` prefix, `mock=true`, hard error on missing key | 8 mock mode clearly marked, handle missing keys cleanly, no silent fabricated output |
 | 3 | `pricing.yaml` with sources, "estimated cost at reference prices", free tier = $0 | 8 configurable prices, explicit pricing assumptions; 6 cost reduction % |
 | 4 | Rule-based estimator with reasons; length is a weak feature; BM25 probe | 4B hybrid rules, no LLM per request, "longer ≠ harder", likely retrieval/tool |
-| 5 | Deterministic planner, strict Pydantic plan, registry enum, cycle/dependency checks, dry run | 4D (all plan fields, strict schema, only registered types, graphs differ), 4E registry |
+| 5 | Deterministic planner, strict Pydantic plan, registry enum (+ `transcribe`, Session 2), cycle/dependency checks, dry run | 4D (all plan fields, strict schema, only registered types, graphs differ), 4E registry |
 | 6 | LangGraph outer loop + plain DAG executor, max 1 escalation, node results recorded | 4F lifecycle, dependencies, conditions, error handling, only selected nodes run |
 | 7 | rank-bm25, overlapping chunks, relevance gate | 4G ingestion, chunking, retrieval, relevance check, no unnecessary retrieval |
 | 8 | Images only to VISION_LLM; generated test images | 4H; 6 multimodal test cases with known answers |

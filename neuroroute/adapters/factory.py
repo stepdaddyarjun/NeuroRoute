@@ -18,7 +18,7 @@ from neuroroute.adapters.base import Message, ModelAdapter, RetryGuard
 from neuroroute.adapters.mock import MockAdapter
 from neuroroute.adapters.openai_compat import OpenAICompatAdapter
 from neuroroute.adapters.throttle import Throttle
-from neuroroute.core.config import Settings
+from neuroroute.core.config import ConfigError, Settings
 from neuroroute.core.errors import FALLBACK_ERRORS
 from neuroroute.core.schemas import CallStatus, EffortAttempt, LLMCallResult, ModelRole
 
@@ -128,3 +128,16 @@ def create_adapter(role: ModelRole, settings: Settings) -> ModelAdapter:
     backup_provider, backup_model = rc.fallback_provider, rc.fallback_model
     return FallbackAdapter(primary, lambda: _real_adapter(role, settings, backup_provider, backup_model, None),
                            problems)
+
+
+def create_audio_adapter(settings: Settings) -> MockAdapter | OpenAICompatAdapter:
+    """Session 2: the AUDIO role (speech-to-text). Mock in mock mode; otherwise the real adapter on the SAME shared
+    provider throttle as the chat roles (a Groq transcription queues with Groq chat calls). No backup model.
+    Raises ConfigError naming AUDIO_PROVIDER / AUDIO_MODEL (or the key) when voice input is not set up."""
+    problems = settings.audio_problems()
+    if problems:
+        raise ConfigError("; ".join(problems))
+    rc = settings.roles[ModelRole.audio]
+    if settings.mock:
+        return MockAdapter(ModelRole.audio, rc.model)
+    return _real_adapter(ModelRole.audio, settings, rc.provider, rc.model, None)

@@ -31,7 +31,7 @@ from neuroroute.adapters.factory import create_adapter  # noqa: E402
 from neuroroute.core.config import (PROVIDER_SPECS, UNSET_MODEL, ConfigError, ProviderConfig,  # noqa: E402
                                     RoleConfig, Settings, load_settings)
 from neuroroute.core.redact import redact  # noqa: E402
-from neuroroute.core.schemas import CallStatus, ModelRole  # noqa: E402
+from neuroroute.core.schemas import CHAT_ROLES, CallStatus, ModelRole  # noqa: E402
 
 FAMILIES = ("llama", "qwen", "gpt-oss", "gemini", "gemma", "mistral", "mixtral", "deepseek", "kimi", "claude")
 
@@ -166,7 +166,7 @@ def run(settings: Settings, roles: list[ModelRole]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--roles", default=",".join(r.value for r in ModelRole),
+    ap.add_argument("--roles", default=",".join(r.value for r in CHAT_ROLES),
                     help="comma-separated roles (default: all)")
     ap.add_argument("--try", dest="tries", action="append", default=[],
                     help="test a candidate without editing .env: ROLE=MODEL or ROLE=PROVIDER:MODEL")

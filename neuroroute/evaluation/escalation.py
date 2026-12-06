@@ -15,6 +15,7 @@ Steps, in plain words:
 3. Price the amended plan and ask the budget manager. If it can't pay: an optional verifier is dropped
    first; if it still can't pay, we stop (termination_reason="budget_exhausted", low confidence).
 4. Return the amended plan. The original plan is never changed - both go into the trace.
+   Session 2: an amended plan never contains the transcribe node: the transcript is reused, never re-transcribed.
 A loop guard refuses an amended plan that is identical to the plan that just ran.
 """
 from __future__ import annotations
@@ -45,13 +46,17 @@ class EscalationDecision(BaseModel):
 
 
 def plan_signature(plan: ExecutionPlan) -> tuple:
-    """What a plan would actually do (ids and plan_id ignored) - used by the loop guard."""
+    """What a plan would actually do (ids and plan_id ignored) - used by the loop guard.
+    Session 2: the transcribe node is left out. It already ran; an amended plan never repeats it (the transcript
+    is reused), so it must not make two otherwise identical plans look different."""
     by_id = {n.id: n for n in plan.nodes}
-    return tuple((n.type.value, tuple(sorted(by_id[d].type.value for d in n.depends_on)), n.condition.value,
+    skip = NodeType.transcribe
+    return tuple((n.type.value, tuple(sorted(by_id[d].type.value for d in n.depends_on if by_id[d].type != skip)),
+                  n.condition.value,
                   tuple(sorted((k, str(v)) for k, v in n.params.items()
                                if k not in {"use_context_from", "tool_result_from", "expression_from",
                                             "evidence_from"})))
-                 for n in plan.nodes)
+                 for n in plan.nodes if n.type != skip)
 
 
 class EscalationController:

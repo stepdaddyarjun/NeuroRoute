@@ -1,15 +1,25 @@
-"""Deterministic MockAdapter: no network, same input -> same output, always marked "[MOCK]"."""
+"""Deterministic MockAdapter: no network, same input -> same output, always marked "[MOCK]".
+
+Session 2: transcribe() always "hears" MOCK_TRANSCRIPT (4.0 s), except for a SILENT WAV (every sample below 2% of
+full scale), which gives an empty transcript - so tests (and a mock demo) can show the "no speech" stop."""
 from __future__ import annotations
 
+import array
 import hashlib
+import io
 import json
 import re
+import sys
 import time
+import wave
 
-from neuroroute.adapters.base import Message, RetryGuard, guard_image, message_text
-from neuroroute.core.schemas import CallStatus, LLMCallResult, ModelRole
+from neuroroute.adapters.base import Message, RetryGuard, guard_audio, guard_image, message_text
+from neuroroute.core.schemas import CallStatus, LLMCallResult, ModelRole, TranscriptionResult
 
 MOCK_PREFIX = "[MOCK]"
+MOCK_TRANSCRIPT = f"{MOCK_PREFIX} transcript: what is the payload limit of the K2 robot arm?"
+MOCK_AUDIO_SECONDS = 4.0
+SILENCE_PEAK = 0.02     # a WAV whose loudest sample is below 2% of full scale counts as silence
 _TOOL_RESULT = re.compile(r"using exactly this result: (\S+)")
 _EXPR = re.compile(r"\(?\s*\d+(?:\.\d+)?(?:\s*(?:\*\*|[-+*/%])\s*\(?\s*\d+(?:\.\d+)?\s*\)?)+")
 
@@ -72,3 +82,35 @@ class MockAdapter:
         text = f"{MOCK_PREFIX} {body}"
         return LLMCallResult(status=CallStatus.ok, text=text, output_tokens=_approx_tokens(text), finish_reason="stop",
                              latency_ms=round((time.perf_counter() - start) * 1000, 3), **common)
+
+    def transcribe(self, audio_bytes: bytes, filename: str, fmt: str, *,
+                   no_speech_prob: float = 0.6, min_billed_s: float = 10.0) -> TranscriptionResult:
+        guard_audio(self.role)
+        start = time.perf_counter()
+        common = dict(provider=self.provider, model=self.model, mock=True)
+        if self._fail_with:
+            return TranscriptionResult(status=CallStatus.error, error=f"{MOCK_PREFIX} {self._fail_with}",
+                                       error_type="provider_down",
+                                       latency_ms=round((time.perf_counter() - start) * 1000, 3), **common)
+        silent = fmt == "wav" and is_silent_wav(audio_bytes)
+        text = "" if silent else (self._fixed_text if self._fixed_text is not None else MOCK_TRANSCRIPT)
+        duration = 0.0 if silent else MOCK_AUDIO_SECONDS
+        return TranscriptionResult(status=CallStatus.ok, text=text, duration_s=duration,
+                                   billed_s=max(duration, min_billed_s), no_speech=not text,
+                                   segments=0 if silent else 1,
+                                   latency_ms=round((time.perf_counter() - start) * 1000, 3), **common)
+
+
+def is_silent_wav(data: bytes) -> bool:
+    """True for a 16-bit PCM WAV whose loudest sample is below SILENCE_PEAK of full scale."""
+    try:
+        with wave.open(io.BytesIO(data), "rb") as w:
+            if w.getsampwidth() != 2:
+                return False
+            frames = w.readframes(w.getnframes())
+    except (wave.Error, EOFError):
+        return False
+    samples = array.array("h", frames)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    return not samples or max(abs(x) for x in samples) < SILENCE_PEAK * 32768

@@ -17,6 +17,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P11 dev/held-out split in every summary, learning curve, confidence quality (AUROC, bins), router overhead benchmark, dashboard additions; 555 tests
 - [x] P12 Final results (final-1, regraded after an HC03 grader fix), dashboard memory touches, empty-answer memory fix, DEMO.md (3 moments, real-verified), SLIDES.md; 578 tests
 - [x] Bug fix (approved, outside the phase plan): empty answer after reasoning -> one retry at a lower effort; plain-English errors everywhere in the dashboard; 609 tests; real check 10 calls: bug did not reproduce, retry not seen live
+- [x] Session 2 (approved, outside the phase plan): audio input via Groq Whisper (AUDIO role, `transcribe` node n0), dashboard voice input; 886 tests; real check pending
 
 ## Log
 
@@ -1066,3 +1067,59 @@ user's global git config) and `.streamlit/secrets.toml` (deploy secrets). `resul
 - Not looked at in a real browser.
 
 **Next:** Session 2.
+
+### Session 2 of 5: audio input via Whisper (transcribe node) (2026-12-06, approved outside the phase plan)
+Why: the brief asks the router to decide "whether vision/audio processing is required"; P0 left audio out of scope.
+Start: tree clean apart from the untracked `results/check-mock-5/` (left as is), `pytest -q` 819 passed. No real
+API calls this session. You approved changing fixed decisions 1 (a 6th role AUDIO) and 5 (node type `transcribe`);
+CLAUDE.md now says so. No new packages (stdlib `wave` / `struct` / `base64` only).
+
+**Works (engine):**
+- Config: optional role AUDIO (`AUDIO_PROVIDER` / `AUDIO_MODEL`, no reasoning effort, no backup). Text and image
+  requests never need it; `/health` lists it as `optional` and stays "ok" without it. Limits in
+  `config/settings.yaml` -> `audio` (5 MB, 60 s, no_speech_prob 0.6). An audio request without AUDIO set -> 503
+  `audio_not_configured` naming AUDIO_PROVIDER / AUDIO_MODEL (in mock mode too: setting AUDIO_* switches voice on).
+- Adapter: `transcribe(audio_bytes, filename, fmt)` on the OpenAI-compatible adapter (`audio.transcriptions.create`,
+  `verbose_json`, temperature 0), sharing the chat calls' retry loop (30 s timeout, 2 retries on 429/5xx with
+  Retry-After) and the per-provider throttle (a Groq transcription queues with Groq chat calls), redacted errors.
+  duration_s = last segment end, billed_s = max(duration, 10), no_speech = empty text or every segment > 0.6.
+  Audio may only go to the AUDIO role (`guard_audio`). MockAdapter.transcribe: "[MOCK] transcript: what is the
+  payload limit of the K2 robot arm?" (4.0 s); a silent WAV gives an empty transcript.
+- Pricing: `pricing.yaml` -> `audio_models`: whisper-large-v3-turbo $0.04 per audio hour, min 10 s (source
+  console.groq.com/docs/speech-to-text, checked 2026-12-06, marked TODO-VERIFY). Cost = billed_s / 3600 x price;
+  free tier billed $0.
+- Request: `audio_b64` (base64 or data URL) + `audio_format`. Before any call: unknown format / bad data ->
+  `audio_invalid`, > 5 MB -> `audio_too_large`, WAV > 60 s (stdlib `wave`, header fallback for float WAV) ->
+  `audio_too_long`; typed text too long / bad image are also refused before transcribing. Non-WAV length is checked
+  after transcription (stops with `audio_too_long`, the call it made is recorded).
+- Pipeline: transcription runs in the analyze step, after a budget check (1 call + cost; can refuse ->
+  `budget_exhausted` with no call). Text routed = typed + "\n\n" + transcript; from there the plan is the plan for
+  that text, with `n0 transcribe` first (every first node depends on it). Empty transcript / failed transcription
+  -> plan is only n0, no model call after it, termination `empty_transcript` / `unrecoverable_error` (card
+  `transcription_failed`, or rate_limited / quota / key cards when that is the cause). Escalation never
+  re-transcribes (amended plans have no n0; the loop guard ignores n0). `/plan` with audio -> 400 "The planning
+  preview needs text. Audio is transcribed when you Route." `/baseline` transcribes too (`n0 -> retrieve -> strong`).
+- Trace: n0 with model, duration_s, billed_s, latency, cost, word count, no_speech, transcript (redacted);
+  `has_audio`. Audio bytes are never stored (traces, routing memory, logs); the answer cache key includes an audio
+  fingerprint (two recordings never share an answer).
+- Benchmark and the chat smoke test use only the 5 chat roles (run.json unchanged). No audio cases; results/ untouched.
+
+**Works (dashboard):** "+ Audio" popover (record with `st.audio_input`, or upload; > 5 MB -> the card, nothing
+sent), small player + "× Remove audio"; "Heard: “…” · 4.0 s audio" under the request; flow node `transcribe`
+first, legend swatch "audio / transcribe" (olive in day, lime in night mode); inspector: model, audio length,
+billed, latency, est. cost, words; terminal "transcribe  whisper-large-v3-turbo · 4.0 s audio → 12 words"; node
+table row + note; totals include it; "Why this path": "Audio detected → transcribed first, then routed as text.";
+Compare shows each side's transcribe node; Traces list tag AUDIO; the 6 audio error texts + plan_needs_text.
+
+**Checks:** `pytest -q` -> **886 passed** (819 + 67 new: tests/test_audio.py, audio kinds in
+tests/test_sweep_error_kinds.py). Tests changed on purpose: /health lists 6 roles; the empty-request message and
+the dashboard hint now mention audio.
+
+**Doesn't / open:**
+- No real transcription yet: the Groq call, its verbose_json shape and the no_speech threshold are proven offline
+  only. The Whisper price is TODO-VERIFY.
+- Not looked at in a real browser (st.audio_input inside a popover, the player, the new colours).
+- Non-WAV recordings over 60 s are only caught after the (paid, but free-tier) transcription.
+- The mock transcript always says the same sentence; a mock demo shows the flow, not real speech.
+
+**Next:** the real check (Session 2 step 10): add AUDIO_* to .env, then 2-3 transcriptions + 2-4 routed calls.

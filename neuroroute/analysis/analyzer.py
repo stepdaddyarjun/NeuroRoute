@@ -119,15 +119,21 @@ def split_sub_questions(text: str) -> list[str]:
     return parts
 
 
-def analyze(text: str, image_b64: str | None = None, *, settings: AnalyzerSettings) -> InputAnalysis:
+def analyze(text: str, image_b64: str | None = None, *, settings: AnalyzerSettings,
+            has_audio: bool = False, typed_text: str | None = None, transcript: str | None = None) -> InputAnalysis:
+    """Session 2: for an audio request, `text` is already typed text + transcript (it may be empty when nothing was
+    heard; the router then stops before planning any model call)."""
     text = (text or "").strip()
-    if not text and not image_b64:
+    if not text and not image_b64 and not has_audio:
         raise InputError("request has no text and no image", kind="input_empty")
-    if len(text) > settings.max_text_chars:
-        raise InputError(f"text is {len(text)} characters; the limit is {settings.max_text_chars}",
-                         kind="input_too_long", limit=settings.max_text_chars, length=len(text))
+    typed = (typed_text or "").strip() if has_audio else text    # the limit is on what the user TYPED
+    if len(typed) > settings.max_text_chars:
+        raise InputError(f"text is {len(typed)} characters; the limit is {settings.max_text_chars}",
+                         kind="input_too_long", limit=settings.max_text_chars, length=len(typed))
 
     modalities = [Modality.text] if text else []
+    if has_audio:
+        modalities.append(Modality.audio)
     image_mime, image_bytes, data_url = None, 0, None
     if image_b64:
         raw, image_mime = decode_image(image_b64, settings.max_image_bytes)
@@ -146,6 +152,7 @@ def analyze(text: str, image_b64: str | None = None, *, settings: AnalyzerSettin
 
     return InputAnalysis(
         text=text, modalities=modalities, has_image=image_b64 is not None, image_mime=image_mime,
+        has_audio=has_audio, typed_text=typed_text if has_audio else None, transcript=transcript,
         image_bytes=image_bytes, image_data_url=data_url, word_count=len(text.split()),
         sub_question_count=count_sub_questions(text), markers=markers,
     )

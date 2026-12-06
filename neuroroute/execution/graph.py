@@ -23,6 +23,13 @@ Reliability session: finalize also attaches
 - notes for an answer that worked but is worth a remark: retried with less thinking, answered by the backup
   model, cut off, not verified, no matching documents, calculator failed, stronger model failed, budget stop;
 - a trace-log or routing-memory problem never blocks the answer: it is logged and becomes a note.
+
+Session 2, audio: the analyze step checks the recording (format, size, WAV length: no call yet), asks the budget
+whether ONE transcription fits (1 model call + its cost at reference prices), transcribes it with the AUDIO role and
+charges it. The router then works on typed text + "\n\n" + transcript, exactly as if it had been typed. If nothing
+usable was heard (no speech, transcription failed, too long, budget refused) the request stops right there: the plan
+is only n0, no model runs after it, and termination_reason says why. Escalation reuses the transcript. Baselines
+transcribe too (their own call), so Compare stays like-for-like. The audio bytes are never stored anywhere.
 """
 from __future__ import annotations
 
@@ -34,27 +41,29 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from neuroroute.adapters.factory import create_adapter
-from neuroroute.analysis.analyzer import InputError, analyze
+from neuroroute.adapters.factory import create_adapter, create_audio_adapter
+from neuroroute.analysis.analyzer import InputError, analyze, decode_image
+from neuroroute.analysis.audio import decode_audio
 from neuroroute.analysis.estimator import RetrievalProbe, estimate
 from neuroroute.components.calculator import make_component as make_calculator
 from neuroroute.components.retrieval import Retriever
-from neuroroute.core.config import ConfigError, Settings
+from neuroroute.core.config import ConfigError, Settings, short_model_name
 from neuroroute.core.errors import (FALLBACK_WHY, ErrorType, NoteType, error_info, note, provider_name)
+from neuroroute.core.redact import redact
 from neuroroute.core.pricing import PriceTable
-from neuroroute.core.schemas import (CONFIDENCE_LABEL, LLM_NODE_TYPES, RETRIED_EMPTY_AFTER_REASONING, AttemptRecord,
-                                     BudgetAllocation, BudgetSnapshot, ComplexityEstimate, ConfidenceReport,
-                                     Condition, ErrorInfo, EscalationRecord, ExecutionPlan, InputAnalysis, LLMTask,
-                                     Mode, ModelRole, Note, NodeResult, NodeStatus, NodeType, PlanComplexity,
-                                     PlanNode, RouteRequest, RoutingDecision, StoppingCondition, TerminationReason,
-                                     Trace)
+from neuroroute.core.schemas import (CONFIDENCE_LABEL, LLM_NODE_TYPES, RETRIED_EMPTY_AFTER_REASONING,
+                                     TRANSCRIBE_NODE_ID, AttemptRecord, AudioNodeInfo, BudgetAllocation,
+                                     BudgetSnapshot, CallStatus, ComplexityEstimate, ConfidenceReport, Condition,
+                                     ErrorInfo, EscalationRecord, ExecutionPlan, InputAnalysis, LLMTask, Mode,
+                                     ModelRole, Note, NodeResult, NodeStatus, NodeType, PlanComplexity, PlanEstimate,
+                                     RouteRequest, RoutingDecision, StoppingCondition, TerminationReason, Trace)
 from neuroroute.evaluation.confidence import ConfidenceEvaluator
 from neuroroute.evaluation.escalation import HARD_MAX_ESCALATIONS, EscalationController
 from neuroroute.execution.executor import AdapterFactory, ExecutionResult, Executor
 from neuroroute.learning.memory import RoutingMemory
 from neuroroute.observability.tracing import TraceLogger
 from neuroroute.planning.budget import BudgetManager
-from neuroroute.planning.planner import Planner
+from neuroroute.planning.planner import Planner, _Builder, audio_decision, transcribe_node
 from neuroroute.planning.registry import spec
 
 
@@ -64,7 +73,12 @@ ABSTAIN_HINTS = {   # what the user can do about it, by termination reason
     "budget_exhausted": "please raise the budget",
     "deadline_exceeded": "please raise the latency deadline",
     "unrecoverable_error": "every model call failed (see the error field); please try again later",
+    "empty_transcript": "no speech was heard in the recording; please record again closer to the microphone",
+    "audio_too_long": "the recording is longer than allowed; please ask a shorter question",
 }
+# Transcription errors that keep their own (more useful) card; any other failure is "transcription_failed".
+KEEP_TRANSCRIBE_ERRORS = {ErrorType.rate_limited.value, ErrorType.quota_exhausted.value, ErrorType.invalid_key.value,
+                          ErrorType.model_not_found.value, ErrorType.missing_key.value}
 ABSTAIN_HINT_DEFAULT = "please try again or raise the budget"
 log = logging.getLogger(__name__)
 RECURSION_LIMIT = 25      # LangGraph safety net on top of the 1-escalation cap
@@ -91,6 +105,7 @@ class RouteState(TypedDict, total=False):
     stop: TerminationReason | None             # set by the escalate node when it refuses to escalate
     memory: RoutingMemory | None               # P10: None = memory off for this request (no read, no write)
     notes: list[Note]                          # reliability: e.g. "routing memory was unavailable"
+    audio_stop: TerminationReason | None       # Session 2: nothing usable was heard -> stop after n0
     trace: Trace
 
 
@@ -160,7 +175,7 @@ class NeuroRouter:
         """The escalation edge: escalate only when the answer was not accepted AND escalation is still possible.
         Budget is NOT checked here - the escalate node prices the amended plan and refuses if it can't pay."""
         report = state["evaluations"][-1]
-        if report.accepted:
+        if report.accepted or state.get("audio_stop") is not None:
             return "finalize"
         if not self.settings.app.escalation.enabled:
             return "finalize"
@@ -183,8 +198,87 @@ class NeuroRouter:
     # ------------------------------------------------------------ nodes
     def _analyze(self, state: RouteState) -> dict:
         req = state["request"]
+        if req.audio_b64:
+            return self._analyze_audio(req)
         a = analyze(req.text, req.image_b64, settings=self.settings.app.analyzer)
         return {"analysis": a, "estimate": estimate(a, self.settings.app.estimator, self.probe)}
+
+    def allocation(self, req: RouteRequest) -> BudgetAllocation:
+        cfg = self.settings.app
+        preset = req.budget_preset or self.settings.default_budget_preset
+        if preset not in cfg.budgets:
+            raise ConfigError(f"unknown budget preset {preset!r}; use one of {sorted(cfg.budgets)}")
+        return BudgetAllocation(preset=preset, **cfg.budgets[preset].model_dump())
+
+    def _analyze_audio(self, req: RouteRequest) -> dict:
+        """Session 2: check -> budget check -> transcribe -> analyze the text. Returns the analysis, the estimate,
+        the budget (the transcription is already charged to it) and audio_stop when the request must stop here."""
+        cfg, an = self.settings.app.audio, self.settings.app.analyzer
+        typed = (req.text or "").strip()
+        # Everything that can be refused for free is refused BEFORE the (paid) transcription.
+        if len(typed) > an.max_text_chars:
+            raise InputError(f"text is {len(typed)} characters; the limit is {an.max_text_chars}",
+                             kind="input_too_long", limit=an.max_text_chars, length=len(typed))
+        if req.image_b64:
+            decode_image(req.image_b64, an.max_image_bytes)
+        audio = decode_audio(req.audio_b64 or "", req.audio_format, cfg)
+        if problems := self.settings.audio_problems():
+            raise InputError("voice input is not set up on this server: " + "; ".join(problems),
+                             kind="audio_not_configured")
+        budget = BudgetManager(self.allocation(req), self.prices)
+        model = self.settings.model_for(ModelRole.audio)
+        price, _ = self.prices.audio_lookup(model)
+        guess_s = self.prices.billed_seconds(model, audio.duration_s if audio.duration_s is not None
+                                             else cfg.max_seconds)
+        afford = budget.can_afford(PlanEstimate(model_calls=1, input_tokens=0, output_tokens=0,
+                                                cost_usd=self.prices.audio_reference_cost(model, guess_s)[0]))
+        info = AudioNodeInfo(audio_format=audio.fmt, audio_bytes=audio.size, duration_s=audio.duration_s or 0.0)
+        stop: TerminationReason | None = None
+        transcript = ""
+        if not afford.ok:
+            reason = "budget exhausted - " + "; ".join(afford.reasons)
+            node = NodeResult(node_id=TRANSCRIBE_NODE_ID, type=NodeType.transcribe, status=NodeStatus.skipped,
+                              reason=reason, model=model, audio=info)
+            stop = TerminationReason.budget_exhausted
+        else:
+            r = create_audio_adapter(self.settings).transcribe(
+                audio.data, audio.filename, audio.fmt, no_speech_prob=cfg.no_speech_prob,
+                min_billed_s=price.min_billed_s)
+            cost = budget.charge_transcription(r)
+            text = (r.text or "").strip()
+            words = len(text.split())
+            info = info.model_copy(update={"duration_s": r.duration_s, "billed_s": r.billed_s, "word_count": words,
+                                           "no_speech": r.no_speech, "transcript": redact(text)})
+            common = dict(node_id=TRANSCRIBE_NODE_ID, type=NodeType.transcribe, model=r.model,
+                          model_label=short_model_name(r.model), latency_ms=r.latency_ms, cost_usd=round(cost, 8),
+                          retry_after_s=r.retry_after_s, output_summary=redact(" ".join(text.split())[:200]),
+                          audio=info)
+            if r.status != CallStatus.ok:
+                kind = r.error_type if r.error_type in KEEP_TRANSCRIBE_ERRORS else ErrorType.transcription_failed.value
+                node = NodeResult(status=NodeStatus.failed, reason="transcription failed", error=redact(r.error or ""),
+                                  error_type=kind, **common)
+                stop = TerminationReason.unrecoverable_error
+            elif r.no_speech:
+                node = NodeResult(status=NodeStatus.failed, reason="no speech heard: no model runs after it",
+                                  error=f"empty transcript ({r.segments} segments; silent or too quiet)",
+                                  error_type=ErrorType.empty_transcript.value, **common)
+                stop = TerminationReason.empty_transcript
+            elif audio.duration_s is None and r.duration_s > cfg.max_seconds:
+                node = NodeResult(status=NodeStatus.failed, reason="recording too long: no model runs after it",
+                                  error=f"the recording is {r.duration_s:.1f} s long; the limit is "
+                                        f"{cfg.max_seconds:g} s", error_type=ErrorType.audio_too_long.value, **common)
+                stop = TerminationReason.audio_too_long
+            else:
+                node = NodeResult(status=NodeStatus.executed,
+                                  reason=f"heard {words} words in {r.duration_s:.1f} s of audio "
+                                         f"(billed {r.billed_s:g} s) - routed as text from here", **common)
+                transcript = text
+        routed = "\n\n".join(t for t in (typed, transcript) if t)
+        a = analyze(routed, req.image_b64, settings=an, has_audio=True, typed_text=typed,
+                    transcript=transcript or None)
+        a.transcription = node
+        return {"analysis": a, "estimate": estimate(a, self.settings.app.estimator, self.probe), "budget": budget,
+                "audio_stop": stop}
 
     def _preflight(self, plan: ExecutionPlan) -> None:
         """With mock off, fail early and clearly if a model the plan needs has no key/model configured."""
@@ -221,8 +315,9 @@ class NeuroRouter:
             memory = None
             plan = make(None)
         self._preflight(plan)
+        budget = state.get("budget") or BudgetManager(plan.budget, self.prices)   # audio: transcription charged
         return {"plan": plan, "initial_plan": plan, "amended_plan": None, "memory": memory, "notes": notes,
-                "budget": BudgetManager(plan.budget, self.prices), "executions": [], "evaluations": [],
+                "budget": budget, "executions": [], "evaluations": [],
                 "escalation_count": 0, "escalations": [], "stop": None}
 
     def _execute(self, state: RouteState) -> dict:
@@ -257,6 +352,8 @@ class NeuroRouter:
     def _termination(state: RouteState, best: int | None) -> TerminationReason:
         execs = state["executions"]
         reports = state.get("evaluations", [])
+        if state.get("audio_stop") is not None:
+            return state["audio_stop"]
         if best is not None and reports and reports[best].accepted:
             return TerminationReason.confidence_met
         if execs and execs[-1].stopped_reason:
@@ -331,7 +428,9 @@ class NeuroRouter:
             chosen = execs[-1] if execs else None
             report = None
             accepted = bool(chosen and chosen.answer is not None)
-            if chosen and chosen.stopped_reason:
+            if state.get("audio_stop") is not None:
+                reason = state["audio_stop"]
+            elif chosen and chosen.stopped_reason:
                 reason = (TerminationReason.deadline_exceeded if "latency" in chosen.stopped_reason
                           else TerminationReason.budget_exhausted)
             elif chosen is None or chosen.answer is None:
@@ -388,6 +487,7 @@ class NeuroRouter:
             request_id=state["initial_plan"].request_id,
             timestamp=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
             mode=mode, mock=self.settings.mock, input_text=state["analysis"].text, has_image=state["analysis"].has_image,
+            has_audio=state["analysis"].has_audio,
             overrides=state["initial_plan"].overrides,
             complexity=state["estimate"] if adaptive else None,
             initial_plan=state["initial_plan"], amended_plan=state.get("amended_plan"),
@@ -437,26 +537,29 @@ class NeuroRouter:
         """Fixed pipeline: always retrieve top-k -> STRONG_LLM (VISION_LLM for images); no tool/verifier/escalation.
         baseline_medium / baseline_small are the same with MEDIUM_LLM / SMALL_LLM."""
         cfg = self.settings.app
-        preset = req.budget_preset or self.settings.default_budget_preset
-        if preset not in cfg.budgets:
-            raise ConfigError(f"unknown budget preset {preset!r}; use one of {sorted(cfg.budgets)}")
+        budget = self.allocation(req)
+        preset = budget.preset
         if analysis.has_image:
             answer_type = NodeType.vision
         else:
             answer_type = BASELINE_NODE[mode]
-        nodes = [
-            PlanNode(id="n1", type=NodeType.retrieve, params={"top_k": cfg.planner.retrieval_top_k["default"]}),
-            PlanNode(id="n2", type=answer_type, depends_on=["n1"], condition=Condition.always,
-                     params={"task": LLMTask.answer, "use_context_from": "n1"}),
-        ]
+        decisions = [RoutingDecision(
+            decision="mode", choice=mode.value,
+            reason=f"fixed pipeline: always retrieve top-k -> {answer_type.value}; no tool, verifier or escalation")]
+        t = analysis.transcription
+        if t is not None and t.status != NodeStatus.executed:       # Session 2: nothing usable was heard
+            nodes, answer = [transcribe_node(analysis)], TRANSCRIBE_NODE_ID
+        else:
+            b = _Builder(analysis)       # audio: n0 transcribe first (the fixed pipeline transcribes too)
+            rid = b.add(NodeType.retrieve, top_k=cfg.planner.retrieval_top_k["default"])
+            answer = b.add(answer_type, [rid], Condition.always, task=LLMTask.answer, use_context_from=rid)
+            nodes = b.nodes
+        if (audio := audio_decision(analysis)) is not None:
+            decisions.append(audio)
         return ExecutionPlan(
             plan_id=f"pl_{uuid.uuid4().hex[:8]}", request_id=req.request_id or f"req_{uuid.uuid4().hex[:10]}",
             mode=mode, complexity=PlanComplexity(score=est.score, category=est.category, task_type=est.task_type),
-            routing_decisions=[RoutingDecision(
-                decision="mode", choice=mode.value,
-                reason=f"fixed pipeline: always retrieve top-k -> {answer_type.value}; no tool, verifier or escalation")],
-            nodes=nodes, answer_node="n2",
-            budget=BudgetAllocation(preset=preset, **cfg.budgets[preset].model_dump()),
+            routing_decisions=decisions, nodes=nodes, answer_node=answer, budget=budget,
             estimate=self.planner.estimate_nodes(nodes), verification_required=False,
             confidence_threshold=cfg.confidence.threshold_for("default"),
             overrides={"budget_preset": req.budget_preset} if req.budget_preset else {},
@@ -471,7 +574,7 @@ class NeuroRouter:
         plan = self.baseline_plan(mode, state["analysis"], state["estimate"], req)
         self._preflight(plan)
         state.update({"plan": plan, "initial_plan": plan, "amended_plan": None,
-                      "budget": BudgetManager(plan.budget, self.prices), "executions": [],
+                      "budget": state.get("budget") or BudgetManager(plan.budget, self.prices), "executions": [],
                       "escalation_count": 0, "escalations": []})
         state.update(self._execute(state))
         state["evaluation"] = {"accepted": state["executions"][-1].answer is not None,
