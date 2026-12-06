@@ -2154,6 +2154,36 @@ def like_for_like_note(adaptive: dict[str, Any], baseline: dict[str, Any]) -> st
     return f"Not like-for-like this time: {sides[0]} was answered by the backup model."
 
 
+# Session 4, cold start on the free host: the dashboard can be up before the API answers. On the public link the
+# page then says the server is waking up and checks /health again every WAKE_RETRY_S, for up to WAKE_MAX_S.
+WAKE_RETRY_S = 3
+WAKE_MAX_S = 120
+WAKING_TITLE = "Waking up the demo server (free hosting sleeps when idle), about a minute…"
+WAKING_EXPLAIN = "This page checks again every 3 seconds and opens by itself when the server is ready."
+ASLEEP_TITLE = "The demo server didn't wake up this time."
+ASLEEP_EXPLAIN = ("It has been more than 2 minutes. The free host may still be restarting. Try again in a minute, "
+                  "or open the Benchmark page, which works without the server.")
+
+
+def offline_screen(public: bool, waited_s: float) -> str:
+    """Which screen to show while /health fails. "local" = the API-offline screen with the command to start it (only
+    on your own computer); on the public link: "waking" for the first WAKE_MAX_S seconds, then "asleep" (never a
+    command: a visitor can't run one)."""
+    if not public:
+        return "local"
+    return "waking" if waited_s < WAKE_MAX_S else "asleep"
+
+
+def shows_wake_screen(offline: str | None, page: str) -> bool:
+    """The waking / asleep screen replaces Route and Traces. Benchmark reads only files, so it stays open."""
+    return offline in ("waking", "asleep") and page != "benchmark"
+
+
+def wake_progress(waited_s: float) -> str:
+    """'WAITED 12 S OF UP TO 120 S'."""
+    return f"WAITED {int(max(0.0, waited_s))} S OF UP TO {WAKE_MAX_S} S"
+
+
 def demo_view(health: dict[str, Any] | None) -> dict[str, Any]:
     """{public, used_today, per_day, max_text_chars} from /health (public demo protection)."""
     pd = (health or {}).get("public_demo") or {}

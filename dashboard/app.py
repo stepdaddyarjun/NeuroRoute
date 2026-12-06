@@ -7,6 +7,7 @@ Talks to the FastAPI server over HTTP only (NEUROROUTE_API_URL, default http://1
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +52,20 @@ except api_client.ApiError as exc:
 if health is not None:      # Session 3: wait longer than the API's worst case (retries, backup, escalation)
     client.route_timeout = vm.route_timeout(health)
 
-ctx = {"client": client, "health": health, "health_error": health_error, "models": vm.role_models(health)}
+# Session 4, cold start: on the public link the dashboard may be up before the API answers. Then the page says the
+# server is waking up and checks again every few seconds (vm.offline_screen); locally the API-offline screen stays.
+offline: str | None = None          # None = the API answered; else "local" | "waking" | "asleep"
+if health is None:
+    if route.public_host():
+        down_since = st.session_state.setdefault("api_down_since", time.time())
+        offline = vm.offline_screen(True, time.time() - down_since)
+    else:
+        offline = "local"
+else:
+    st.session_state.pop("api_down_since", None)
+
+ctx = {"client": client, "health": health, "health_error": health_error, "models": vm.role_models(health),
+       "offline": offline}
 
 pages = {
     "route": st.Page(lambda: route.render(ctx), title="Route", url_path="route", default=True),
@@ -78,6 +92,8 @@ def top_bar() -> None:
                 mode = "MOCK" if health.get("mock") else "REAL"
                 chip = (f'<span class="nr-chip"><span class="nr-dot"></span>API ONLINE'
                         f'<span class="tag {mode.lower()}">{mode}</span></span>')
+            elif offline == "waking":
+                chip = '<span class="nr-chip"><span class="nr-dot off"></span>WAKING UP</span>'
             else:
                 chip = '<span class="nr-chip"><span class="nr-dot off"></span>API OFFLINE</span>'
             st.html(chip, width="content")
@@ -87,8 +103,44 @@ def top_bar() -> None:
                           help="Switch between day and night mode")
 
 
+@st.fragment(run_every=vm.WAKE_RETRY_S)
+def _wake_watch() -> None:
+    """Re-checks /health every WAKE_RETRY_S seconds without reloading the page; reloads it when the API answers
+    (or when WAKE_MAX_S is over, to show the "didn't wake up" screen)."""
+    waited = time.time() - st.session_state.get("api_down_since", time.time())
+    try:
+        client.health()
+        st.rerun(scope="app")
+    except api_client.ApiError:
+        pass
+    if vm.offline_screen(True, waited) != "waking":
+        st.rerun(scope="app")
+    st.html(f'<div class="nr-fail"><div class="ft">{ui.esc(vm.WAKING_TITLE)}</div>'
+            f'<div class="fx">{ui.esc(vm.WAKING_EXPLAIN)}</div></div>'
+            + ui.routing_line(vm.wake_progress(waited)))
+
+
+def _try_waking_again() -> None:
+    st.session_state.pop("api_down_since", None)
+
+
+def wake_screen(state: str) -> None:
+    """The public link while the API isn't answering: never a command to run (a visitor can't run one)."""
+    st.html('<div class="nr-sec first"><div class="nr-kick"><span class="n">··</span><span class="k">DEMO SERVER'
+            '</span><span class="r"></span></div></div>')
+    if state == "waking":
+        _wake_watch()
+        return
+    st.html(f'<div class="nr-fail"><div class="ft">{ui.esc(vm.ASLEEP_TITLE)}</div>'
+            f'<div class="fx">{ui.esc(vm.ASLEEP_EXPLAIN)}</div></div>')
+    st.button("Try again", key="wake_again", on_click=_try_waking_again)
+
+
 top_bar()
 if ctx["mock_banner"]:
     st.html('<div class="nr-mockbar">■ MOCK MODE: simulated outputs, excluded from benchmark claims</div>')
 
-current.run()
+if vm.shows_wake_screen(offline, current.url_path):
+    wake_screen(offline)
+else:
+    current.run()

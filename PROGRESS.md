@@ -18,6 +18,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P12 Final results (final-1, regraded after an HC03 grader fix), dashboard memory touches, empty-answer memory fix, DEMO.md (3 moments, real-verified), SLIDES.md; 578 tests
 - [x] Bug fix (approved, outside the phase plan): empty answer after reasoning -> one retry at a lower effort; plain-English errors everywhere in the dashboard; 609 tests; real check 10 calls: bug did not reproduce, retry not seen live
 - [x] Session 2 (approved, outside the phase plan): audio input via Groq Whisper (AUDIO role, `transcribe` node n0), dashboard voice input; 886 tests; real check pending
+- [x] Session 4 (approved, outside the phase plan): Render free-tier deploy prepared (one service, both processes), cold-start screen, env checks; 971 tests; not deployed yet (you deploy)
 
 ## Log
 
@@ -1192,3 +1193,61 @@ Tests changed on purpose: the new busy / quota wording, "busy 12 s ago" in the s
   today" shows the count of whichever Groq model was called last. FIXED after the check: the count is kept per model
   and the strip shows e.g. "gpt-oss-120b 995 · gpt-oss-20b 997" (amber when any is under 50). Regression test
   `test_groq_requests_left_is_kept_per_model`; `pytest -q` -> 940 passed. Not re-checked with real calls.
+
+### Session 4 of 5: deploy-ready for Render's free tier (2026-12-06, approved outside the phase plan)
+Why: the demo goes on a public Render link; it must deploy right the first time. You deploy and push; I did neither.
+Start: tree clean, `pytest -q` **940 passed**, `.venv` is Python **3.12.6**. No real API calls this session. No new
+packages (stdlib `subprocess` / `signal` / `urllib` only).
+
+**Checks:** `pytest -q` -> **971 passed** (940 + 31 in tests/test_session4.py).
+
+**Works (each with tests in tests/test_session4.py):**
+- `scripts/start_hosted.py`: creates data/traces + data/memory; starts uvicorn on 127.0.0.1:8000 (no --reload, 1
+  worker, NOT public); waits for /health (urllib, up to 90 s, a line every 10 s); starts Streamlit on 0.0.0.0:$PORT
+  (default 8501), headless, no usage stats, file watcher off, NEUROROUTE_API_URL=http://127.0.0.1:8000. If either
+  process stops, it stops the other and exits non-zero (the process's own code if 1-255, else 1). SIGTERM / SIGINT
+  stop both and exit 0. Prints only names, ports and exit codes.
+- `render.yaml`: one web service, python, free, `pip install -r requirements.txt`, `python scripts/start_hosted.py`,
+  health check /_stcore/health. PYTHON_VERSION=3.12.6. NEUROROUTE_MOCK=false, NEUROROUTE_PUBLIC_DEMO=true, all role /
+  RPM / budget / demo-limit values as in .env.example EXCEPT STRONG_LLM_REASONING_EFFORT=high (your decision: matches
+  the benchmark; .env.example says medium). GROQ_API_KEY, GEMINI_API_KEY, DEMO_ACCESS_CODE: `sync: false`, no value.
+  Empty .env.example values (*_FALLBACK_*, OPENAI_COMPATIBLE_*) are left out: unset = empty for the code.
+- `.env.example`: new "Advanced" and "Hosting only" sections (NEUROROUTE_API_URL, *_TRACE_DIR, *_MEMORY_DIR,
+  NEUROROUTE_SKIP_DOTENV, PORT, PYTHON_VERSION), so the new test "every env var the code reads is in .env.example"
+  passes. Also tested: every render.yaml var is in .env.example with the same value; no secret has a value; the
+  render.yaml values load as valid Settings.
+- No .env on the host: config loads from env vars alone (load_dotenv on a missing file is a no-op, tested with .env
+  reading switched ON). Mock off + no key -> the existing ConfigError naming GROQ_API_KEY; end to end (real API +
+  real ApiClient + dashboard) it shows "This model isn't set up correctly." with GROQ_API_KEY, no crash, no [MOCK].
+- `.streamlit/config.toml`: maxUploadSize 10, headless true, theme unchanged. README: XSRF 403 note (not changed).
+- Cold start: on the public link (dashboard reads NEUROROUTE_PUBLIC_DEMO itself, since /health can't answer), Route
+  and Traces show "Waking up the demo server (free hosting sleeps when idle), about a minute…", re-check /health
+  every 3 s (st.fragment run_every, no page reload) and open by themselves; after 120 s "The demo server didn't wake
+  up this time." + Try again. Never a command on the public link. Benchmark stays open. Locally: the old API-offline
+  screen with the command, unchanged.
+- README: "Deploy (Render free tier)" (8 steps, sleeping, files reset, logs, settings, local try-out).
+
+**Local check of the hosted setup (Windows, mock, NO .env: NEUROROUTE_SKIP_DOTENV=1 + the render.yaml values with
+NEUROROUTE_MOCK=true, PORT=8601):** API ready after 7.2 s, then Streamlit. /_stcore/health -> 200 (also from the LAN
+address). API listens on 127.0.0.1:8000 only (unreachable from the LAN address). /health: ok, mock, public_demo on.
+/route through the dashboard's ApiClient -> [MOCK] answer, confidence_met (2 mock requests, 0 real calls). Killing
+the API -> the script stopped the dashboard and exited non-zero.
+Memory (Windows working set): API 107 MB after one request; dashboard 65 MB before any visitor, ~134 MB with all
+views imported (measured in a separate process: a plain HTTP request doesn't run the page). Total ~240-250 MB, under
+the ~400 MB line; matplotlib is not loaded by the dashboard. Linux numbers will differ somewhat.
+
+**Tests changed on purpose:** tests/test_sweep_linux.py bans `subprocess` in all code (rule 9 is about the
+calculator); scripts/start_hosted.py is now exempt (it must start 2 processes) and checked for no `shell=` instead.
+
+**Doesn't / open:**
+- Not deployed; nothing tested on Linux or on Render. A real SIGTERM could not be sent on Windows (unit-tested).
+- Hosted Benchmark view: results/final-1/raw/results.jsonl (324 real rows, no key-like strings) was git-ignored;
+  you chose to commit it (.gitignore exception for results/final-1/raw/ only), so the hosted page has its charts
+  and case table. "Open recorded pathway" still needs data/traces/, which is git-ignored and wiped on restart. results/final-1/memory.jsonl is not
+  read by the dashboard.
+- Not checked: whether Render accepts an empty DEMO_ACCESS_CODE at setup (README has a workaround).
+- Cold-start screen: start_hosted only starts the dashboard after the API answers, and stops it if the API dies, so
+  on Render the waking screen shows only in rare cases; the usual wake-up wait is Render's own loading page.
+
+**Next:** you push and deploy (steps in README); then a short real check on the live URL.
+

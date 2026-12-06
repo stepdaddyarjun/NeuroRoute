@@ -1,0 +1,83 @@
+# Render Blueprint (Session 4): ONE free web service that runs both the API (127.0.0.1:8000, private) and the
+# dashboard (0.0.0.0:$PORT, public). See README -> "Deploy (Render free tier)".
+# Values match .env.example, except STRONG_LLM_REASONING_EFFORT=high (as in the final-1 benchmark).
+# Secrets have `sync: false` and NO value: Render asks for them when you first apply the Blueprint.
+# Empty settings from .env.example (the *_FALLBACK_* backups, OPENAI_COMPATIBLE_*) are left out: unset and empty
+# mean the same thing to NeuroRoute. Add them later in Render -> Environment if you want a backup model.
+services:
+  - type: web
+    name: neuroroute
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python scripts/start_hosted.py
+    healthCheckPath: /_stcore/health
+    envVars:
+      # --- Python (Render's default is 3.14.x; this is the version the project was built and tested on)
+      - key: PYTHON_VERSION
+        value: "3.12.6"
+      # --- Secrets: typed in the Render dashboard, never stored here
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DEMO_ACCESS_CODE
+        sync: false
+      # --- Mode
+      - key: NEUROROUTE_MOCK
+        value: "false"
+      - key: NEUROROUTE_PUBLIC_DEMO
+        value: "true"
+      # --- Client-side throttle (requests per minute, per provider)
+      - key: GROQ_RPM
+        value: "25"
+      - key: GEMINI_RPM
+        value: "10"
+      # --- Model roles
+      - key: SMALL_LLM_PROVIDER
+        value: groq
+      - key: SMALL_LLM_MODEL
+        value: openai/gpt-oss-20b
+      - key: SMALL_LLM_REASONING_EFFORT
+        value: low
+      - key: MEDIUM_LLM_PROVIDER
+        value: groq
+      - key: MEDIUM_LLM_MODEL
+        value: openai/gpt-oss-120b
+      - key: MEDIUM_LLM_REASONING_EFFORT
+        value: low
+      - key: STRONG_LLM_PROVIDER
+        value: groq
+      - key: STRONG_LLM_MODEL
+        value: openai/gpt-oss-120b
+      - key: STRONG_LLM_REASONING_EFFORT
+        value: high
+      - key: VISION_LLM_PROVIDER
+        value: groq
+      - key: VISION_LLM_MODEL
+        value: qwen/qwen3.8-27b
+      - key: VISION_LLM_REASONING_EFFORT
+        value: none
+      - key: VERIFIER_LLM_PROVIDER
+        value: groq
+      - key: VERIFIER_LLM_MODEL
+        value: qwen/qwen3.8-27b
+      - key: VERIFIER_LLM_REASONING_EFFORT
+        value: none
+      - key: AUDIO_PROVIDER
+        value: groq
+      - key: AUDIO_MODEL
+        value: whisper-large-v3-turbo
+      # --- Backup models: on (they only act when a role names a backup, see the note at the top)
+      - key: NEUROROUTE_FALLBACK
+        value: "true"
+      # --- Defaults
+      - key: NEUROROUTE_BUDGET_PRESET
+        value: normal
+      # --- Public demo limits
+      - key: DEMO_MAX_REQUESTS_PER_MINUTE
+        value: "6"
+      - key: DEMO_MAX_REQUESTS_PER_DAY
+        value: "300"
+      - key: DEMO_SESSION_LIMIT
+        value: "15"

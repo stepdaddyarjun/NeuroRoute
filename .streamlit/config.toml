@@ -27,7 +27,9 @@ showSidebarNavigation = false
 showErrorDetails = "none"
 
 [server]
-maxUploadSize = 3   # MB; the API rejects images over 3 MB (config/settings.yaml max_image_bytes)
+# MB. Session 4: 10 leaves room for the audio limit (5 MB) and the image limit (3 MB); the API still checks each.
+maxUploadSize = 10
+headless = true      # never try to open a browser (the host has none); open the printed URL yourself
 
 [browser]
 gatherUsageStats = false

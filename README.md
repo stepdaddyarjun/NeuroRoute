@@ -173,7 +173,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/route -ContentType "ap
 ```powershell
 .\.venv\Scripts\python.exe -m streamlit run dashboard\app.py
 ```
-It opens <http://localhost:8501>. Three views: **Route** (type a request or click a demo chip; see the planned vs.
+Open <http://localhost:8501> in your browser (it no longer opens a tab by itself: `.streamlit/config.toml` sets `headless = true` for the host). Three views: **Route** (type a request or click a demo chip; see the planned vs.
 executed graph, reasons, confidence, escalations, cost, latency, and a compare button for the fixed baseline),
 **Benchmark** (results from `results/`), **Traces** (the last 50 recorded requests).
 
@@ -222,6 +222,9 @@ Reprice a recorded run after a price change (no model calls; writes a new direct
 - **`Missing GROQ_API_KEY ...` (HTTP 503)**: real mode without a key. Add the key to `.env` or set
   `NEUROROUTE_MOCK=true`, then restart the API.
 - **`HTTP 429` / rate limit**: the free tier's per-minute or per-day limit. Wait a minute, or move a role to Gemini.
+- **File uploads (image / audio) fail with a 403 on the host**: some proxies break Streamlit's upload check. Add
+  `enableXsrfProtection = false` under `[server]` in `.streamlit/config.toml`, commit, push. It is not changed by
+  default because the check protects the upload form; only switch it off if uploads really fail.
 
 ### When something goes wrong
 
@@ -265,6 +268,47 @@ answer after a failed call and never switches to mock on its own.
 - Resetting routing memory is turned off, and the Traces page shows each visitor only their own requests.
 - Optional `DEMO_ACCESS_CODE`: visitors type it once before routing; the Benchmark page stays open.
 - All these counts live in memory: a server restart forgets them.
+
+### Deploy (Render free tier)
+
+The public demo runs as **one** free Render web service. `scripts/start_hosted.py` starts the API on
+`127.0.0.1:8000` (private: only the dashboard can reach it) and the dashboard on Render's public port, and if
+either one stops it stops the other so Render restarts the service. Everything is described in `render.yaml`
+(a "Blueprint"); there is no `.env` file on the host.
+
+1. Push this repository to GitHub (your own account; `.env` is git-ignored and never pushed).
+2. Go to <https://render.com> and sign in (the GitHub sign-in is easiest).
+3. Click **New** → **Blueprint**.
+4. Pick this repository (allow Render to see it if asked). Render reads `render.yaml` and shows one service,
+   `neuroroute`, plan **Free**.
+5. Render asks for the values that are not in the file. Type **GROQ_API_KEY** and **GEMINI_API_KEY** (copy them
+   from your `.env`). **DEMO_ACCESS_CODE**: leave it empty for an open demo, or type a code that visitors must enter
+   before they can ask questions. (If Render won't accept an empty value, type any code, then after the deploy
+   delete `DEMO_ACCESS_CODE` under the service's **Environment** tab and save.)
+6. Click **Apply**.
+7. Wait for the build (installing the packages takes a few minutes the first time). The log ends with
+   `starting the dashboard on 0.0.0.0:...` and the service turns **Live**.
+8. Open the URL Render shows at the top (`https://neuroroute-....onrender.com`). The top bar should say
+   **API ONLINE · REAL**.
+
+Good to know:
+- **Sleeping**: a free service goes to sleep after 15 minutes with no visitors. The next visitor waits about a
+  minute while it wakes up (Render shows a loading page; if the dashboard is up before the engine, the page says
+  "Waking up the demo server…" and opens by itself). 750 free hours per month are enough for one service running
+  all month.
+- **Files reset**: the host's disk is wiped on every restart, redeploy and sleep. Traces, routing memory and the
+  demo's request counts start empty again. The Benchmark page is not affected (its files are in the repository).
+- **Logs**: Render dashboard → the `neuroroute` service → **Logs**. Lines starting with `[start_hosted]` come from
+  the start script; keys are never printed.
+- **Change a setting**: Render dashboard → service → **Environment** → edit → **Save changes** (the service
+  restarts). Changing `render.yaml` and pushing also works.
+- The host runs in **real** mode with the public-demo limits on (`NEUROROUTE_PUBLIC_DEMO=true`: 6 questions per
+  minute and 300 per day for all visitors together). Every call uses your free Groq tier.
+- To try the hosted setup on your own computer first (mock, no calls):
+  ```powershell
+  $env:NEUROROUTE_MOCK = "true"; $env:PORT = "8601"; .\.venv\Scripts\python.exe scripts\start_hosted.py
+  ```
+  then open <http://localhost:8601>; Ctrl+C stops both processes.
 
 Other tools: `scripts\plan_demo.py` (plans for 8 sample requests, no model call),
 `scripts\make_test_images.py` (regenerates `data/images/`).

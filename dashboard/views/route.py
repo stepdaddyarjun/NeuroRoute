@@ -30,7 +30,8 @@ AUDIO_MIME = {"audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav", "au
 
 # Session 3, public demo: the per-visitor soft cap and the optional access code live in the DASHBOARD's environment
 # (the access code is never sent to the API or shown).
-DASHBOARD_ENV = ("DEMO_SESSION_LIMIT", "DEMO_ACCESS_CODE")
+# Session 4: NEUROROUTE_PUBLIC_DEMO too, so the dashboard knows it is the public link even while the API is down.
+DASHBOARD_ENV = ("DEMO_SESSION_LIMIT", "DEMO_ACCESS_CODE", "NEUROROUTE_PUBLIC_DEMO")
 
 
 def dashboard_env(name: str) -> str | None:
@@ -54,6 +55,11 @@ def session_limit() -> int:
 
 def access_code() -> str:
     return (dashboard_env("DEMO_ACCESS_CODE") or "").strip()
+
+
+def public_host() -> bool:
+    """NEUROROUTE_PUBLIC_DEMO from the dashboard's own environment (used only while /health can't say)."""
+    return (dashboard_env("NEUROROUTE_PUBLIC_DEMO") or "").strip().lower() in ("1", "true", "yes", "on")
 
 
 # ---------------------------------------------------------------- demo scenarios (read from the P4 script)

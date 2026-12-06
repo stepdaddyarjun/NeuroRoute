@@ -84,10 +84,20 @@ def test_text_files_are_always_opened_as_utf8():
     assert not bad, bad
 
 
+# Session 4: the hosted launcher's whole job is starting the API and the dashboard as two processes. It may import
+# subprocess (sys.executable + argument lists, never a shell: checked below). Everything else keeps the ban.
+SUBPROCESS_ALLOWED = {Path("scripts") / "start_hosted.py"}
+
+
 def test_no_windows_only_calls_in_the_app():
     banned = {("os", "startfile"), ("os", "system"), ("ctypes", "windll")}   # platform.system() is fine
     bad = []
     for f in _py_files():
+        if f.relative_to(ROOT) in SUBPROCESS_ALLOWED:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+            bad += [f"{f.relative_to(ROOT)}:{k.lineno} shell=" for k in ast.walk(tree)
+                    if isinstance(k, ast.keyword) and k.arg == "shell"]
+            continue
         tree = ast.parse(f.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
