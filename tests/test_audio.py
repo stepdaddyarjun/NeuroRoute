@@ -411,7 +411,21 @@ def test_adapter_reads_verbose_json():
     assert r.billed_s == 10 and r.no_speech is False and r.segments == 2
     kw = client.calls[0]
     assert kw["model"] == "whisper-large-v3-turbo" and kw["response_format"] == "verbose_json"
-    assert kw["temperature"] == 0 and kw["file"] == ("audio.wav", TONE_2S)
+    assert kw["temperature"] == 0 and kw["file"] == ("audio.wav", TONE_2S) and "language" not in kw
+    client.outcomes.append(verbose("hi", [(1, 0)]))
+    a.transcribe(TONE_2S, "audio.wav", "wav", language="en")
+    assert client.calls[-1]["language"] == "en"
+
+
+def test_punctuation_only_transcript_is_no_speech():
+    """Real check 2026-12-06: 3 s of silence came back as "." and was routed. Now it stops as empty_transcript."""
+    a, _, _ = _adapter([verbose(".", [(3.7, 0.1)]), verbose(" ...?! ", [(2.0, 0.2)])])
+    assert a.transcribe(TONE_2S, "a.wav", "wav").no_speech is True
+    assert a.transcribe(TONE_2S, "a.wav", "wav").no_speech is True
+
+
+def test_router_sends_the_language_hint(asettings):
+    assert asettings.app.audio.language == "en"
 
 
 def test_adapter_long_audio_is_billed_its_length_and_no_speech_is_detected():
@@ -489,7 +503,7 @@ def test_dashboard_heard_line(audio_result):
 def test_dashboard_node_terminal_and_inspector(audio_result):
     layout = vm.layout_graph(audio_result)
     n0 = next(n for n in layout["nodes"] if n.get("node_id") == "n0")
-    assert n0["type"] == "transcribe" and n0["tier"] == "audio" and n0["sub"] == "whisper-large-v3-turbo · 4.0 s"
+    assert n0["type"] == "transcribe" and n0["tier"] == "audio" and n0["sub"] == "whisper · 4.0 s"
     assert next(n for n in layout["nodes"] if n["key"] == "s:input")["sub"].endswith("+ audio")
     replay = vm.build_replay(audio_result, layout)
     line = next(s["line"] for s in replay["steps"] if s["line"]["name"] == "transcribe")

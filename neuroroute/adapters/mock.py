@@ -84,7 +84,8 @@ class MockAdapter:
                              latency_ms=round((time.perf_counter() - start) * 1000, 3), **common)
 
     def transcribe(self, audio_bytes: bytes, filename: str, fmt: str, *,
-                   no_speech_prob: float = 0.6, min_billed_s: float = 10.0) -> TranscriptionResult:
+                   no_speech_prob: float = 0.6, min_billed_s: float = 10.0,
+                   language: str | None = None) -> TranscriptionResult:
         guard_audio(self.role)
         start = time.perf_counter()
         common = dict(provider=self.provider, model=self.model, mock=True)

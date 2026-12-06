@@ -286,14 +286,17 @@ class OpenAICompatAdapter:
 
     # ------------------------------------------------------------ speech-to-text (Session 2)
     def transcribe(self, audio_bytes: bytes, filename: str, fmt: str, *,
-                   no_speech_prob: float = 0.6, min_billed_s: float = 10.0) -> TranscriptionResult:
+                   no_speech_prob: float = 0.6, min_billed_s: float = 10.0,
+                   language: str | None = None) -> TranscriptionResult:
         """One transcription (Groq Whisper via the OpenAI SDK). Never raises; never invents a transcript.
         duration_s = end of the last segment (0 if none); billed_s = max(duration_s, min_billed_s);
-        no_speech = the text is empty or every segment's no_speech_prob is above the threshold."""
+        no_speech = the text has no letters/digits (Whisper returns "." for silence) or every segment's
+        no_speech_prob is above the threshold."""
         guard_audio(self.role)
         start = self._clock()
         resp, attempts, err = self._send(lambda: self.client.audio.transcriptions.create(
-            file=(filename, audio_bytes), model=self.model, response_format="verbose_json", temperature=0))
+            file=(filename, audio_bytes), model=self.model, response_format="verbose_json", temperature=0,
+            **({"language": language} if language else {})))
 
         def result(status: CallStatus, **kw: Any) -> TranscriptionResult:
             return TranscriptionResult(provider=self.provider, model=self.model, status=status, attempts=attempts,
@@ -306,7 +309,7 @@ class OpenAICompatAdapter:
             return result(CallStatus.error, error_type=ErrorType.bad_response.value,
                           error=redact(f"malformed transcription: {type(exc).__name__}: {exc}")[:500])
         duration = max((s["end"] for s in segments), default=0.0)
-        silent = not text or (bool(segments) and all(s["no_speech_prob"] > no_speech_prob for s in segments))
+        silent = not any(ch.isalnum() for ch in text) or (bool(segments) and all(s["no_speech_prob"] > no_speech_prob for s in segments))
         return result(CallStatus.ok, text=text, duration_s=round(duration, 2), segments=len(segments),
                       billed_s=round(max(duration, min_billed_s), 2), no_speech=silent)
 

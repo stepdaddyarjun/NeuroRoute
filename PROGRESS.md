@@ -1122,4 +1122,13 @@ the dashboard hint now mention audio.
 - Non-WAV recordings over 60 s are only caught after the (paid, but free-tier) transcription.
 - The mock transcript always says the same sentence; a mock demo shows the flow, not real speech.
 
-**Next:** the real check (Session 2 step 10): add AUDIO_* to .env, then 2-3 transcriptions + 2-4 routed calls.
+**Real check (2026-12-06, user recorded in the dashboard, real mode, Groq free tier, $0 billed):**
+- (a) "What is the scout's payload capacity?" (8.5 s): transcribed correctly, routed, confidence_met.
+- (b) "Why is the sky blue?" (3.2 s): Whisper auto-detected **Urdu** and wrote the question in Urdu script.
+  Fix: `settings.yaml -> audio.language: en` is sent to Whisper (null = auto-detect).
+- (c) ~3.7 s silence: Whisper returned "." and it was **routed** (not caught). Fix: a transcript with no
+  letters/digits counts as no speech -> empty_transcript. Regression test added.
+- Flow node text "whisper-large-v3-turbo · 3.7 s" overflowed its box; now "whisper · 3.7 s".
+- The fixes were NOT re-checked with real calls. `pytest -q` -> 888 passed.
+
+**Next:** Session 3.

@@ -664,7 +664,7 @@ def _node_sub(node: dict, res: dict | None, models: dict[str, str]) -> str:
     t = node["type"]
     if t == "transcribe" and res and res.get("status") == "executed":
         a = res.get("audio") or {}
-        return f"{model_label(res)} · {fmt_seconds(a.get('duration_s'))}"
+        return f"whisper · {fmt_seconds(a.get('duration_s'))}" if "whisper" in model_label(res)             else model_label(res)          # short: a long model name + length overflowed the box
     if t == "retrieve":
         return f"bm25 k={node.get('params', {}).get('top_k', '?')}"
     if t == "calculator":

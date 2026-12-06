@@ -167,6 +167,7 @@ class AudioSettings(_Strict):
     max_mb: float = Field(default=5, gt=0, le=25)          # Groq's free tier allows 25 MB
     max_seconds: float = Field(default=60, gt=0, le=3600)
     no_speech_prob: float = Field(default=0.6, ge=0, le=1)  # every segment above this = no speech
+    language: str | None = Field(default="en", max_length=8)  # ISO-639-1 hint; None = auto-detect
     formats: list[str] = Field(default_factory=lambda: list(AUDIO_FORMATS))
 
     @property

@@ -243,7 +243,7 @@ class NeuroRouter:
         else:
             r = create_audio_adapter(self.settings).transcribe(
                 audio.data, audio.filename, audio.fmt, no_speech_prob=cfg.no_speech_prob,
-                min_billed_s=price.min_billed_s)
+                min_billed_s=price.min_billed_s, language=cfg.language)
             cost = budget.charge_transcription(r)
             text = (r.text or "").strip()
             words = len(text.split())
