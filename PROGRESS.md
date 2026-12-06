@@ -1318,3 +1318,5 @@ at a dead port (any accidental internet call fails), `pytest -q` with this repo'
 down; needs GEMINI_API_KEY on Render; Gemini price is still TODO-VERIFY, free tier billed $0). tests/test_session4.py
 allows these keys to differ from .env.example (changed on purpose). Live demo and repo links filled in; still to fill:
 [VIDEO_URL] (README, SLIDES), [SLIDES_URL] (README). The backup has still not been seen live.
+Pushed (7338466). You confirmed on Render (2026-12-06): the 10 `*_FALLBACK_*` vars are in the service's Environment
+and GEMINI_API_KEY is set. Still open: the backup has not answered a real request yet (Groq was never busy).
