@@ -83,6 +83,11 @@ def _legend() -> str:
     return f'<div class="legend"><div class="lh">LEGEND</div><ul>{rows}</ul></div>'
 
 
+def models_hint(n: dict) -> str:
+    """The model column of a node with no model: a tool, or a model node that never ran."""
+    return "no model (tool)" if n.get("type") in ("retrieve", "calculator") else "not run"
+
+
 def _inspector_data(result: dict[str, Any], layout: dict[str, Any]) -> dict[str, dict]:
     """What the inspector shows for each node: only values read from the response."""
     out: dict[str, dict] = {}
@@ -93,9 +98,11 @@ def _inspector_data(result: dict[str, Any], layout: dict[str, Any]) -> dict[str,
         k = n["key"]
         if n["kind"] == "node":
             r = res_by_key.get(k) or {}
-            rows = [["status", n["status"]], ["model", vm.model_label(r) or n["sub"] or "-"]]
+            nf = vm.node_failure(r)
+            model = vm.model_label(r) or ("" if nf else n["sub"]) or models_hint(n)
+            rows = [["status", "failed · " + nf["short"] if nf else n["status"]], ["model", model]]
             if n["status"] == "executed":
-                rows += [["latency", vm.fmt_ms(r.get("latency_ms")) if r.get("latency_ms") else "-"],
+                rows += [["latency", vm.fmt_ms(r.get("latency_ms")) if r.get("latency_ms") else "under 1 ms"],
                          ["tokens", f"{r.get('input_tokens', 0)} → {r.get('output_tokens', 0)}"],
                          ["est. cost", vm.fmt_usd(r.get("cost_usd"))]]
             if n["condition"]:
@@ -104,14 +111,18 @@ def _inspector_data(result: dict[str, Any], layout: dict[str, Any]) -> dict[str,
                 mv = vm.memory_view(result) or {}
                 rows.append(["memory", f"LEARNED · {vm.MEMORY_ACTION.get(mv.get('action'), mv.get('action'))} "
                                        f"{mv.get('rule_tier')} → {mv.get('planned_tier')}"])
-            out[k] = {"title": n["label"], "tier": n["tier"], "rows": rows,
-                      "note": (r.get("error") or r.get("reason") or "")[:260]}
+            if r.get("retried_reason") == vm.EMPTY_AFTER_REASONING:
+                rows.append(["retry", vm.RETRIED_TAG.lower()])
+            note = (r.get("error") or r.get("reason") or "")[:260]
+            if nf:      # plain words first, the raw error after them
+                note = f"{nf['title']}. {nf['explain']} Details: {note}"[:420]
+            out[k] = {"title": n["label"], "tier": n["tier"], "rows": rows, "note": note}
         elif k == "s:input":
             out[k] = {"title": "REQUEST", "tier": "stage", "rows": [["input", n["sub"]]],
                       "note": (result.get("input_text") or "")[:220]}
         elif k == "s:analyze":
-            rows = [["score", f"{cx['score']:.2f}" if cx else "-"],
-                    ["category", (cx.get("category") or "-").replace("_", " ")]]
+            rows = [["score", f"{cx['score']:.2f}" if cx else "not estimated (fixed pipeline)"],
+                    ["category", (cx.get("category") or "fixed pipeline").replace("_", " ")]]
             for f in ("needs_retrieval", "needs_tool", "needs_verification"):
                 if cx.get(f):
                     rows.append([f.replace("needs_", "needs "), "yes"])
@@ -120,8 +131,8 @@ def _inspector_data(result: dict[str, Any], layout: dict[str, Any]) -> dict[str,
             p = result.get("plan") or {}
             mv = vm.memory_view(result)
             out[k] = {"title": "PLAN", "tier": "stage",
-                      "rows": [["plan", p.get("plan_id", "-")], ["nodes", str(len(p.get("nodes", [])))],
-                               ["budget", (p.get("budget") or {}).get("preset", "-")],
+                      "rows": [["plan", p.get("plan_id", vm.NOT_RECORDED)], ["nodes", str(len(p.get("nodes", [])))],
+                               ["budget", (p.get("budget") or {}).get("preset", vm.NOT_RECORDED)],
                                ["verifier", "required" if p.get("verification_required") else "no"],
                                ["memory", mv["short"] if mv else "off"]],
                       "note": "; ".join(d.get("reason", "") for d in (p.get("routing_decisions") or [])[:3])}
@@ -136,11 +147,15 @@ def _inspector_data(result: dict[str, Any], layout: dict[str, Any]) -> dict[str,
                       "note": (ev or {}).get("reason", "")}
         elif k == "s:output":
             conf = result.get("confidence")
+            fv = vm.failure_view(result)
             out[k] = {"title": "ANSWER", "tier": "stage",
-                      "rows": [["outcome", n["sub"]], ["confidence", f"{conf:.2f}" if conf is not None else "-"],
+                      "rows": [["outcome", n["sub"]],
+                               ["confidence", f"{conf:.2f}" if conf is not None else
+                                "none (no answer to score)" if fv else "not scored"],
                                ["total", vm.fmt_ms(m.get("total_latency_ms"))],
                                ["est. cost", vm.fmt_usd(m.get("estimated_cost_usd"))]],
-                      "note": ("LOW CONFIDENCE" if result.get("low_confidence") else "")}
+                      "note": (f"NOT ANSWERED: {fv['title']}. {fv['explain']} {fv['try']}" if fv
+                               else "LOW CONFIDENCE" if result.get("low_confidence") else "")}
     return out
 
 

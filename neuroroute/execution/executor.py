@@ -25,8 +25,8 @@ from neuroroute.adapters.factory import create_adapter
 from neuroroute.core.config import Settings, model_label
 from neuroroute.core.pricing import PriceTable
 from neuroroute.core.redact import redact
-from neuroroute.core.schemas import (EMPTY_ANSWER_ERROR, LLM_NODE_TYPES, CallStatus, Condition, ExecutionPlan,
-                                     InputAnalysis, LLMTask,
+from neuroroute.core.schemas import (EMPTY_ANSWER_ERROR, LLM_NODE_TYPES, RETRIED_EMPTY_AFTER_REASONING, CallStatus,
+                                     Condition, ExecutionPlan, InputAnalysis, LLMTask,
                                      ModelRole, NodeResult, NodeStatus, NodeType, PlanEstimate, PlanNode)
 from neuroroute.evaluation.verifier import parse_verdict, verifier_messages
 from neuroroute.execution import prompts
@@ -199,11 +199,24 @@ class Executor:
             messages = self._messages(node, analysis, outputs)
         result = adapter.complete(messages, max_tokens=node.params.get("max_tokens"))
         cost = budget.charge(result)
+        # A reasoning-effort retry: price each request on its own, so the trace shows what each one cost.
+        effort_attempts = [a.model_copy(update={"cost_usd": round(
+            budget.prices.reference_cost(result.model, a.input_tokens, a.output_tokens)[0], 8)})
+            for a in result.effort_attempts]
         common = dict(node_id=node.id, type=node.type, model=result.model,
                       model_label=model_label(result.model, result.reasoning_effort),
                       reasoning_effort=result.reasoning_effort, input_tokens=result.input_tokens,
                       output_tokens=result.output_tokens, reasoning_tokens=result.reasoning_tokens,
-                      latency_ms=result.latency_ms, cost_usd=round(cost, 8))
+                      latency_ms=result.latency_ms, cost_usd=round(cost, 8),
+                      retried_reason=result.retried_reason, effort_attempts=effort_attempts)
+        retry_note = ""
+        if result.retried_reason == RETRIED_EMPTY_AFTER_REASONING and len(effort_attempts) == 2:
+            a, b = effort_attempts
+            retry_note = (f" - retried at lower reasoning effort: {a.reasoning_effort} returned an empty answer "
+                          f"(all {a.output_tokens} output tokens spent on hidden reasoning), "
+                          f"retry at {b.reasoning_effort} "
+                          + ("answered" if result.status == CallStatus.ok and result.text
+                             else "was empty too" if b.empty else f"failed ({b.error})"))
         if node.type == NodeType.verify and result.status == CallStatus.ok:
             v = parse_verdict(result.text)
             if v.verdict is None:
@@ -212,6 +225,7 @@ class Executor:
                 reason = f"verifier checked {verified}: {v.verdict.value}"
                 if v.issues:
                     reason += f" - issues: {'; '.join(v.issues)[:300]}"
+            reason += retry_note
             return (NodeResult(status=NodeStatus.executed, reason=reason, output_summary=_summary(result.text),
                                **common),
                     NodeOutput(status=NodeStatus.executed, text=result.text,
@@ -221,11 +235,13 @@ class Executor:
             reason = f"{role.value} model answered"
             if result.truncated:
                 reason += " - TRUNCATED: hit the output-token limit, answer is cut off"
+            reason += retry_note
             return (NodeResult(status=NodeStatus.executed, reason=reason, truncated=result.truncated,
                                output_summary=_summary(result.text), **common),
                     NodeOutput(status=NodeStatus.executed, text=result.text, data={"truncated": result.truncated}))
         error = result.error or EMPTY_ANSWER_ERROR
-        return (NodeResult(status=NodeStatus.failed, reason="model call failed", error=redact(error), **common),
+        return (NodeResult(status=NodeStatus.failed, reason="model call failed" + retry_note, error=redact(error),
+                           **common),
                 NodeOutput(status=NodeStatus.failed))
 
     # ------------------------------------------------------------ main loop

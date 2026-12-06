@@ -5,6 +5,7 @@ import base64
 import html
 import json
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 
@@ -83,6 +84,22 @@ def hint(text: str) -> None:
     st.html(f'<div class="nr-hint">{esc(text)}</div>')
 
 
+def failure_html(fv: dict, compact: bool = False) -> str:
+    """A plain-English failure (viewmodel.error_view): big title, one sentence, what to try, raw error small/grey."""
+    raw = f'<div class="fr">Technical details: {esc(fv["raw"])}</div>' if fv.get("raw") else ""
+    return (f'<div class="nr-fail{" compact" if compact else ""}"><div class="ft">{esc(fv["title"])}</div>'
+            f'<div class="fx">{esc(fv["explain"])}</div><div class="fy"><b>What to try</b>{esc(fv["try"])}</div>'
+            f'{raw}</div>')
+
+
+def failure_card(fv: dict, *, retry_key: str | None = None, on_retry: Any = None, args: tuple = (),
+                 compact: bool = False) -> None:
+    """failure_html + a Try again button (only when there is something to retry)."""
+    st.html(failure_html(fv, compact))
+    if retry_key and on_retry is not None:
+        st.button("Try again", key=retry_key, on_click=on_retry, args=args)
+
+
 def routing_line(text: str = "ROUTING") -> str:
     return (f'<div class="nr-routing"><span class="spin"></span>{esc(text)}<span class="ell">…</span></div>')
 
@@ -122,7 +139,8 @@ def metric_strip(metrics: list[dict], meters: dict[str, dict] | None = None, cls
     meters = meters or {}
     cells = []
     for i, m in enumerate(metrics):
-        final = _fmt(m["value"], m["decimals"], m["prefix"], m["suffix"])
+        final = m["text"] if m["value"] is None and m.get("text") else _fmt(m["value"], m["decimals"], m["prefix"],
+                                                                             m["suffix"])
         small = " small" if len(final) > 8 else ""
         meter = ""
         mt = meters.get(m["label"])

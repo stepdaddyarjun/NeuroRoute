@@ -113,7 +113,7 @@ def _category_table(summary: dict[str, Any]) -> None:
             + '<th class="num">NEUROROUTE COST</th><th class="num">FIXED COST</th><th class="num">COST Δ</th></tr>')
     body = []
     for r in rows:
-        cells = [f'<td><b>{ui.esc(r["category"])}</b></td>', f'<td class="num">{r["n"] if r["n"] is not None else "-"}</td>']
+        cells = [f'<td><b>{ui.esc(r["category"])}</b></td>', f'<td class="num">{r["n"] if r["n"] is not None else "none"}</td>']
         best = max((v for v in r["acc"].values() if v is not None), default=None)
         for m in modes:
             v = r["acc"][m]
@@ -147,9 +147,11 @@ def _confidence_table(cq: dict[str, Any]) -> None:
 
 def _grade_cell(r: dict | None) -> str:
     if not r:
-        return '<td class="c">-</td>'
+        return '<td class="c"><span class="nr-st skipped">NOT RUN</span></td>'
     if r.get("status") != "ok":
-        return f'<td class="c"><span class="nr-st warn">{ui.esc(r.get("status") or "?").upper()}</span></td>'
+        fv = vm.row_failure(r) or vm.error_view("unknown")
+        return (f'<td class="c"><span class="nr-st warn" title="{ui.esc(fv["title"])} · {ui.esc(fv["raw"])}">'
+                f'{ui.esc(fv["short"]).upper()}</span></td>')
     if r.get("correct") is None:
         return '<td class="c"><span class="nr-st skipped">N/A</span></td>'
     ok = r["correct"]
@@ -198,7 +200,7 @@ def _case_detail(case: dict[str, Any], client: Any, models: dict) -> None:
     exp = ", ".join(map(str, expected)) if isinstance(expected, list) else str(expected or "")
     st.html(f'<div class="nr-req"><h2 class="nr-title italic">{ui.esc(case["input"])}</h2>{pic}</div>'
             f'<p class="nr-meta">CASE {ui.esc(case["case_id"])} · {ui.esc(case["category"]).upper()} · GRADER '
-            f'{ui.esc(case.get("grader") or "-").upper()} · EXPECTED: {ui.esc(exp)}</p>')
+            f'{ui.esc(case.get("grader") or "not set").upper()} · EXPECTED: {ui.esc(exp or "not set")}</p>')
     side = vm.case_side_by_side(case)
     cols = st.columns(len(side), gap="medium")
     for col, s in zip(cols, side):
@@ -208,9 +210,10 @@ def _case_detail(case: dict[str, Any], client: Any, models: dict) -> None:
                 st.html(f'<div class="nr-side {s["mode"]}"><div class="hd">{_swatch(s["mode"])}<b>{ui.esc(s["label"]).upper()}</b>'
                         f'<span class="nr-grade {tone}">{ui.esc(s["grade"]).upper()}{" · LLM JUDGE" if s["judge"] else ""}</span></div>'
                         f'<div class="nums"><span>{vm.fmt_usd(s["cost"])}</span><span>{vm.fmt_ms(s["latency_ms"])}</span>'
-                        f'<span>{ui.esc(" → ".join(s["models"]) or "-")}</span></div>'
-                        f'<div class="ans">{ui.esc(s["answer"]) or "<i>(no answer)</i>"}</div>'
-                        f'<div class="why">{ui.esc(s["detail"])}</div></div>')
+                        f'<span>{ui.esc(" → ".join(s["models"]) or "no model answered")}</span></div>'
+                        + (ui.failure_html(s["failure"], compact=True) if s["failure"] and not s["answer"]
+                           else f'<div class="ans">{ui.esc(s["answer"])}</div>')
+                        + f'<div class="why">{ui.esc(s["detail"])}</div></div>')
                 if s["request_id"]:
                     st.button("[ Open pathway ]", key=f"open_{s['mode']}", type="tertiary",
                               on_click=_open_pathway, args=(s["request_id"],))

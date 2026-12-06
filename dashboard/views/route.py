@@ -218,11 +218,8 @@ def _error_block() -> None:
     err = _ss().error
     if not err:
         return
-    title = {"offline": "API OFFLINE", "timeout": "REQUEST TIMED OUT"}.get(err["kind"], "REQUEST FAILED")
-    st.html(f'<div class="nr-errhead">■ {title}</div><p class="nr-body">The request did not complete. The previous '
-            'result (if any) is kept below.</p>')
-    ui.mono_block(err["message"])
-    st.button("Try again", key="retry", on_click=_retry)
+    st.html('<div class="nr-errhead">■ THE REQUEST DID NOT COMPLETE · ANY EARLIER RESULT IS KEPT BELOW</div>')
+    ui.failure_card(vm.api_error_view(err), retry_key="retry", on_retry=_retry)
 
 
 # ---------------------------------------------------------------- result chapters
@@ -270,10 +267,16 @@ def _pathway_section(res: dict, models: dict) -> None:
     st.iframe(doc, height=height)      # fixed height computed from the layout: never clipped, never a gap
 
 
-def _answer_section(res: dict) -> None:
+def _answer_section(res: dict, can_retry: bool = False) -> None:
     a_type, a_model = vm.answer_model(res)
     av = vm.answer_view(res)
-    ui.section(3, "Answer", {"lead": "Answered by ", "emph": a_model or "-", "tail": ""})
+    ui.section(3, "Answer", vm.answer_headline(res))
+    if av["failure"]:
+        with st.container(key="nr_answer_card_warn"):
+            if av["mock"]:
+                st.html('<div class="nr-anshead"><span class="nr-pill warn">MOCK OUTPUT</span></div>')
+            ui.failure_card(av["failure"], retry_key="retry_answer" if can_retry else None, on_retry=_retry)
+        return
     tier = vm.TIER.get(a_type, "tool")
     key = "nr_answer_card_warn" if av["warning"] else f"nr_answer_card_{tier if tier in TIER_COLOR else 'small'}"
     with st.container(key=key):
@@ -282,13 +285,15 @@ def _answer_section(res: dict) -> None:
             pills.append(f'<span class="nr-pill quiet">{ui.esc(a_model)}</span>')
         if res.get("escalation_count"):
             pills.append('<span class="nr-pill warn">after 1 escalation</span>')
+        if av["retried"]:
+            pills.append(f'<span class="nr-pill quiet">{ui.esc(vm.RETRIED_TAG)}</span>')
         if av["mock"]:
             pills.append('<span class="nr-pill warn">MOCK OUTPUT</span>')
         head = '<div class="nr-anshead">' + "".join(pills) + "</div>"
         if av["warning"]:
             head += f'<div class="nr-warn">▲ {ui.esc(av["warning"])}</div>'
         st.html(head)
-        st.markdown(av["text"] or "_No answer text was returned._")
+        st.markdown(av["text"])
         if av["tools"]:
             st.html('<div class="nr-tools">' + "".join(f'<div class="nr-tool">{ui.esc(t)}</div>' for t in av["tools"])
                     + "</div>")
@@ -361,7 +366,7 @@ def _model_chips(r: dict) -> str:
             seen.add((name, x["type"]))
             chips.append(f'<span class="nr-pill">{_swatch(vm.TIER.get(x["type"], "tool"))}{ui.esc(name)}'
                          f'<span style="opacity:.6">{ui.esc(x["type"])}</span></span>')
-    return "".join(chips) or '<span class="nr-pill quiet">no model</span>'
+    return "".join(chips) or '<span class="nr-pill quiet">no model answered</span>'
 
 
 def _contender(r: dict, us: bool) -> str:
@@ -398,9 +403,10 @@ def _compare_section(res: dict, client: Any) -> None:
         finally:
             slot.empty()
     if ss.baseline_error and not ss.baseline:
-        ui.section(6, "Versus the fixed pipeline", {"lead": "", "emph": "The fixed pipeline failed", "tail": ""})
-        ui.mono_block(ss.baseline_error["message"])
-        st.button("Try again", key="retry_baseline", on_click=_ask_baseline)
+        fv = vm.api_error_view(ss.baseline_error)
+        ui.section(6, "Versus the fixed pipeline", {"lead": "The fixed pipeline did not run: ", "emph": fv["title"],
+                                                    "tail": ""})
+        ui.failure_card(fv, retry_key="retry_baseline", on_retry=_ask_baseline)
         return
     base = ss.baseline
     ui.section(6, "Versus the fixed pipeline", vm.compare_headline(res, base))
@@ -422,10 +428,18 @@ def _compare_section(res: dict, client: Any) -> None:
     with st.container(key="nr_compare_answers"):
         st.html('<div class="nr-label" style="margin:26px 0 10px 0">The two answers, side by side</div>')
         c1, c2 = st.columns(2, gap="medium")
-        for col, label, r, k in ((c1, "NEUROROUTE", res, "us"), (c2, "FIXED PIPELINE", base, "them")):
+        for col, label, r, k, again in ((c1, "NEUROROUTE", res, "us", _retry),
+                                        (c2, "FIXED PIPELINE", base, "them", _ask_baseline)):
             with col, st.container(key=f"nr_cmp_ans_{k}"):
-                st.html(f'<div class="nr-anshead"><span class="nr-pill">{label}</span></div>')
-                st.markdown(vm.CITATION.sub(lambda m: f"`[{m.group(1)}]`", r.get("final_answer") or "_No answer._"))
+                pills = f'<span class="nr-pill">{label}</span>'
+                if vm.retried_lower(r, r.get("final_answer_plan_id")) and not vm.is_failed(r):
+                    pills += f'<span class="nr-pill quiet">{ui.esc(vm.RETRIED_TAG)}</span>'
+                st.html(f'<div class="nr-anshead">{pills}</div>')
+                fv = vm.failure_view(r)
+                if fv:      # never a bare "No answer.": say why, in plain words
+                    ui.failure_card(fv, retry_key=f"retry_cmp_{k}", on_retry=again, compact=True)
+                else:
+                    st.markdown(vm.CITATION.sub(lambda m: f"`[{m.group(1)}]`", r.get("final_answer") or ""))
 
 
 def _details_section(res: dict) -> None:
@@ -464,7 +478,7 @@ def render_result(res: dict, models: dict, req: dict | None = None, client: Any 
     """Chapters 01-07. Reused by the Traces view (client=None hides the compare chapter)."""
     _request_section(res, req)
     _pathway_section(res, models)
-    _answer_section(res)
+    _answer_section(res, can_retry=client is not None)
     _why_section(res, models)
     _confidence_section(res)
     if client is not None:

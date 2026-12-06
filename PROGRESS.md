@@ -16,6 +16,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P10 Routing memory: learns the starting tier from its own runtime outcomes (no labels); skip-ahead / step-down ±1; real demo: step-down fired (7 calls); 541 tests
 - [x] P11 dev/held-out split in every summary, learning curve, confidence quality (AUROC, bins), router overhead benchmark, dashboard additions; 555 tests
 - [x] P12 Final results (final-1, regraded after an HC03 grader fix), dashboard memory touches, empty-answer memory fix, DEMO.md (3 moments, real-verified), SLIDES.md; 578 tests
+- [x] Bug fix (approved, outside the phase plan): empty answer after reasoning -> one retry at a lower effort; plain-English errors everywhere in the dashboard; 609 tests; real check 10 calls: bug did not reproduce, retry not seen live
 
 ## Log
 
@@ -900,3 +901,53 @@ are now in `data/memory/real.jsonl` (git-ignored); DEMO.md says how to reset bef
 - Memory lookup still linear (P11). `results/check-mock-5/` still untracked, untouched.
 
 **Next:** your review; then the submission steps (rehearsal, screenshots, video, make the repo public).
+
+### Bug fix — empty answer after reasoning + plain-English errors (2026-12-06, approved outside the phase plan)
+**Cause (confirmed by the user):** STRONG_LLM = gpt-oss-120b at reasoning effort high, max_tokens 4096. On short, vague
+questions it spends all 4096 tokens on hidden reasoning and returns empty content (finish_reason "length"). Trace
+61c50be267: llm_strong "model returned an empty answer", 9.66 s, $0.002944.
+
+**Works:**
+- `neuroroute/adapters/openai_compat.py`: content empty + finish_reason "length" -> ONE retry at the next lower effort
+  (high -> medium, medium -> low; no retry at low / no effort). Both requests are recorded:
+  `LLMCallResult` / `NodeResult` got `retried_reason="empty_after_reasoning"` and `effort_attempts` (effort, status,
+  empty, finish_reason, tokens, reasoning tokens, latency, cost). Totals = both requests. Retry also empty -> node
+  failed with the existing `EMPTY_ANSWER_ERROR` and a reason that says so ("retry at medium was empty too"); never an
+  invented answer. The adapter is shared, so adaptive AND baselines get it. Budget counts the retry as a 2nd model call.
+- `dashboard/viewmodel.py` ERROR_TEXT: one mapping {title, one sentence, what to try, short} for empty after reasoning,
+  rate limit 429 ("The free AI service is busy" / "Wait about 30 seconds"), timeout, budget exhausted, missing API key,
+  not reachable, unknown. `classify_error`, `failure_view`, `node_failure`, `api_error_view`, `row_failure`.
+  `ui.failure_card`: big title + sentence + what to try, Try again button, raw error small and grey underneath.
+- Used in: Answer ("Not answered: <title>"), Compare (both sides; compare headline says which side did not answer),
+  API errors (route and baseline), flow-diagram node ("✗ service busy") + inspector, ANSWER stage, terminal lines
+  ("failed · <title>", "not answered · <title>"). Tag "Retried at lower thinking level" on the answer, both Compare
+  sides, terminal, node table (with both efforts' tokens and cost) and the diagram node ("· retried").
+- Audit (blank / "-" / "None" / "nan" / "No answer"), each fixed:
+  Route: "Answered by -" -> answer_headline; "_No answer text was returned._" -> failure card; CONFIDENCE "—" ->
+  "none · no answer to score" / "fixed pipeline: not scored"; COMPLEXITY "—" on baselines -> "n/a · fixed pipeline: not
+  estimated"; node table model "-" -> "no model (tool)" / "not run", new note column; inspector "-" values (latency,
+  score, category, plan, budget, confidence); why-card headline "-" -> "No model answered"; "no model" chip -> "no model
+  answered". Compare: "_No answer._" -> failure card per side; delta "-" -> "NOT RECORDED"; "The fixed pipeline failed"
+  + raw block -> failure card. Benchmark: missing mode cell "-" -> "NOT RUN"; status cell "RATE_LIMITED"/"ERROR" ->
+  short plain label (title + raw on hover); "(no answer)" -> failure card; grader/expected "-" -> "not set"; models "-";
+  category cases "-"; pct / fmt_ms / fmt_usd / fmt_int None -> "not recorded"; pct_change_text "-" -> "n/a"; metric
+  card "fixed -". Traces: complexity "-" -> "fixed pipeline"; confidence "-" -> "not answered" / "not scored"; memory
+  "-" -> "not used (fixed)"; NOT ANSWERED tag. ("nan": no source found; none appeared in tests.)
+- Tests: `tests/test_empty_answer_retry.py` (31, offline): empty -> retry -> success; empty -> retry -> empty -> clear
+  failure; one step lower; no retry at low/none, for a cut-off real answer, or an empty "stop"; retry hit by 429 keeps
+  the first request's tokens; baseline + adaptive traces record both attempts with cost and 2 model calls; each error
+  kind renders its plain message; every view from real-shaped responses (router + API shape); AppTest: failure cards,
+  Try again re-sends, retried tag, API offline. Two old assertions updated for the new wording.
+
+**Checks:** `pytest -q` -> **609 passed** (578 + 31).
+
+**Doesn't / open:**
+- **Real check (10 calls, Groq free tier, $0 billed; $0.001410 at reference prices):** 5 vague questions ("Why?",
+  "Explain it.", "Is it good?", "What about the other one?", "Thoughts?") through /route + /baseline (Compare), real
+  API app in-process. **10/10 answered, 0 empty, the retry never fired** - the bug did NOT reproduce. NeuroRoute: small
+  model (low) each time, 1 call, 0.8-2.4 s, asked for clarification. Fixed pipeline: gpt-oss-120b at high, 155-382
+  output tokens, 2.3-3.0 s, also asked for clarification. Traces req_077e204659 ... req_1f6fc27bf6. So the retry path
+  is proven only by the offline tests, not yet by a real empty answer (it happens sometimes, not every time).
+- The retry is not budget-checked before it is sent (it adds up to 4096 more output tokens, about $0.003 at reference
+  prices on gpt-oss-120b; $0 on the free tier). The budget sees it afterwards.
+- Not looked at in a real browser by eye.

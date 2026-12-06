@@ -160,7 +160,7 @@ def test_delta_basic_and_zero_cases():
     assert z["pct"] == 0.0 and z["better"] is None and vm.delta_text(z, "cost") == "SAME"
     nb = vm.delta(5.0, 0.0)
     assert nb["pct"] is None and nb["better"] is False and vm.delta_text(nb, "tokens") == "+5 TOK"
-    assert vm.delta(None, 3.0)["diff"] is None and vm.delta_text(vm.delta(None, 3.0), "cost") == "-"
+    assert vm.delta(None, 3.0)["diff"] is None and vm.delta_text(vm.delta(None, 3.0), "cost") == "NOT RECORDED"
 
 
 def test_delta_text_units():
@@ -332,8 +332,8 @@ def test_pct_change_text_zero_negative_and_small():
     assert vm.pct_change_text(vm.delta(50, 100)) == "−50%"
     assert vm.pct_change_text(vm.delta(100.4, 100)) == "+0.4%"
     assert vm.pct_change_text(vm.delta(0, 0)) == "SAME"
-    assert vm.pct_change_text(vm.delta(5, 0)) == "-"           # no percentage against a zero base
-    assert vm.pct_change_text(vm.delta(None, 3)) == "-"
+    assert vm.pct_change_text(vm.delta(5, 0)) == "n/a"         # no percentage against a zero base
+    assert vm.pct_change_text(vm.delta(None, 3)) == "n/a"
     assert vm.pct_change_text(vm.delta(-2, -4)) == "+50%"      # sign follows the difference, base taken absolute
 
 

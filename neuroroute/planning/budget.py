@@ -54,8 +54,9 @@ class BudgetManager:
 
     # ------------------------------------------------------------ recording
     def charge(self, actual: LLMCallResult) -> float:
-        """Record a finished model call (failed calls count: they used a request). Returns its reference cost."""
-        self.model_calls += 1
+        """Record a finished model call (failed calls count: they used a request). Returns its reference cost.
+        A reasoning-effort retry made two requests: both count as model calls (tokens are already the total)."""
+        self.model_calls += max(1, len(actual.effort_attempts))
         self.input_tokens += actual.input_tokens
         self.output_tokens += actual.output_tokens
         cost, _ = self.prices.reference_cost(actual.model, actual.input_tokens, actual.output_tokens)

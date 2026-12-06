@@ -116,6 +116,25 @@ class LLMTask(StrEnum):
 
 # ---------------------------------------------------------------- model calls
 
+RETRIED_EMPTY_AFTER_REASONING = "empty_after_reasoning"
+
+
+class EffortAttempt(Strict):
+    """One request inside a reasoning-effort retry (bug fix after P12). A reasoning model (gpt-oss) can spend its
+    whole max_tokens on hidden reasoning and return no answer text (finish_reason="length"); the adapter then asks
+    once more at the next lower effort. Both requests are recorded here, so their tokens and cost stay visible."""
+    reasoning_effort: str | None = None
+    status: CallStatus
+    empty: bool = False                 # the call worked but returned no answer text
+    finish_reason: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    reasoning_tokens: int | None = None
+    latency_ms: float = 0.0
+    cost_usd: float = 0.0               # estimated cost at reference prices (filled in by the executor)
+    error: str | None = None
+
+
 class LLMCallResult(Strict):
     """What every adapter call returns. On error, text is None: we never invent an answer."""
     role: ModelRole
@@ -134,6 +153,10 @@ class LLMCallResult(Strict):
     attempts: int = 1
     error: str | None = None
     mock: bool = False
+    # Set only when the adapter retried at a lower reasoning effort. Token counts and latency above are then the
+    # TOTAL of both requests; reasoning_effort is the effort of the last request; effort_attempts lists each one.
+    retried_reason: str | None = None
+    effort_attempts: list[EffortAttempt] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------- analysis / estimation
@@ -475,6 +498,8 @@ class NodeResult(Strict):
     cost_usd: float = 0.0
     truncated: bool = False   # the model hit its output-token limit (answer is cut off)
     error: str | None = None
+    retried_reason: str | None = None     # "empty_after_reasoning" when the adapter retried at a lower effort
+    effort_attempts: list[EffortAttempt] = Field(default_factory=list)   # both requests, each with tokens + cost
 
 
 class EscalationRecord(Strict):

@@ -15,8 +15,9 @@ from dashboard.views import route
 LIMIT = 50
 
 
-def _num(v: float | None, d: int = 2) -> str:
-    return "-" if v is None else f"{v:.{d}f}"
+def _num(v: float | None, d: int = 2, missing: str = "none") -> str:
+    """A number, or a word saying why there is none (never a bare dash)."""
+    return missing if v is None else f"{v:.{d}f}"
 
 
 def _list(rows: list[dict[str, Any]], selected: str | None) -> None:
@@ -30,13 +31,17 @@ def _list(rows: list[dict[str, Any]], selected: str | None) -> None:
             tags += '<span class="tag mock">MOCK</span>'
         if r["escalated"]:
             tags += '<span class="tag esc">ESC</span>'
+        if r["failure"]:
+            tags += f'<span class="tag esc" title="{ui.esc(r["failure"])}">NOT ANSWERED</span>'
         mem = ui.esc(r["memory"]) + (' <span class="tag esc">LEARNED</span>' if r["learned"] else "")
         img = '<span class="tag img">IMG</span>' if r["has_image"] else ""
         cls = ' class="sel"' if r["request_id"] == selected else ""
         body.append(f'<tr{cls}><td>{ui.esc(r["time"])}</td><td class="wrap">{img}{ui.esc(r["text"]) or "<i>(image only)</i>"}</td>'
-                    f'<td class="num">{_num(r["complexity"])}{" · " + ui.esc(r["category"]) if r["category"] else ""}</td>'
+                    f'<td class="num">{_num(r["complexity"], missing="fixed pipeline")}'
+                    f'{" · " + ui.esc(r["category"]) if r["category"] else ""}</td>'
                     f'<td class="num">{r["nodes"]}</td><td class="num">{vm.fmt_ms(r["latency_ms"])}</td>'
-                    f'<td class="num">{vm.fmt_usd(r["cost"])}</td><td class="num">{_num(r["confidence"])}</td>'
+                    f'<td class="num">{vm.fmt_usd(r["cost"])}</td>'
+                    f'<td class="num">{_num(r["confidence"], missing="not answered" if r["failure"] else "not scored")}</td>'
                     f'<td>{mem}</td><td>{ui.esc((r["mode"] or "").replace("_", " "))}{tags}</td></tr>')
     if not body:
         body.append('<tr><td colspan="9" class="empty">No trace matches this search.</td></tr>')
