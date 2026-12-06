@@ -1011,4 +1011,13 @@ fallback-off settings, one memory test uses no_cache, old dashboard wording test
 - A repeated (cached) question no longer adds a routing-memory record.
 - Future benchmark scores can differ slightly from final-1 (missing verifier verdict now lowers confidence).
 
-**Next:** a short real smoke test (proposed in the report, waiting for approval), then the submission steps.
+**Real smoke test (2026-12-06, Groq free tier, real API in-process, STRONG effort still high in .env):**
+23 model calls, $0 billed. 6 vague questions through Route and the fixed pipeline: all 12 answered (asked for
+more detail); no empty answer, so the retry did not trigger. Handbook: Route escalated small -> medium and found
+both facts (150 kg, 600 requests); the fixed pipeline said the payload was "not covered in the company documents"
+(its retrieval missed it; not changed this session). High-risk: strong + verifier answered; fixed answered. Math:
+calculator, 75 km/h (correct). Repeat question: cached on both sides, 0 calls, $0, original numbers shown. 9,000
+characters: 400 "The question is too long.", no call. Not exercised for real: empty-answer retry, rate-limit card
+and countdown, backup models (none configured in .env).
+
+**Next:** the submission steps.
