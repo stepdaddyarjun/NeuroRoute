@@ -1251,3 +1251,20 @@ calculator); scripts/start_hosted.py is now exempt (it must start 2 processes) a
 
 **Next:** you push and deploy (steps in README); then a short real check on the live URL.
 
+**Live check (2026-12-06, https://neuroroute-ym1l.onrender.com, real mode, Groq free tier, 1 real call, $0 billed):**
+No browser tool was available, so the check drove the page the way a browser does (Streamlit's websocket, via the
+already-installed `websockets` package; script kept outside the repo).
+- HTTP: /_stcore/health, / and /benchmark -> 200 (service awake, about 0.5 s). Port 8000 (the API) not reachable
+  from outside.
+- Page: "API ONLINE · REAL", public-demo caption shown, no mock banner, no waking screen.
+- Benchmark page: final-1 with 5 charts and no "no per-case results" note (the committed raw file works).
+- "What is the payload capacity of the Scout robot?" -> retrieve + small (gpt-oss-20b · low), "150 kg" with sources
+  04_product_scout_amr, 1 model call, 0.51 s, confidence 1.00, est. $0.000116 at reference prices (free tier: $0).
+- Same question twice more -> "Instant: cached", 0 calls, original numbers shown.
+- Status strip: "Demo questions today 2 / 300", "Groq requests left today gpt-oss-20b 999". The count went 1 -> 2
+  between my first answer and my first cached repeat; two later cache hits left it at 2, and offline (mock) a cache
+  hit does not count. So the extra count was another request in those seconds (most likely a visitor's), not a
+  cache-counting bug. Render's logs would show it as an extra POST /route.
+- Not checked live: an image or audio upload (the XSRF 403 risk in the README), sleeping / waking after 15 min,
+  the demo limits, the backup model.
+
