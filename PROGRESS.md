@@ -1176,3 +1176,17 @@ Tests changed on purpose: the new busy / quota wording, "busy 12 s ago" in the s
 - Worst case is ~14 min; in practice a request takes seconds. Not looked at in a real browser.
 
 **Next:** real check (H), after your approval.
+
+**Real check (2026-12-06, real mode, free tiers, $0 billed, 10 real calls):**
+- Smoke test `--roles strong --try strong=gemini:gemini-3-flash-preview --no-list`: 1 Gemini call, OK, 2.0 s
+  (the smoke script sends the role's effort; a real fallback sends none).
+- 3 questions via /route + /baseline (in-process API, real ApiClient not used): all answered by Groq, all
+  confidence_met / baseline_complete. Capital -> small (1 call); Scout payload -> retrieve + small, "150 kg" (1);
+  sky/sunsets -> medium (1); fixed pipeline 1 call each. My first check script crashed on printing (Windows console
+  encoding, after 3 calls), so the run was repeated: 3 + 6 = 9 chat calls.
+- Repeat of Q1: cached=true, 0 calls, $0, 41 ms, original metrics (1 call) shown, tag "Instant: same question
+  answered a few seconds ago".
+- Groq sent x-ratelimit-remaining-requests: 995 recorded.
+- NOT seen live: the backup model (Groq was never busy), a rate_limited / quota card, the demo limits.
+- Found: Groq's remaining-requests count is PER MODEL, but it is stored per provider, so "Groq requests left
+  today" shows the count of whichever Groq model was called last. Not fixed (open).
