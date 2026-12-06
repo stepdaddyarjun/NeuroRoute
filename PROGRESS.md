@@ -18,7 +18,8 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] P12 Final results (final-1, regraded after an HC03 grader fix), dashboard memory touches, empty-answer memory fix, DEMO.md (3 moments, real-verified), SLIDES.md; 578 tests
 - [x] Bug fix (approved, outside the phase plan): empty answer after reasoning -> one retry at a lower effort; plain-English errors everywhere in the dashboard; 609 tests; real check 10 calls: bug did not reproduce, retry not seen live
 - [x] Session 2 (approved, outside the phase plan): audio input via Groq Whisper (AUDIO role, `transcribe` node n0), dashboard voice input; 886 tests; real check pending
-- [x] Session 4 (approved, outside the phase plan): Render free-tier deploy prepared (one service, both processes), cold-start screen, env checks; 971 tests; not deployed yet (you deploy)
+- [x] Session 4 (approved, outside the phase plan): Render free-tier deploy prepared (one service, both processes), cold-start screen, env checks; 971 tests; deployed afterwards and live-checked (1 real call)
+- [x] Session 5 (approved, outside the phase plan): judge-facing README ("For judges"), DEMO/SLIDES/ARCHITECTURE updated for audio, fallback, cache and demo limits, docs consistency sweep, fresh-clone check; 976 tests
 
 ## Log
 
@@ -1275,3 +1276,39 @@ already-installed `websockets` package; script kept outside the repo).
   type extra context to send with it."; text typed since the last request is kept. Regression test (5 cases) in
   tests/test_audio.py. `pytest -q` -> 976 passed. Not re-checked on the live site.
 
+### Session 5 of 5: what judges read first + final check (2026-12-06, approved outside the phase plan)
+Start: tree clean, `pytest -q` **976 passed**. No real API calls this session, no code changes, no new packages.
+Every number was copied from `results/final-1/summary.csv` / the README Results section (nothing recomputed).
+
+**Works:**
+- README: a "For judges" block at the very top: link placeholders ([LIVE_DEMO_URL], [VIDEO_URL], [SLIDES_URL]) + the
+  free-hosting line, a plain-words pitch, the headline result (vs strong −31.4% dev / −28.8% held-out at 42 vs 41 and
+  19 vs 19 correct; vs medium no real saving; average latency slower), "Try it in 60 seconds" (the GREETING,
+  HANDBOOK (2 DOCS) and HIGH-RISK chips + Compare + "+ Audio"), "The brief, line by line" (7 questions, 6 stages, 6
+  expected outputs → dashboard section + code file), "What's new beyond the brief" (3 bullets) and "Honest
+  limitations" (5 bullets). The old intro is now "Overview".
+- README Architecture: the mermaid diagram shows audio input / `n0 transcribe`, the backup model, the answer cache and
+  the public-demo limits; the parts table lists their files; the roles table has the optional AUDIO row.
+- DEMO.md: "Before judging: the hosted link" checklist (open 5 min early, run one question, check REAL) and an
+  optional 20-second voice moment. **Changed from your wording:** "K2 arm" → "KR-7 arm": the documents have no K2;
+  the arm is the KR-7, rated payload 7 kg (`data/docs/03_product_kr7_arm.md`). Not checked live.
+- SLIDES.md: audio (`transcribe`) in the components list, link placeholders ([LIVE_DEMO_URL], [VIDEO_URL],
+  [REPO_URL]). No number changed.
+- ARCHITECTURE.md: components 22–25 (backup model, answer cache, public-demo limits, hosted start), a note on the loop.
+- Consistency fixes: ARCHITECTURE said the medium tier is qwen3.8-27b (it is gpt-oss-120b · low since P8), vision lived
+  in `components/vision.py` (it is the executor's vision node), qwen "serves 3 roles" (now 2), "44-case dataset" /
+  "44 cases × 3 modes" (now 44 dev + 20 held-out, 5 modes), "Which model" listed no medium tier. README limitation
+  "the P8 ladder has not been benchmarked yet; final results come later" (stale since final-1) replaced. README "Run
+  it" and DEMO now point to the hosted link next to the localhost steps. Checked and left as is: "13%" appears only
+  as the withdrawn v1 claim; no old test counts in README/DEMO/SLIDES/ARCHITECTURE; no Windows paths in Linux
+  instructions (render.yaml uses `python scripts/start_hosted.py`).
+
+**Fresh-clone check:** `git clone` into a temp folder + this session's doc changes, no `.env`, HTTP(S)_PROXY pointed
+at a dead port (any accidental internet call fails), `pytest -q` with this repo's `.venv` Python -> **976 passed** (same as the repo).
+
+**Doesn't / open:**
+- Placeholders still to fill: [LIVE_DEMO_URL], [VIDEO_URL], [SLIDES_URL] (README, DEMO, SLIDES), [REPO_URL] (SLIDES).
+- The dashboard references in "The brief, line by line" were checked against the code, not in a real browser.
+- The voice sentence and the README "Try" examples were not re-run live this session (no real calls).
+
+**Next:** fill in the links, record the video, push, final live check on the hosted link.

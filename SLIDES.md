@@ -5,6 +5,9 @@ Numbers are copied from `results/final-1/summary.csv` (real run 2026-12-05 UTC, 
 cost at reference prices** (real Groq prices). Confidence is a **heuristic, not a calibrated probability**.
 Screenshots marked 📷 must be taken by hand from the dashboard (none are in the repo yet).
 
+**Links for the last slide (fill in):** Live demo: [LIVE_DEMO_URL] · Demo video: [VIDEO_URL] · Code:
+[REPO_URL]
+
 ---
 
 ## Slide 1: The problem
@@ -26,7 +29,8 @@ Screenshots marked 📷 must be taken by hand from the dashboard (none are in th
 **Title:** Estimate → plan → execute → check → escalate (once) → trace
 
 - A rule-based estimator (no LLM, ~1 ms) scores the request. A deterministic planner builds a small, validated graph
-  of registered nodes: retrieve (BM25), calculator (`ast` whitelist), vision, small / medium / strong model, verifier.
+  of registered nodes: retrieve (BM25), calculator (`ast` whitelist), vision, audio (`transcribe`, Whisper; only
+  for voice questions, then routed as text), small / medium / strong model, verifier.
 - It allocates **two budgets per request: the model AND its thinking budget** (reasoning effort):
   small = gpt-oss-20b · low, medium = gpt-oss-120b · low, strong = gpt-oss-120b · high.
 - A heuristic confidence check (hedging, retrieval coverage, tool result, verifier verdict) accepts the answer or
@@ -89,6 +93,7 @@ side by side (hollow = oracle, computed, not run).
   (4 rows, all wrong → right, applied to every mode, documented).
 - **Safety rails:** a hard **budget stop** (`budget_exhausted`, LOW confidence, best answer kept); **never invents an
   answer** after a failed call (abstains, says why); keys redacted everywhere.
+- **Live link:** [LIVE_DEMO_URL] (free hosting: the first load can take ~1 minute; rate-limited to stay free).
 - **Router overhead:** 1.7 ms p50 per routing decision (519 decisions/s on one core); memory lookup is linear:
   13.5 ms at 1k records, 64 ms at 5k (the next thing to fix: an inverted index).
 

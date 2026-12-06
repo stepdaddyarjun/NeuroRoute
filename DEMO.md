@@ -14,7 +14,17 @@ and the real dashboard code (Streamlit AppTest against `http://127.0.0.1:8000`).
 
 ---
 
-## Before the demo (15 minutes earlier)
+## Before judging: the hosted link
+
+If the judges use the public link ([LIVE_DEMO_URL]) instead of your laptop:
+1. **Open it 5 minutes early** to wake it up (free hosting sleeps after 15 minutes without visitors; waking takes
+   about a minute).
+2. **Run one question**, e.g. the **GREETING** chip, and wait for the answer (this also wakes the model provider).
+3. **Check the status strip at the top says REAL** (not MOCK), with "API ONLINE".
+4. Keep the tab open. Remember the shared limits: 6 questions per minute and 300 per day for all visitors together,
+   15 per visitor per 10 minutes (Compare counts 2). A repeated question is answered from the cache and is free.
+
+## Before the demo on your laptop (15 minutes earlier)
 
 1. `.env` has `NEUROROUTE_MOCK=false` and your `GROQ_API_KEY` (see README).
 2. Window 1: `.\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000`
@@ -96,6 +106,15 @@ Three similar requests, one after another (each about 0.4–0.8 s, 1 call):
 - And in the benchmark, memory changed **0 of 64** plans: the cases are all different questions. That is a limit of
   the benchmark, and we say it.
 
+### Optional, 20 seconds · Ask by voice
+- Click **+ Audio**, record: *"What's the payload limit of the KR-7 arm?"* → **Route →** (say "K R seven"; the
+  documents call the arm KR-7, rated payload **7 kg**, in `data/docs/03_product_kr7_arm.md`).
+- **Expect:** a "Heard: …" line under the request, and the pathway starts with **`n0 transcribe`** (whisper), then
+  the same graph a typed question would get (document search → a model). Transcription is 1 extra call. This exact
+  sentence was not checked live; Whisper may write "KR7" or "K R 7". Read the "Heard" line aloud either way.
+- **Point out:** audio is transcribed first, then routed exactly like text. **Be honest if asked:** audio is not
+  part of the benchmark. Skip this moment if time is short.
+
 ### 3:40 – 4:40 · BENCHMARK view: the measured result
 - Open **Benchmark**, run **final-1** (real, 2026-12-05, 64 cases × 5 modes, 320/320 ok, $0 billed). Use the **Cases**
   selector: **Dev**, then **Held-out**.
@@ -127,6 +146,7 @@ Three similar requests, one after another (each about 0.4–0.8 s, 1 call):
 | 1 | High-risk | `retrieve → llm_strong · high → verify` | strong model + reasoning effort + independent check; flags instead of pretending |
 | 2 | Toyota warranty | `retrieve → llm_small`, 1 call | a weakly relevant document search does not trigger a costly escalation |
 | 3 | TCP/UDP × 3 | 3c: `llm_small` instead of `llm_medium`, ★ LEARNED | label-free routing memory, shown in pathway, terminal, Why, Traces |
+| optional | Voice (+ Audio) | `n0 transcribe → retrieve → llm_*` | audio processing only when the request has audio, then routed like text |
 | — | Benchmark view | — | measured accuracy / cost / latency vs 3 fixed pipelines, dev and held-out separately |
 
 Optional chips (if there is time): **HANDBOOK (2 DOCS)** = a real escalation (top_k 3 → 6 + small → medium → 150 kg and

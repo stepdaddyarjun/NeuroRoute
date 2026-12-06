@@ -28,15 +28,21 @@ Spec sources: `docs/MASTER_PROMPT.md` (sections 4, 6, 7, 8 and 10) and the fixed
 | 10 | Outer loop | `neuroroute/execution/graph.py` | LangGraph `StateGraph`: analyze → plan → execute → evaluate → escalate / finalize. |
 | 11 | Retrieval | `neuroroute/components/retrieval.py` | rank-bm25 over `data/docs/` with paragraph chunks (overlapping) and a relevance gate. |
 | 12 | Calculator | `neuroroute/components/calculator.py` | Safe `ast` evaluator with a whitelist. Never `eval`/`exec`/`subprocess`. |
-| 13 | Vision | `neuroroute/components/vision.py` | Sends image + question to `VISION_LLM` only, as a base64 data URL. |
+| 13 | Vision | `neuroroute/execution/executor.py` (vision node) | Sends image + question to `VISION_LLM` only, as a base64 data URL. |
 | 14 | Confidence evaluator | `neuroroute/evaluation/confidence.py` | Weighted heuristic score from several signals, with each signal shown. |
 | 15 | Verifier | `neuroroute/evaluation/verifier.py` | `VERIFIER_LLM` (different model family) returns strict JSON `{"verdict": supported/unsupported/unsure, "issues": [...]}`. Invalid JSON = verdict missing, never a pass. |
 | 16 | Escalation controller | `neuroroute/evaluation/escalation.py` | Failed signals → fix → budget check → amended plan (original kept). |
 | 17 | Tracing | `neuroroute/observability/tracing.py` | One JSON line per request in `data/traces/YYYY-MM-DD.jsonl`. |
 | 18 | API | `neuroroute/api/main.py` | FastAPI: `/health`, `/plan`, `/route`, `/baseline`, `/traces`, `/memory/stats`, `/memory/reset`. |
-| 19 | Benchmark | `neuroroute/benchmark/` | Baselines, a 44-case dataset, graders, the runner and charts. |
+| 19 | Benchmark | `neuroroute/benchmark/` | Baselines, 44 dev + 20 frozen held-out cases, graders, the runner and charts. |
 | 20 | Dashboard | `dashboard/app.py` | Streamlit, talks to the API over HTTP only. |
 | 21 | Routing memory (P10) | `neuroroute/learning/memory.py` | Remembers how its own past requests went (first tier, confidence, escalation, cost, latency) and lets similar past requests move the starting tier ±1. No benchmark labels. See section 9. |
+| 22 | Backup model (fallback) | `neuroroute/adapters/factory.py` (`FallbackAdapter`) | Optional `*_FALLBACK_PROVIDER/MODEL` per role: used only on 429 / 5xx / timeout / connection errors, one try, budget-checked before it is sent, never mock. Traced and labelled. |
+| 23 | Answer cache | `neuroroute/api/cache.py` | Same question again within 1 h: answered from memory, 0 calls, $0, original numbers shown. `no_cache` / Run fresh skips it. |
+| 24 | Public-demo limits | `neuroroute/api/demo_limits.py` | Only with `NEUROROUTE_PUBLIC_DEMO=true`: 6/min and 300/day for all visitors, 15 per visitor per 10 min, smaller inputs, no memory reset, own traces only. |
+| 25 | Hosted start | `scripts/start_hosted.py` | Render: API on 127.0.0.1:8000 (private) + dashboard on the public port; if one stops, both stop. |
+
+The benchmark always runs with the cache and the backup models **off** (`run.json`: `cache: false, fallback: false`).
 
 ### The eight registered components (MASTER_PROMPT 4E + the brief's medium tier + audio)
 
@@ -72,9 +78,9 @@ A `synthesize` node type is added only if a later phase genuinely needs one.
 
 | Complexity category | Default text model | Brief example |
 |---------------------|--------------------|---------------|
-| `trivial`, `simple` | `llm_small` (gpt-oss-20b) | Easy → small model |
-| `moderate` | `llm_medium` (qwen3.8-27b), with RAG when the probe says the documents are relevant | Moderate → RAG + medium model |
-| `complex` | `llm_strong` (gpt-oss-120b) | — |
+| `trivial`, `simple` | `llm_small` (gpt-oss-20b · low) | Easy → small model |
+| `moderate` | `llm_medium` (gpt-oss-120b · low), with RAG when the probe says the documents are relevant | Moderate → RAG + medium model |
+| `complex` | `llm_strong` (gpt-oss-120b · medium locally, · high on the host and in final-1) | — |
 | `high_risk` | `llm_strong` + `verify` (a second model from a different family) | High-risk → multiple models + verification |
 
 The escalation ladder goes one step up: small → medium → strong. One exception: if the failed
@@ -113,6 +119,10 @@ jumps straight to strong. That matters because only 1 escalation is allowed.
                     ▼
                 finalize → trace line (JSONL) → ROUTING MEMORY (write 1 record, P10) → response
 ```
+
+Around this loop: the API answers a repeated question from the **answer cache** (no loop at all) and, on the public
+link, applies the **demo limits** before anything runs. Inside any model call, a busy or down provider can hand the
+call to the role's **backup model** (if one is set and the budget allows).
 
 Routing memory is used only when it is on for the request (`memory.enabled` in settings, or `"use_memory"` in
 the request body). Off = it is neither read nor written. Baselines never touch it.
@@ -343,7 +353,7 @@ NeuroRoute/
 │  ├─ evaluation/     confidence, verifier, escalation
 │  ├─ observability/  JSONL tracing
 │  ├─ learning/       routing memory (P10)
-│  ├─ api/            FastAPI app
+│  ├─ api/            FastAPI app, answer cache, public-demo limits
 │  └─ benchmark/      baselines, dataset loader, graders, runner, charts
 ├─ dashboard/         Streamlit app (P6)
 ├─ scripts/           smoke test, image generator, demo
@@ -351,7 +361,7 @@ NeuroRoute/
 ├─ data/
 │  ├─ docs/           8–10 fictional company documents (P3)
 │  ├─ images/         generated test images (P3)
-│  ├─ eval/           44-case dataset (P5)
+│  ├─ eval/           44 dev cases + 20 frozen held-out cases
 │  ├─ traces/         JSONL traces (git-ignored)
 │  └─ memory/         routing memory: real.jsonl / mock.jsonl (git-ignored, README kept)
 ├─ results/           benchmark CSV/JSON + charts (raw/ git-ignored)
@@ -365,7 +375,7 @@ NeuroRoute/
 
 | Brief item | NeuroRoute |
 |------------|------------|
-| Which model should run | Planner `model` decision: `llm_small` / `llm_strong` / `vision` |
+| Which model should run | Planner `model` decision: `llm_small` / `llm_medium` / `llm_strong` / `vision`, each with its reasoning effort |
 | Whether retrieval is necessary | BM25 probe in the estimator + relevance gate after `retrieve` |
 | Whether vision/audio processing is required | Vision: `vision` node. Audio (Session 2): `transcribe` node `n0` (AUDIO role, Groq Whisper), then routed as text |
 | Whether an external tool should be invoked | `calculator` node |
@@ -373,9 +383,9 @@ NeuroRoute/
 | How much computational budget | Budget presets `normal` / `tight` + per-request override |
 | When the system should stop reasoning | `stopping_conditions` + escalation controller (confidence met, max 1 escalation, budget exhausted, deadline) |
 | Easy → small model (~120 ms) | `trivial`/`simple` → `llm_small` (greeting plan 4.1) |
-| Moderate → RAG + medium model (~600 ms) | `retrieve` → `llm_medium` (MEDIUM_LLM, qwen3.8-27b), with `llm_strong` as fallback (plan 4.2) |
+| Moderate → RAG + medium model (~600 ms) | `retrieve` → `llm_medium` (MEDIUM_LLM, gpt-oss-120b · low), with `llm_strong` as fallback (plan 4.2) |
 | High-risk → multiple models + verification (~2.5 s) | `retrieve` → `llm_strong` → `verify` (plan 4.3) |
-| ≥3 components/models, dynamic routing, confidence, cost/latency tracking, automatic escalation, measurable improvement over a fixed pipeline | 8 registered components (incl. `transcribe`); planner; heuristic confidence; per-node tokens/latency/cost in traces; escalation controller; P5 benchmark vs `baseline_strong` |
+| ≥3 components/models, dynamic routing, confidence, cost/latency tracking, automatic escalation, measurable improvement over a fixed pipeline | 8 registered components (incl. `transcribe`); planner; heuristic confidence; per-node tokens/latency/cost in traces; escalation controller; benchmark `results/final-1` vs `baseline_strong` / `baseline_medium` / `baseline_small` |
 
 The latency figures in the brief are illustrative. We report the **measured** latencies, whatever
 they turn out to be.
@@ -389,11 +399,11 @@ they turn out to be.
   (no network, no quota used). Real calls are only for smoke tests, demos and the benchmark.
 - **Respect the free-tier limits.** A per-provider RPM throttle, at most 2 retries that honour
   `Retry-After`, and a clear error (not a silent mock) when a daily limit is hit.
-- **Spread the load.** The biggest free-tier risk is the daily token limit of each model, especially qwen3.8-27b, which serves 3 roles (medium, vision, verifier) and so shares one quota. Mixing
+- **Spread the load.** The biggest free-tier risk is the daily token limit of each model, especially qwen3.8-27b, which serves 2 roles (vision, verifier) and so shares one quota. Mixing
   tiers (small/medium for easy requests) is itself what NeuroRoute is for, and keeps us under the limit.
 - **Benchmark in small batches.** The P5 runner takes `--limit` and `--modes` and appends to the
-  same run (it can resume after a rate-limit stop), so 44 cases × 3 modes can be spread over the day
-  or two days. It also prints an estimated call count before it starts.
+  same run (it can resume after a rate-limit stop), so 64 cases × 5 modes (final-1) can be spread over
+  the day or two days. It also prints an estimated call count before it starts.
 - **Backup switch.** If one Groq model's daily quota runs out, edit `.env` to point that role at
   Gemini. No code change is needed.
 

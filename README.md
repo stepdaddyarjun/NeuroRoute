@@ -1,5 +1,95 @@
 # NeuroRoute
 
+## For judges
+
+**Live demo: [LIVE_DEMO_URL] · Demo video: [VIDEO_URL] · Slides: [SLIDES_URL]**
+
+Free hosting: the first load can take ~1 minute while the server wakes up. The demo is rate-limited to stay free.
+
+**What it is.** Most AI apps send every request down the same fixed pipeline, usually to the biggest model: a
+"hello" costs as much as a legal question, and nothing checks whether the hard answers are actually supported.
+NeuroRoute looks at each request first and builds its own small pathway for it: which model (small, medium or
+strong) and how much reasoning it may use, whether to search the documents, use the calculator, read an image or
+transcribe audio, and whether a second model must verify the answer. Then it checks its own answer, escalates once
+only if the answer looks weak and the budget allows, and records every step with tokens, latency and estimated cost.
+
+**Headline result** (`results/final-1`, real Groq free-tier calls, $0 billed; cost = estimated cost at reference
+prices):
+- vs **always-strong**: dev 42/44 vs 41/44 correct at $0.000401 vs $0.000584 per request (**−31.4%**); held-out
+  19/20 vs 19/20 at $0.000411 vs $0.000578 (**−28.8%**). Same or better accuracy, about 30% cheaper, also on the
+  20 held-out cases it was never tuned on.
+- vs **always-medium**: **no real saving** (42 vs 42 and 19 vs 19 correct, cost −0.3% / −2.1%). Its advantage
+  there is the checks: 2 escalations fixed wrong first answers, 1 unsupported answer was flagged low confidence.
+- **Latency is not better on average**: median 622 ms vs 777 ms (always-strong, dev), but the average is slower
+  (3.11 s vs 2.74 s) because adaptive makes 1.1–1.25 calls per request.
+
+Full numbers, caveats and the grader fix: [Results](#results).
+
+### Try it in 60 seconds
+
+Click the **Try →** chips on the Route page, or type:
+1. **Easy:** `Hello! How are you today?` → one node, `llm_small · low`, 1 call (chip **GREETING**).
+2. **Kestrel document question:** `What is the Scout's payload capacity and how many requests per minute does the
+   standard API tier allow?` → `retrieve` → a small model, escalated once if a part was missed (chip **HANDBOOK
+   (2 DOCS)**).
+3. **High-risk:** `A contractor's laptop with customer data was stolen. What must we do under Kestrel's IT security
+   policy, and are we legally required to notify customers?` → `retrieve → llm_strong · high → verify` (chip
+   **HIGH-RISK**).
+
+Then click **Compare with fixed pipeline** (the same question through `retrieve → strong`, side by side), and
+**+ Audio** to ask by voice (it is transcribed first, node `n0 transcribe`, then routed like text).
+
+### The brief, line by line
+
+Dashboard sections are those of the Route page (01 Request … 07 Node details) unless the Benchmark page is named.
+
+| Brief (`docs/PROBLEM_STATEMENT.md`) | What you see in the dashboard | Code |
+|---|---|---|
+| Which model should run? | 02 Pathway: node label with model and effort, e.g. `LLM_SMALL · gpt-oss-20b · low` | `neuroroute/planning/planner.py` |
+| Whether retrieval is necessary | a `retrieve` node only when the document probe fires; its relevance in the 02 Pathway terminal and 04 Why this path | `neuroroute/components/retrieval.py`, `neuroroute/analysis/estimator.py` (probe) |
+| Whether vision/audio processing is required | **IMAGE** chip → `vision` node; **+ Audio** → `n0 transcribe` node and "Heard: …" line | `neuroroute/execution/executor.py` (vision), `neuroroute/execution/graph.py` + `neuroroute/analysis/audio.py` (audio) |
+| Whether an external tool should be invoked | **CALCULATION** chip → `calculator` node | `neuroroute/components/calculator.py` |
+| Whether another model should verify the result | **HIGH-RISK** chip → `verify` node; its verdict in the 02 Pathway terminal and 04 Why this path | `neuroroute/evaluation/verifier.py` |
+| How much computational budget | budget preset in the settings; **HANDBOOK (1-CALL BUDGET)** chip stops with `budget_exhausted` | `neuroroute/planning/budget.py`, `config/settings.yaml` |
+| When the system should stop reasoning | the stop reason (confidence met, max escalations, budget exhausted) in the 02 Pathway headline and 04 Why this path | `neuroroute/evaluation/escalation.py`, `neuroroute/execution/graph.py` |
+| Stage: Input | 01 Request (text, image, audio) | `neuroroute/api/main.py`, `neuroroute/analysis/analyzer.py` |
+| Stage: Complexity Estimator | COMPLEXITY meter + 04 Why this path (score, category, rule reasons; no LLM) | `neuroroute/analysis/estimator.py` |
+| Stage: Model/Tool Graph Generation | 02 Pathway (planned graph) | `neuroroute/planning/planner.py`, `neuroroute/planning/registry.py` |
+| Stage: Execution | 02 Pathway terminal (one line per node) + 07 Node details | `neuroroute/execution/executor.py` |
+| Stage: Confidence Check | CONFIDENCE meter + 05 Confidence (each signal) | `neuroroute/evaluation/confidence.py` |
+| Stage: Escalation/Termination | ESCALATIONS count; the amended plan in 02 Pathway | `neuroroute/evaluation/escalation.py`, `neuroroute/execution/graph.py` |
+| ≥ 3 computational components/models | 8 registered node types: retrieve, calculator, vision, transcribe, llm_small / medium / strong, verify | `neuroroute/planning/registry.py` |
+| Dynamic routing | each Try chip draws a different graph | `neuroroute/planning/planner.py` |
+| Confidence estimation | 05 Confidence; Benchmark page: first-pass AUROC 0.91 | `neuroroute/evaluation/confidence.py` |
+| Cost/latency tracking | metric strip + 07 Node details (tokens, latency, est. cost per node); Traces page | `neuroroute/observability/tracing.py`, `neuroroute/core/pricing.py` |
+| Automatic escalation | **HANDBOOK (2 DOCS)** chip (top_k 3 → 6 + small → medium when a part was missed) | `neuroroute/evaluation/escalation.py` |
+| Measurable improvement over a fixed pipeline | 06 Versus the fixed pipeline; Benchmark page (dev / held-out) | `neuroroute/benchmark/`, `results/final-1/` |
+
+### What's new beyond the brief
+
+- **Routing memory and pathway repair.** Memory moves the starting tier ±1 from the router's own past outcomes (no
+  labels); pathway repair drops off-topic documents and re-asks the same tier instead of buying a bigger model.
+  Honest: memory changed 0 of 64 benchmark plans, and pathway repair did not fire in the final run.
+- **A frozen held-out set + a hand audit.** 20 cases SHA-256-pinned in commit `1c9f2c9` before the later features
+  were written; a 10-row hand audit agreed 10/10.
+- **Plain-English failure handling.** Every failure gets a card (what happened, what to do, Try again); it never
+  invents an answer after a failed call and never switches to mock on its own.
+
+### Honest limitations
+
+- **Heuristic confidence**, not a calibrated probability.
+- **Small dataset** (44 dev + 20 held-out cases): a one- or two-case difference is noise.
+- **Routing memory is unproven at benchmark scale** (0 of 64 plans changed).
+- **Audio is not benchmarked** (checked by hand with real recordings only).
+- **`results/final-1` was measured before the retry, fallback, cache and audio additions**; cache and fallback are
+  forced off in the benchmark and text routing is unchanged.
+
+More in [Limitations](#limitations).
+
+---
+
+## Overview
+
 **An adaptive inference router.** A fixed AI pipeline sends every request through the same path
 (`input → big model → output`). NeuroRoute decides **per request** how much computation the request needs:
 
@@ -26,7 +116,7 @@ No LiteLLM, no vector database, no paid API needed (Groq free tier, Gemini free 
 
 ```mermaid
 flowchart TD
-    U["Request<br/>(text and/or image)"] --> A["Analyze<br/>modality, task type, image check"]
+    U["Request<br/>(text, image and/or audio)"] --> A["Analyze<br/>modality, task type, image check<br/>audio: n0 transcribe first (AUDIO role)"]
     A --> E["Estimate complexity<br/>rule-based, no LLM<br/>score 0-1 + category + reasons"]
     E --> P["Plan a graph<br/>deterministic planner<br/>strict Pydantic schema + budget check"]
     P --> X["Execute the DAG<br/>plain Python executor"]
@@ -39,7 +129,9 @@ flowchart TD
         M["llm_medium"]
         L["llm_strong"]
         F["verify<br/>VERIFIER_LLM"]
+        W["transcribe (n0)<br/>AUDIO, audio only"]
     end
+    X -.->|"provider busy/down"| FB["backup model<br/>*_FALLBACK_* (optional, budget-checked)"]
     X --- Nodes
 
     X --> CF["Evaluate confidence<br/>heuristic signals"]
@@ -60,6 +152,8 @@ flowchart TD
     end
 
     API["FastAPI<br/>/route /baseline /plan /traces /health"] --> U
+    API -.->|"same question again"| CACHE["answer cache<br/>1 h, 0 calls"]
+    LIM["public-demo limits<br/>6/min, 300/day, 15 per visitor"] -.-> API
     DASH["Streamlit dashboard<br/>(HTTP only)"] --> API
 ```
 
@@ -71,6 +165,9 @@ flowchart TD
 | Planner, registry, budget manager | `neuroroute/planning/` |
 | DAG executor + LangGraph loop | `neuroroute/execution/` |
 | Retrieval, calculator | `neuroroute/components/` |
+| Audio check + transcription (`n0`) | `neuroroute/analysis/audio.py`, `neuroroute/execution/graph.py` |
+| Backup model (fallback) | `neuroroute/adapters/factory.py` |
+| Answer cache, public-demo limits | `neuroroute/api/cache.py`, `neuroroute/api/demo_limits.py` |
 | Confidence, verifier, escalation | `neuroroute/evaluation/` |
 | Traces | `neuroroute/observability/tracing.py` |
 | API | `neuroroute/api/main.py` |
@@ -92,6 +189,7 @@ dashboard show a role as e.g. `gpt-oss-120b · high`; prices are looked up by mo
 | `STRONG_LLM` | `openai/gpt-oss-120b` · effort `medium` | $0.33 / $0.71 (more reasoning tokens per answer) | complex and high-risk questions |
 | `VISION_LLM` | `qwen/qwen3.8-27b` · effort `none` | $0.80 / $4.00 | images (the only role that ever receives an image) |
 | `VERIFIER_LLM` | `qwen/qwen3.8-27b` · effort `none` | $0.80 / $4.00 | independent check of high-risk answers (different family from STRONG) |
+| `AUDIO` (optional) | `whisper-large-v3-turbo` | $0.04 per audio hour (`TODO-VERIFY`) | speech-to-text, only for requests with audio |
 
 Prices: <https://console.groq.com/docs/models>, checked 2026-12-04. Efforts: gpt-oss accepts `low|medium|high`,
 Qwen 3.8 `none|default|low|medium|high` (<https://console.groq.com/docs/reasoning>). gpt-oss calls also send
@@ -146,6 +244,10 @@ names the missing variable (for example `Missing GROQ_API_KEY ...`). It never fa
 ---
 
 ## Run it
+
+**No install needed to try it:** open the live demo link at the top ([LIVE_DEMO_URL]). The steps below run it on
+your own computer (Windows PowerShell). The hosted version runs on Linux via `python scripts/start_hosted.py`
+(see "Deploy" below).
 
 Use two PowerShell windows, both in the repo folder.
 
@@ -477,6 +579,8 @@ was $0** (`total_billed_usd = 0` above). Free tiers have limits (on Groq, per mo
   labelled `llm_judge` everywhere, and a hand audit of 10 rows (including 3 judge rows) agreed 10/10.
 - **One escalation at most**, and escalation can't fix everything (e.g. a general-knowledge question answered from
   irrelevant documents: "the context does not contain it").
-- **v1 results use the old ladder.** The P8 ladder (reasoning effort per tier) has not been benchmarked yet; the
-  final results come later.
+- **Audio is not benchmarked.** Voice input was checked by hand with real recordings only.
+- **`results/final-1` predates the retry, fallback, cache and audio additions.** The benchmark forces cache and
+  fallback off, and text routing is unchanged.
+- **The hosted demo runs STRONG at effort `high`** (as in final-1); `.env.example` defaults to `medium` locally.
 - Mock mode (`[MOCK]` answers) exists for tests and offline demos only; mock results are never used in any claim.
