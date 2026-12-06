@@ -31,3 +31,7 @@ Thumbs.db
 # --- Local tool settings / deploy secrets: never commit ---
 .claude/settings.local.json
 .streamlit/secrets.toml
+
+# outcome matrix: raw dataset downloads and the daily token counters (Prompt 1, final)
+data/matrix/raw/
+data/matrix/usage-*.json

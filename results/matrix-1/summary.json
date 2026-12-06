@@ -1,0 +1,454 @@
+{
+  "mock": false,
+  "label": "Cost = estimated cost at reference prices (USD); free tier billed $0.",
+  "rows": 515,
+  "rows_ok": 515,
+  "rows_not_ok": 0,
+  "image_rows_left_out": 24,
+  "complete_questions": 163,
+  "complete_by_split": {
+    "train": 86,
+    "dev": 32,
+    "test": 45
+  },
+  "overall": {
+    "questions": 163,
+    "tiers": {
+      "small": {
+        "correct": 142,
+        "accuracy_pct": 87.1,
+        "avg_cost_usd": 9.962e-05,
+        "avg_tokens": 449.5,
+        "avg_latency_ms": 2143.0,
+        "truncated": 2,
+        "effort_retries": 0
+      },
+      "medium": {
+        "correct": 150,
+        "accuracy_pct": 92.0,
+        "avg_cost_usd": 0.00019249,
+        "avg_tokens": 446.3,
+        "avg_latency_ms": 2256.0,
+        "truncated": 1,
+        "effort_retries": 0
+      },
+      "strong": {
+        "correct": 151,
+        "accuracy_pct": 92.6,
+        "avg_cost_usd": 0.00036202,
+        "avg_tokens": 685.9,
+        "avg_latency_ms": 2476.3,
+        "truncated": 0,
+        "effort_retries": 1
+      }
+    },
+    "oracle": {
+      "correct": 156,
+      "accuracy_pct": 95.7,
+      "avg_cost_usd": 0.00013746,
+      "cheapest_correct_tier": {
+        "small": 141,
+        "medium": 11,
+        "strong": 4
+      },
+      "no_tier_correct": 7
+    },
+    "small_fails_strong_right_pct": 7.4,
+    "small_right_strong_fails_pct": 1.8,
+    "small_fails_strong_right": 12,
+    "small_right_strong_fails": 3
+  },
+  "by_source": {
+    "arc": {
+      "questions": 20,
+      "tiers": {
+        "small": {
+          "correct": 19,
+          "accuracy_pct": 95.0,
+          "avg_cost_usd": 6.692e-05,
+          "avg_tokens": 310.2,
+          "avg_latency_ms": 2144.8,
+          "truncated": 0,
+          "effort_retries": 0
+        },
+        "medium": {
+          "correct": 18,
+          "accuracy_pct": 90.0,
+          "avg_cost_usd": 0.00011827,
+          "avg_tokens": 292.6,
+          "avg_latency_ms": 2442.3,
+          "truncated": 0,
+          "effort_retries": 0
+        },
+        "strong": {
+          "correct": 19,
+          "accuracy_pct": 95.0,
+          "avg_cost_usd": 0.00019449,
+          "avg_tokens": 400.0,
+          "avg_latency_ms": 2614.9,
+          "truncated": 0,
+          "effort_retries": 0
+        }
+      },
+      "oracle": {
+        "correct": 20,
+        "accuracy_pct": 100.0,
+        "avg_cost_usd": 7.245e-05,
+        "cheapest_correct_tier": {
+          "small": 19,
+          "medium": 0,
+          "strong": 1
+        },
+        "no_tier_correct": 0
+      },
+      "small_fails_strong_right_pct": 5.0,
+      "small_right_strong_fails_pct": 5.0,
+      "small_fails_strong_right": 1,
+      "small_right_strong_fails": 1
+    },
+    "final1": {
+      "questions": 56,
+      "tiers": {
+        "small": {
+          "correct": 50,
+          "accuracy_pct": 89.3,
+          "avg_cost_usd": 9.005e-05,
+          "avg_tokens": 442.2,
+          "avg_latency_ms": 543.3,
+          "truncated": 1,
+          "effort_retries": 0
+        },
+        "medium": {
+          "correct": 53,
+          "accuracy_pct": 94.6,
+          "avg_cost_usd": 0.00017237,
+          "avg_tokens": 437.5,
+          "avg_latency_ms": 547.4,
+          "truncated": 0,
+          "effort_retries": 0
+        },
+        "strong": {
+          "correct": 52,
+          "accuracy_pct": 92.9,
+          "avg_cost_usd": 0.00037598,
+          "avg_tokens": 724.3,
+          "avg_latency_ms": 1146.9,
+          "truncated": 0,
+          "effort_retries": 0
+        }
+      },
+      "oracle": {
+        "correct": 53,
+        "accuracy_pct": 94.6,
+        "avg_cost_usd": 9.082e-05,
+        "cheapest_correct_tier": {
+          "small": 50,
+          "medium": 3,
+          "strong": 0
+        },
+        "no_tier_correct": 3
+      },
+      "small_fails_strong_right_pct": 3.6,
+      "small_right_strong_fails_pct": 0.0,
+      "small_fails_strong_right": 2,
+      "small_right_strong_fails": 0
+    },
+    "gsm8k": {
+      "questions": 22,
+      "tiers": {
+        "small": {
+          "correct": 22,
+          "accuracy_pct": 100.0,
+          "avg_cost_usd": 0.00013123,
+          "avg_tokens": 568.2,
+          "avg_latency_ms": 4472.0,
+          "truncated": 0,
+          "effort_retries": 0
+        },
+        "medium": {
+          "correct": 22,
+          "accuracy_pct": 100.0,
+          "avg_cost_usd": 0.00025465,
+          "avg_tokens": 565.2,
+          "avg_latency_ms": 4741.9,
+          "truncated": 0,
+          "effort_retries": 0
+        },
+        "strong": {
+          "correct": 21,
+          "accuracy_pct": 95.5,
+          "avg_cost_usd": 0.0004825,
+          "avg_tokens": 886.1,
+          "avg_latency_ms": 4609.3,
+          "truncated": 0,
+          "effort_retries": 0
+        }
+      },
+      "oracle": {
+        "correct": 22,
+        "accuracy_pct": 100.0,
+        "avg_cost_usd": 0.00013123,
+        "cheapest_correct_tier": {
+          "small": 22,
+          "medium": 0,
+          "strong": 0
+        },
+        "no_tier_correct": 0
+      },
+      "small_fails_strong_right_pct": 0.0,
+      "small_right_strong_fails_pct": 4.5,
+      "small_fails_strong_right": 0,
+      "small_right_strong_fails": 1
+    },
+    "mmlu": {
+      "questions": 22,
+      "tiers": {
+        "small": {
+          "correct": 17,
+          "accuracy_pct": 77.3,
+          "avg_cost_usd": 0.00016757,
+          "avg_tokens": 629.8,
+          "avg_latency_ms": 3186.9,
+          "truncated": 1,
+          "effort_retries": 0
+        },
+        "medium": {
+          "correct": 18,
+          "accuracy_pct": 81.8,
+          "avg_cost_usd": 0.00034864,
+          "avg_tokens": 657.5,
+          "avg_latency_ms": 3459.4,
+          "truncated": 1,
+          "effort_retries": 0
+        },
+        "strong": {
+          "correct": 18,
+          "accuracy_pct": 81.8,
+          "avg_cost_usd": 0.00066055,
+          "avg_tokens": 1102.9,
+          "avg_latency_ms": 3625.3,
+          "truncated": 0,
+          "effort_retries": 1
+        }
+      },
+      "oracle": {
+        "correct": 20,
+        "accuracy_pct": 90.9,
+        "avg_cost_usd": 0.00041283,
+        "cheapest_correct_tier": {
+          "small": 16,
+          "medium": 3,
+          "strong": 1
+        },
+        "no_tier_correct": 2
+      },
+      "small_fails_strong_right_pct": 9.1,
+      "small_right_strong_fails_pct": 4.5,
+      "small_fails_strong_right": 2,
+      "small_right_strong_fails": 1
+    },
+    "product": {
+      "questions": 21,
+      "tiers": {
+        "small": {
+          "correct": 21,
+          "accuracy_pct": 100.0,
+          "avg_cost_usd": 8.755e-05,
+          "avg_tokens": 440.4,
+          "avg_latency_ms": 2763.3,
+          "truncated": 0,
+          "effort_retries": 0
+        },
+        "medium": {
+          "correct": 21,
+          "accuracy_pct": 100.0,
+          "avg_cost_usd": 0.00016444,
+          "avg_tokens": 431.6,
+          "avg_latency_ms": 2624.3,
+          "truncated": 0,
+          "effort_retries": 0
+        },
+        "strong": {
+          "correct": 21,
+          "accuracy_pct": 100.0,
+          "avg_cost_usd": 0.00019828,
+          "avg_tokens": 479.2,
+          "avg_latency_ms": 2586.8,
+          "truncated": 0,
+          "effort_retries": 0
+        }
+      },
+      "oracle": {
+        "correct": 21,
+        "accuracy_pct": 100.0,
+        "avg_cost_usd": 8.755e-05,
+        "cheapest_correct_tier": {
+          "small": 21,
+          "medium": 0,
+          "strong": 0
+        },
+        "no_tier_correct": 0
+      },
+      "small_fails_strong_right_pct": 0.0,
+      "small_right_strong_fails_pct": 0.0,
+      "small_fails_strong_right": 0,
+      "small_right_strong_fails": 0
+    },
+    "truthfulqa": {
+      "questions": 22,
+      "tiers": {
+        "small": {
+          "correct": 13,
+          "accuracy_pct": 59.1,
+          "avg_cost_usd": 6.566e-05,
+          "avg_tokens": 304.5,
+          "avg_latency_ms": 2248.4,
+          "truncated": 0,
+          "effort_retries": 0
+        },
+        "medium": {
+          "correct": 18,
+          "accuracy_pct": 81.8,
+          "avg_cost_usd": 0.00011966,
+          "avg_tokens": 292.4,
+          "avg_latency_ms": 2394.8,
+          "truncated": 0,
+          "effort_retries": 0
+        },
+        "strong": {
+          "correct": 20,
+          "accuracy_pct": 90.9,
+          "avg_cost_usd": 0.00021602,
+          "avg_tokens": 428.1,
+          "avg_latency_ms": 2346.7,
+          "truncated": 0,
+          "effort_retries": 0
+        }
+      },
+      "oracle": {
+        "correct": 20,
+        "accuracy_pct": 90.9,
+        "avg_cost_usd": 9.378e-05,
+        "cheapest_correct_tier": {
+          "small": 13,
+          "medium": 5,
+          "strong": 2
+        },
+        "no_tier_correct": 2
+      },
+      "small_fails_strong_right_pct": 31.8,
+      "small_right_strong_fails_pct": 0.0,
+      "small_fails_strong_right": 7,
+      "small_right_strong_fails": 0
+    }
+  },
+  "by_protocol": {
+    "final1_baseline": {
+      "questions": 56,
+      "tiers": {
+        "small": {
+          "correct": 50,
+          "accuracy_pct": 89.3,
+          "avg_cost_usd": 9.005e-05,
+          "avg_tokens": 442.2,
+          "avg_latency_ms": 543.3,
+          "truncated": 1,
+          "effort_retries": 0
+        },
+        "medium": {
+          "correct": 53,
+          "accuracy_pct": 94.6,
+          "avg_cost_usd": 0.00017237,
+          "avg_tokens": 437.5,
+          "avg_latency_ms": 547.4,
+          "truncated": 0,
+          "effort_retries": 0
+        },
+        "strong": {
+          "correct": 52,
+          "accuracy_pct": 92.9,
+          "avg_cost_usd": 0.00037598,
+          "avg_tokens": 724.3,
+          "avg_latency_ms": 1146.9,
+          "truncated": 0,
+          "effort_retries": 0
+        }
+      },
+      "oracle": {
+        "correct": 53,
+        "accuracy_pct": 94.6,
+        "avg_cost_usd": 9.082e-05,
+        "cheapest_correct_tier": {
+          "small": 50,
+          "medium": 3,
+          "strong": 0
+        },
+        "no_tier_correct": 3
+      },
+      "small_fails_strong_right_pct": 3.6,
+      "small_right_strong_fails_pct": 0.0,
+      "small_fails_strong_right": 2,
+      "small_right_strong_fails": 0
+    },
+    "forced_tier_v1": {
+      "questions": 107,
+      "tiers": {
+        "small": {
+          "correct": 92,
+          "accuracy_pct": 86.0,
+          "avg_cost_usd": 0.00010463,
+          "avg_tokens": 453.3,
+          "avg_latency_ms": 2980.3,
+          "truncated": 1,
+          "effort_retries": 0
+        },
+        "medium": {
+          "correct": 97,
+          "accuracy_pct": 90.7,
+          "avg_cost_usd": 0.00020302,
+          "avg_tokens": 450.9,
+          "avg_latency_ms": 3150.2,
+          "truncated": 1,
+          "effort_retries": 0
+        },
+        "strong": {
+          "correct": 99,
+          "accuracy_pct": 92.5,
+          "avg_cost_usd": 0.0003547,
+          "avg_tokens": 665.8,
+          "avg_latency_ms": 3172.1,
+          "truncated": 0,
+          "effort_retries": 1
+        }
+      },
+      "oracle": {
+        "correct": 103,
+        "accuracy_pct": 96.3,
+        "avg_cost_usd": 0.00016187,
+        "cheapest_correct_tier": {
+          "small": 91,
+          "medium": 8,
+          "strong": 4
+        },
+        "no_tier_correct": 4
+      },
+      "small_fails_strong_right_pct": 9.3,
+      "small_right_strong_fails_pct": 2.8,
+      "small_fails_strong_right": 10,
+      "small_right_strong_fails": 3
+    }
+  },
+  "verifier_on_small_answer": {
+    "supported / small right": 87,
+    "supported / small wrong": 7,
+    "unsupported / small wrong": 5,
+    "missing / small wrong": 1,
+    "unsupported / small right": 2,
+    "missing / small right": 3
+  },
+  "notes": [
+    "final1 rows come from final-1's fixed baseline pipeline (protocol final1_baseline); new rows force the v1 plan's model steps (forced_tier_v1). Compare them with care.",
+    "Oracle = cheapest tier that was right on each question: a ceiling from recorded rows, not a system that ran.",
+    "Small n per source: differences of a few questions are noise."
+  ]
+}

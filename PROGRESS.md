@@ -20,6 +20,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] Session 2 (approved, outside the phase plan): audio input via Groq Whisper (AUDIO role, `transcribe` node n0), dashboard voice input; 886 tests; real check pending
 - [x] Session 4 (approved, outside the phase plan): Render free-tier deploy prepared (one service, both processes), cold-start screen, env checks; 971 tests; deployed afterwards and live-checked (1 real call)
 - [x] Session 5 (approved, outside the phase plan): judge-facing README ("For judges"), DEMO/SLIDES/ARCHITECTURE updated for audio, fallback, cache and demo limits, docs consistency sweep, fresh-clone check; 976 tests
+- [x] Final Prompt 1 (branch `final`): outcome matrix batch 1: routing_diff (0 of 64 changed), 224 questions + frozen test split, collector with quota guard, report; 107 of 160 new questions collected for real (543 calls, $0 billed); 1020 tests
 
 ## Log
 
@@ -1320,3 +1321,90 @@ allows these keys to differ from .env.example (changed on purpose). Live demo an
 [VIDEO_URL] (README, SLIDES), [SLIDES_URL] (README). The backup has still not been seen live.
 Pushed (7338466). You confirmed on Render (2026-12-06): the 10 `*_FALLBACK_*` vars are in the service's Environment
 and GEMINI_API_KEY is set. Still open: the backup has not answered a real request yet (Groq was never busy).
+
+### Final Prompt 1: the outcome matrix, batch 1 (2026-12-07, branch `final`)
+**Why:** the router's tier choices are hand-written rules. To learn them we need, per question, what small, medium and
+strong each answered and whether it was right (the "outcome matrix").
+
+**Fixed-decision amendment** (CLAUDE.md, under decision 4, original kept): a learned routing layer trained on the
+outcome matrix is added later; the rule-based estimator stays (features, cold-start prior, safety guardrails).
+
+**Real calls: 543** (pilot 29 + batch 1 514; gpt-oss-120b 291, gpt-oss-20b 146, qwen3.8-27b 106), all Groq free
+tier, **$0 billed**; estimated ~$0.10 at reference prices. 0 provider errors. Approved by you before each step.
+
+**What works (1020 tests pass, mock, no network; +44 new in `tests/test_matrix.py`):**
+1. `scripts/routing_diff.py --policy v1 [--expect-zero]`: rebuilds the 64 final-1 plans (dev + held-out) with today's
+   code, mock settings taken from `results/final-1/run.json` (never .env), compares node types / tiers, conditions,
+   dependencies and the answer node. Reference: `results/final-1/raw` (`planned`) + `data/matrix/final1_plans.jsonl`
+   (full plans copied once from the local traces, `--snapshot`). Result now: **0 of 64 plans changed**.
+2. Data (`scripts/build_matrix_data.py`, httpx, JSON/JSONL only, never pickle): 224 questions in
+   `data/matrix/questions/`: GSM8K 40, TruthfulQA MC1 30 (options shuffled: the file lists the true one first),
+   MMLU 40 (5 each from 8 harder subjects), ARC-Challenge 20 (CC BY-SA 4.0 attribution kept), 30 product questions
+   written for NeuroRoute (8 docs, 6 calculator, 6 greetings, 10 high-risk, `needs_audit`), and the 64 final-1 cases.
+   Seed 2026. MMLU and ARC come from the Hugging Face dataset viewer API (same data, small JSON) instead of the
+   160 MB tar. `data/matrix/SOURCES.md`: URL, licence, date, SHA-256 per file. Raw downloads are not in git.
+3. Splits: per source, stratified (subject / category / group), 60/20/20 -> train 120, dev 42, test 62. The 20
+   final-1 held-out cases are all in test. `test.jsonl` is frozen: SHA-256 pinned in `neuroroute/matrix/splits.py`,
+   hashed with line endings normalised (git `autocrlf` on Windows would otherwise change it). Training code uses
+   `load_split` / `training_rows` / `guarded_open`, which refuse the test split (a test row raises, never silently
+   dropped). `--check` rebuilds the questions and confirms they are identical; overwriting is refused.
+4. One "tier outcome": v1 plan, tools kept (retrieval runs once per question, same context for every tier),
+   EVERY model step forced to the tier, verification off, no escalation, same prompts (checked: the first prompt's
+   hash is identical across tiers on every question). Per tier: answer (redacted), grade, tokens in/out/reasoning,
+   estimated cost, latency, finish_reason, effort retries, errors; on the small row only, the verifier's verdict.
+5. `scripts/collect_matrix.py`: mock by default; real calls need `--real`. `--resume` without duplicate rows
+   (provider failures go to `errors.jsonl` and are retried, never written as rows). Quota guard
+   (`neuroroute/matrix/quota.py`): our own daily token counter per model from `usage`
+   (`data/matrix/usage-<UTC date>.json`, not in git), stop at 60% of 200K/day, wait (never fail) for 8K tokens/min,
+   stop after 5 errors in a row, stop on a real "per day" 429. Provider fallback (Gemini) forced OFF. The 64 final-1
+   cases were converted from their always-small/medium/strong rows (`--import-final1`, $0, protocol
+   `final1_baseline`; the 8 image cases ran the vision model on every tier, so they are left out of tier comparisons).
+6. `scripts/matrix_report.py` -> `results/matrix-1/summary.json`, 3 charts (`charts/matrix_*.png`), `audit_sheet.csv`
+   (30 random rows + every needs_audit row) and `AUDIT.md` (how to audit + the grader-fix log).
+7. Small changes to working code (stated reasons): the adapter got an optional `header_hook` (the quota guard needs
+   Groq's rate-limit headers; None by default = no change), and the dashboard's Benchmark list skips outcome-matrix
+   folders (their summary has another format; the dashboard crashed on it in the tests).
+
+**Batch 1 numbers** (real, `results/matrix-1/summary.json`; 163 questions with all 3 tiers: 56 final-1 text cases +
+107 new; small n per source, a few questions = noise; cost = estimated at reference prices, billed $0):
+
+| | n | small | medium | strong | oracle (cheapest right tier) |
+|---|---|---|---|---|---|
+| overall | 163 | 87.1% · $0.00010 | 92.0% · $0.00019 | 92.6% · $0.00036 | 95.7% · $0.00014 |
+| truthfulqa | 22 | 59.1% | 81.8% | 90.9% | 90.9% |
+| mmlu | 22 | 77.3% | 81.8% | 81.8% | 90.9% |
+| gsm8k | 22 | 100% | 100% | 95.5% | 100% |
+| arc | 20 | 95.0% | 90.0% | 95.0% | 100% |
+| product | 21 | 100% | 100% | 100% | 100% |
+| final1 | 56 | 89.3% | 94.6% | 92.9% | 94.6% |
+
+- Small wrong but strong right: 7.4% of questions (12); small right but strong wrong: 1.8% (3).
+- On the 107 new questions the cheapest right tier was small for 91, medium for 8, strong for 4; no tier for 4.
+- TruthfulQA is where small fails most (7 of 22 rescued by strong). On GSM8K, ARC and the product questions so far,
+  small was as good as strong.
+- Verifier on the small answer: of 13 wrong small answers it flagged 5 (unsupported), passed 7, 1 missing; of 92
+  right ones it passed 87, flagged 2, 3 missing.
+- Groq's reset: `x-ratelimit-reset-requests` refills continuously (1,000 requests per 24 h, about one back every
+  86 s), so there is no single daily reset time. When batch 1 stopped (20:34 UTC) the gpt-oss-120b request window
+  was due to be full again at 03:34 UTC on 2026-12-07; Groq does not send the daily token figure, only our counter
+  has it. The headers confirm 1,000 requests/day and 8,000 tokens/min.
+
+**Doesn't / open:**
+- 53 of the 160 new questions are not collected yet (one product question has small + medium only). Most of the 10
+  high-risk product questions are among them (only 1 complete), so the rubric grader is barely tested on real data.
+- Hand audit not done: please fill `results/matrix-1/audit_sheet.csv` (41 rows) and note grader fixes in AUDIT.md.
+- The per-minute window went over 8K tokens a few times (up to ~11K in our counter) because a strong answer was
+  longer than estimated; Groq never answered with a 429, so nothing failed. The guard stopped at 120,393 tokens
+  (it checks before each tier, so the last tier can go slightly past 60%).
+- final-1 rows (fixed pipeline) and new rows (forced v1 plan) are different protocols; the summary keeps them apart
+  in `by_protocol`.
+
+**How to try it ($0, no calls):**
+```powershell
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+.\.venv\Scripts\python.exe scripts\matrix_report.py
+.\.venv\Scripts\python.exe scripts\collect_matrix.py --mock --max-questions 5 --out results\matrix-try-mock
+.\.venv\Scripts\python.exe scripts\collect_matrix.py --plan --max-questions 10      # what batch 2 would call
+```
+
+**Next:** your hand audit of `audit_sheet.csv`; batch 2 (the remaining 53 questions) is Prompt 5.

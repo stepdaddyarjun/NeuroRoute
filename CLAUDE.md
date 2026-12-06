@@ -17,6 +17,9 @@ important decisions in simple words.
 2. Mock: `NEUROROUTE_MOCK=true` → MockAdapter, outputs start with `[MOCK]`, `mock=true` on every trace and benchmark row. A missing key with mock off is a hard error that names the env var. Never fall back to mock silently. Never fabricate an answer after a failed call.
 3. Cost: `config/pricing.yaml` (source URL + checked date, `TODO-VERIFY` placeholders). Wording: "estimated cost at reference prices". Free tier = $0.
 4. Estimator: rule-based, no LLM, score 0–1 + category + reasons. Length is only a weak feature.
+   - final amendment (approved by the user, 2026-12-07): we add a learned routing layer trained on the outcome
+     matrix (`data/matrix/`, `results/matrix-*/`). The rule-based estimator stays: it supplies features, the
+     cold-start prior and the safety guardrails. Routing policy "v1" (the rules) stays available and unchanged.
 5. Planner: deterministic, strict Pydantic v2 (`extra="forbid"`), registry enum node types (retrieve, calculator, vision, llm_small, llm_medium, llm_strong, verify, + `transcribe`: Session 2, only as the first node n0 and only for audio requests), condition enum, reject unknown types, cycles and missing deps. Dry run available.
 6. LangGraph only for the outer loop (pinned version). A plain Python DAG executor runs inside. Max 1 escalation.
 7. Retrieval: rank-bm25 over `data/docs/`, no ChromaDB, no embedding downloads.
