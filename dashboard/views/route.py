@@ -328,7 +328,8 @@ def _answer_section(res: dict, can_retry: bool = False) -> None:
             pills.append('<span class="nr-pill warn">MOCK OUTPUT</span>')
         head = '<div class="nr-anshead">' + "".join(pills) + "</div>"
         for line in av.get("notes") or []:
-            head += f'<div class="nr-caption">{ui.esc(line)}</div>'
+            cls = "nr-notice" if line.startswith("Backup used") else "nr-caption"
+            head += f'<div class="{cls}">{ui.esc(line)}</div>'
         if av["warning"]:
             head += f'<div class="nr-warn">▲ {ui.esc(av["warning"])}</div>'
         st.html(head)
@@ -486,9 +487,12 @@ def _compare_section(res: dict, client: Any) -> None:
             with col, st.container(key=f"nr_cmp_ans_{k}"):
                 pills = f'<span class="nr-pill">{label}</span>'
                 fv = vm.failure_view(r)
+                backup = None if fv else vm.backup_notice(r)
                 if not fv:
-                    pills += ui.tag_pills(vm.answer_tags(r))
-                st.html(f'<div class="nr-anshead">{pills}</div>')
+                    pills += ui.tag_pills([t for t in vm.answer_tags(r)
+                                           if not (backup and t["type"] == "fallback_used")])
+                st.html(f'<div class="nr-anshead">{pills}</div>'
+                        + (f'<div class="nr-notice">{ui.esc(backup)}</div>' if backup else ""))
                 if fv:      # never a bare "No answer.": say WHICH side failed and why, with its own Try again
                     st.html(f'<div class="nr-label">{"NeuroRoute" if k == "us" else "The fixed pipeline"} did '
                             'not answer</div>')

@@ -560,3 +560,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
 .nr-status .bad { color: var(--c-fail); }
 .nr-fail.compact .ft { font-size: 26px; }
 .nr-fail.compact .fx, .nr-fail.compact .fy { font-size: 17px; }
+
+/* backup provider used (e.g. Gemini answered because Groq was busy): clearly visible, not alarming */
+.nr-notice { margin-top: 8px; padding: 6px 10px; border-left: 3px solid #c8a24a;
+  background: rgba(200, 162, 74, 0.12); color: var(--ink); font-family: var(--serif-body); font-size: 16px; }

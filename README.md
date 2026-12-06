@@ -237,7 +237,9 @@ answer after a failed call and never switches to mock on its own.
   from general knowledge*.
 - **Busy free tier**: requests to one provider queue instead of colliding; if the wait would be over 20 s you get
   "busy, try again in N seconds" straight away. A role can name a backup (`*_FALLBACK_PROVIDER` /
-  `*_FALLBACK_MODEL` in `.env`): it is used only when the main provider is busy or down.
+  `*_FALLBACK_MODEL` in `.env`): it is used only when the main provider is busy or down, and the answer then
+  carries a highlighted line, e.g. "Backup used: Groq was busy, so Gemini (gemini-3-flash-preview) answered
+  instead."
 - **Same question twice**: answered instantly from an in-memory cache (1 hour). It costs $0 and 0 calls; the
   original run's numbers are shown, labelled as the original. **Run fresh** asks the models again.
 - **The top of the Route page** shows whether the API is reachable, REAL or MOCK mode, and each provider as OK,

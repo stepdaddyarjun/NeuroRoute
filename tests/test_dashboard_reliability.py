@@ -264,3 +264,26 @@ def test_benchmark_view_with_no_results_says_so(tmp_path):
     assert not at.exception
     page = _html(at)
     assert "No benchmark results found" in page and "in results/." in page
+
+
+def test_backup_notice_says_gemini_was_used_and_why(settings, tracer):
+    def factory(role, s):
+        primary = Fake(role, "groq", s.model_for(role), [err("rate_limited")])
+        return FallbackAdapter(primary, lambda: Fake(role, "gemini", "gemini-3-flash-preview",
+                                                     [ok("The capital of Australia is Canberra.")]))
+    res = vm.normalize(api(settings, tracer, factory).post("/route", json={"text": CAPITAL}).json())
+    msg = "Backup used: Groq was busy, so Gemini (gemini-3-flash-preview) answered instead."
+    assert vm.backup_notice(res) == msg
+    av = vm.answer_view(res)
+    assert av["notes"][0] == msg and "fallback_used" not in [t["type"] for t in av["tags"]]
+    plain = vm.normalize(api(settings, tracer).post("/route", json={"text": CAPITAL}).json())
+    assert vm.backup_notice(plain) is None
+
+
+def test_backup_notice_counts_steps_and_reasons():
+    res = {"node_results": [
+        {"status": "executed", "model": "x", "fallback_from": "groq:a", "fallback_to": "gemini:g",
+         "fallback_reason": "quota_exhausted"},
+        {"status": "executed", "model": "y"}]}
+    assert vm.backup_notice(res) == ("Backup used: Groq was out of free quota, so Gemini (g) answered for 1 of 2 "
+                                     "steps instead.")

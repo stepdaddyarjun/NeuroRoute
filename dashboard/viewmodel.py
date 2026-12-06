@@ -392,6 +392,21 @@ def fallback_tag(res: dict[str, Any]) -> str:
             f"{_provider(res.get('fallback_from'))} was {FALLBACK_WHY.get(res.get('fallback_reason') or '', 'unavailable')}")
 
 
+def backup_notice(result: dict[str, Any]) -> str | None:
+    """One clear sentence whenever a backup provider (e.g. Gemini) did some of the work, saying why.
+    'Groq was busy, so the backup AI service Gemini (gemini-3-flash-preview) was used instead.'"""
+    nodes = [r for r in result.get("node_results") or [] if r.get("fallback_to") and r.get("status") == "executed"]
+    if not nodes:
+        return None
+    first = nodes[0]
+    frm, to = _provider(first.get("fallback_from")), _provider(first.get("fallback_to"))
+    model = (first.get("fallback_to") or "").split(":", 1)[-1]
+    why = FALLBACK_WHY.get(first.get("fallback_reason") or "", "unavailable")
+    calls = [r for r in result.get("node_results") or [] if r.get("status") == "executed" and r.get("model")]
+    part = "" if len(nodes) >= len(calls) else f" for {len(nodes)} of {len(calls)} steps"
+    return f"Backup used: {frm} was {why}, so {to} ({model}) answered{part} instead."
+
+
 def cache_age(result: dict[str, Any]) -> str:
     c = result.get("cache") or {}
     if c.get("age_text"):
@@ -1032,6 +1047,10 @@ def answer_view(result: dict[str, Any]) -> dict[str, Any]:
     tags = answer_tags(result)
     notes = [t for t in tags if t["type"] in ("truncated", "escalation_failed", "budget_exhausted")]
     lines = [TRUNCATED_TEXT if t["type"] == "truncated" else t["text"] for t in notes]
+    backup = backup_notice(result)
+    if backup:      # a full sentence instead of a small tag: the judge should notice another AI answered
+        lines.insert(0, backup)
+        notes += [t for t in tags if t["type"] == "fallback_used"]
     return {"text": text, "tools": tools, "warning": warn, "mock": bool(result.get("mock")), "failure": None,
             "retried": retried_lower(result, final_pid), "tags": [t for t in tags if t not in notes],
             "notes": lines, "cached": bool(result.get("cached"))}
