@@ -2071,9 +2071,13 @@ def status_strip(health: dict[str, Any] | None, recent_error: dict[str, Any] | N
         used = demo["used_today"] or 0
         items.append({"label": "DEMO QUESTIONS TODAY", "value": f"{used} / {demo['per_day']}",
                       "tone": "warn" if used >= demo["per_day"] else "ok"})
+    # Groq counts each model's daily requests separately: one count per model ("gpt-oss-20b 998 · gpt-oss-120b 995")
     left = (providers.get("groq") or {}).get("requests_left")
-    if not mock and isinstance(left, int):
-        items.append({"label": "GROQ REQUESTS LEFT TODAY", "value": f"{left:,}", "tone": "warn" if left < 50 else "ok"})
+    counts = {m: n for m, n in left.items() if isinstance(n, int)} if isinstance(left, dict) else {}
+    if not mock and counts:
+        value = " · ".join(f"{short_model(m)} {n:,}" for m, n in sorted(counts.items()))
+        items.append({"label": "GROQ REQUESTS LEFT TODAY", "value": value,
+                      "tone": "warn" if min(counts.values()) < 50 else "ok"})
     return items
 
 

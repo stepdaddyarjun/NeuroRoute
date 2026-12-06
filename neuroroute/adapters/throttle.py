@@ -36,8 +36,8 @@ class Throttle:
         self._next_allowed = 0.0
         self._blocked_until = 0.0
         self.last_rate_limited: float | None = None    # clock() of the last 429 seen on this provider
-        self.requests_left: int | None = None          # Session 3: x-ratelimit-remaining-requests, if sent
-        self.requests_left_at: float | None = None
+        # Session 3: x-ratelimit-remaining-requests, PER MODEL (Groq counts each model's daily requests separately)
+        self.requests_left: dict[str, int] = {}
         self._lock = threading.Lock()
 
     def wait(self, max_wait_s: float | None = None) -> float:
@@ -62,11 +62,10 @@ class Throttle:
             self.last_rate_limited = now
             self._blocked_until = max(self._blocked_until, now + max(0.0, seconds))
 
-    def note_requests_left(self, left: int) -> None:
-        """Session 3: the provider's own count of requests left (Groq: per day), from its response headers."""
+    def note_requests_left(self, model: str, left: int) -> None:
+        """Session 3: the provider's own count of requests left for THIS model (Groq: per day), from its headers."""
         with self._lock:
-            self.requests_left = left
-            self.requests_left_at = self._clock()
+            self.requests_left[model] = left
 
     def mark_rate_limited(self) -> None:
         with self._lock:
@@ -79,6 +78,6 @@ class Throttle:
             ago = None if self.last_rate_limited is None else round(now - self.last_rate_limited, 1)
             blocked = max(0.0, self._blocked_until - now)
             queue = max(0.0, self._next_allowed - now)
-            left = self.requests_left
+            left = dict(self.requests_left)
         return {"rate_limited_s_ago": ago, "blocked_for_s": round(blocked, 1), "queue_s": round(queue, 1),
                 "requests_left": left}

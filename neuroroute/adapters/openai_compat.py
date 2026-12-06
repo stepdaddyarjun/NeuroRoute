@@ -19,7 +19,8 @@
   with the SAME timeout, 429/5xx retries + Retry-After, shared per-provider throttle (so it queues with Groq chat
   calls) and redaction. The audio bytes are sent and then forgotten: never logged, never returned.
 - Session 3: when the provider sends x-ratelimit-remaining-requests (Groq: requests left today), it is recorded on
-  the provider's throttle for the dashboard's status strip. Only that number is kept; no other header.
+  the provider's throttle for the dashboard's status strip, per model (Groq counts each model separately). Only that
+  number is kept; no other header.
 """
 from __future__ import annotations
 
@@ -272,7 +273,7 @@ class OpenAICompatAdapter:
     def _note_headers(self, headers: Any) -> None:
         left = remaining_requests(headers)
         if left is not None:
-            self.throttle.note_requests_left(left)
+            self.throttle.note_requests_left(self.model, left)
 
     def _chat_call(self, kwargs: dict[str, Any]) -> Callable[[], Any]:
         """The SDK call. With the real SDK the raw response is read so the rate-limit header can be recorded;

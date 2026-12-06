@@ -1189,4 +1189,6 @@ Tests changed on purpose: the new busy / quota wording, "busy 12 s ago" in the s
 - Groq sent x-ratelimit-remaining-requests: 995 recorded.
 - NOT seen live: the backup model (Groq was never busy), a rate_limited / quota card, the demo limits.
 - Found: Groq's remaining-requests count is PER MODEL, but it is stored per provider, so "Groq requests left
-  today" shows the count of whichever Groq model was called last. Not fixed (open).
+  today" shows the count of whichever Groq model was called last. FIXED after the check: the count is kept per model
+  and the strip shows e.g. "gpt-oss-120b 995 · gpt-oss-20b 997" (amber when any is under 50). Regression test
+  `test_groq_requests_left_is_kept_per_model`; `pytest -q` -> 940 passed. Not re-checked with real calls.

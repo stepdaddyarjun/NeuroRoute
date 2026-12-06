@@ -542,11 +542,11 @@ def test_benchmark_view_stays_open_with_an_access_code(monkeypatch):
 
 def test_status_strip_public_count_and_groq_requests_left():
     health = {"mock": False, "roles": {"small": {"provider": "groq"}},
-              "providers": {"groq": {"key_set": True, "rate_limited_s_ago": None, "requests_left": 13987}},
+              "providers": {"groq": {"key_set": True, "rate_limited_s_ago": None, "requests_left": {"openai/gpt-oss-120b": 13987}}},
               "public_demo": {"enabled": True, "used_today": 42, "per_day": 300}}
     items = {i["label"]: i["value"] for i in vm.status_strip(health)}
     assert items["MODE"] == "REAL" and items["GROQ"] == "OK"
-    assert items["DEMO QUESTIONS TODAY"] == "42 / 300" and items["GROQ REQUESTS LEFT TODAY"] == "13,987"
+    assert items["DEMO QUESTIONS TODAY"] == "42 / 300" and items["GROQ REQUESTS LEFT TODAY"] == "gpt-oss-120b 13,987"
     health["public_demo"]["enabled"] = False
     assert "DEMO QUESTIONS TODAY" not in {i["label"] for i in vm.status_strip(health)}
     mock = vm.status_strip({**health, "mock": True})
@@ -564,12 +564,35 @@ def test_groq_remaining_requests_header_is_recorded():
                             api_key=FAKE_KEY, settings=AdapterSettings(), throttle=throttle, client=client)
     assert a.complete(build_messages("x")).text == "Canberra."
     status = throttle.status()
-    assert status["requests_left"] == 13987 and "secret" not in json.dumps(status)
+    assert status["requests_left"] == {"m": 13987} and "secret" not in json.dumps(status)
     err429 = HTTPError(429, BUSY_MSG)
     err429.response = SimpleNamespace(headers={"x-ratelimit-remaining-requests": "0"})
     client.chat.completions.with_raw_response.create = lambda **k: (_ for _ in ()).throw(err429)
     a.complete(build_messages("x"))
-    assert throttle.status()["requests_left"] == 0
+    assert throttle.status()["requests_left"] == {"m": 0}
+
+
+def test_groq_requests_left_is_kept_per_model():
+    """Real check 2026-12-06: Groq counts each model's daily requests separately; one shared number showed the count
+    of whichever model was called last."""
+    throttle = Throttle(6000, sleep=lambda s: None)
+
+    def adapter(model, left):
+        raw = SimpleNamespace(headers={"x-ratelimit-remaining-requests": str(left)}, parse=lambda: resp("ok"))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+            with_raw_response=SimpleNamespace(create=lambda **k: raw))))
+        return OpenAICompatAdapter(role=ModelRole.small, provider="groq", model=model, base_url="http://unused",
+                                   api_key=FAKE_KEY, settings=AdapterSettings(), throttle=throttle, client=client)
+    adapter("openai/gpt-oss-20b", 998).complete(build_messages("x"))
+    adapter("openai/gpt-oss-120b", 995).complete(build_messages("x"))
+    adapter("openai/gpt-oss-20b", 997).complete(build_messages("x"))       # the newest count for that model wins
+    assert throttle.status()["requests_left"] == {"openai/gpt-oss-20b": 997, "openai/gpt-oss-120b": 995}
+    health = {"mock": False, "roles": {"small": {"provider": "groq"}},
+              "providers": {"groq": {"key_set": True, **throttle.status()}}}
+    item = next(i for i in vm.status_strip(health) if i["label"] == "GROQ REQUESTS LEFT TODAY")
+    assert item == {"label": "GROQ REQUESTS LEFT TODAY", "value": "gpt-oss-120b 995 · gpt-oss-20b 997", "tone": "ok"}
+    low = {**health, "providers": {"groq": {"key_set": True, "requests_left": {"a/x": 900, "a/y": 12}}}}
+    assert next(i for i in vm.status_strip(low) if i["label"].startswith("GROQ REQ"))["tone"] == "warn"
 
 
 def test_health_public_demo_count(settings, tracer):

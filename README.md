@@ -245,7 +245,7 @@ answer after a failed call and never switches to mock on its own.
 - **Same question twice**: answered instantly from an in-memory cache (1 hour). It costs $0 and 0 calls; the
   original run's numbers are shown, labelled as the original. **Run fresh** asks the models again.
 - **The top of the Route page** shows whether the API is reachable, REAL or MOCK mode, each provider as OK,
-  "busy N s ago" or not configured, and (when Groq sends it) "Groq requests left today".
+  "busy N s ago" or not configured, and (when Groq sends it) "Groq requests left today", one count per model (Groq counts each model separately).
 - **"The free AI service is busy. Try again in 23 s."**: Groq's per-minute limit, and no backup was set up (or the
   budget could not pay for it). The Try again button counts down and switches on at 0.
 - **"Today's free usage limit has been reached."**: Groq's daily limit. The Benchmark and Traces pages still work;
