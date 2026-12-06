@@ -9,27 +9,53 @@
   GET  /memory/stats            routing memory (P10): records, per task type, skip-aheads / step-downs applied
   POST /memory/reset?confirm=true   delete every routing-memory record of this mode (mock or real)
 
+Reliability session:
+- Every error response carries the old "error" + "detail" AND a plain card: type, title, explanation,
+  what_to_try, retry_after_s (core/errors.py). Never a raw stack trace; everything is key-redacted.
+- Empty input -> 400 input_empty; text over the limit -> 400 input_too_long (with the limit); a bad image or an
+  image without a vision model -> 400 image_invalid. No model is called for any of these.
+- /route and /baseline use an in-memory answer cache (api/cache.py): a repeated question is answered instantly
+  (cached=true, 0 calls, $0) with the ORIGINAL run's metrics under original_metrics. "no_cache": true skips it.
+
 Start (PowerShell, repo root):
   .\\.venv\\Scripts\\python.exe -m uvicorn neuroroute.api.main:app --port 8000
 """
 from __future__ import annotations
 
 import json
+import logging
+import time
+import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from neuroroute.adapters.factory import provider_status
 from neuroroute.analysis.analyzer import InputError
+from neuroroute.api.cache import AnswerCache, cache_key, cacheable, cached_trace
 from neuroroute.core.config import ConfigError, Settings, load_settings
-from neuroroute.core.redact import install_log_redaction, redact_obj
+from neuroroute.core.errors import ErrorType, NoteType, age_text, error_info, note
+from neuroroute.core.redact import install_log_redaction, redact, redact_obj
 from neuroroute.core.schemas import CONFIDENCE_LABEL, Mode, ModelRole, RouteRequest, Trace
 from neuroroute.execution.graph import NeuroRouter
 from neuroroute.observability.tracing import TraceLogger
 from neuroroute.planning.planner import dry_run
 
 COST_NOTE = "estimated cost at reference prices (config/pricing.yaml); free-tier calls are billed $0"
+log = logging.getLogger(__name__)
+
+
+def error_payload(legacy: str, kind: ErrorType | str, detail: str, **kw: Any) -> dict[str, Any]:
+    """The old {"error", "detail"} keys (kept for existing clients) + the plain-English card."""
+    info = error_info(kind, detail, **kw)
+    return {"error": legacy, "detail": redact(detail), **info.model_dump(exclude={"detail"})}
+
+
+def config_error_type(message: str) -> ErrorType:
+    return ErrorType.missing_key if "Missing " in message and "_API_KEY" in message else ErrorType.config_error
 
 
 def _json(payload: Any, status_code: int = 200) -> JSONResponse:
@@ -76,39 +102,109 @@ def route_response(trace: Trace) -> dict[str, Any]:
         "escalation_count": t["escalation_count"],
         "escalations": t["escalations"],
         "budget": budget,
+        # reliability session
+        "error_info": t.get("error_info"),
+        "notes": t.get("notes", []),
+        "cached": t.get("cached", False),
+        "cache": None,
+        "original_metrics": None,
     }
 
 
+def zero_metrics(latency_ms: float) -> dict[str, Any]:
+    """What a cache hit cost: no model ran."""
+    return {"total_latency_ms": round(latency_ms, 1), "input_tokens": 0, "output_tokens": 0, "model_calls": 0,
+            "models_invoked": [], "roles_invoked": [], "reasoning_tokens": None, "estimated_cost_usd": 0.0,
+            "billed_cost_usd": 0.0, "cost_note": COST_NOTE + "; answered from the cache: no model call"}
+
+
 def create_app(settings: Settings | None = None, *, router: NeuroRouter | None = None,
-               trace_logger: TraceLogger | None = None) -> FastAPI:
+               trace_logger: TraceLogger | None = None, cache: AnswerCache | None = None,
+               use_cache: bool = True) -> FastAPI:
     install_log_redaction()
     settings = settings or load_settings()
     tracer = trace_logger or TraceLogger()
     router = router or NeuroRouter(settings, trace_logger=tracer)
+    answer_cache = (cache or AnswerCache()) if use_cache else None
     app = FastAPI(title="NeuroRoute", version="0.4.0",
                   description="Adaptive inference router: per-request model/tool graphs with budgets and traces.")
+    app.state.cache = answer_cache
+    max_chars = settings.app.analyzer.max_text_chars
 
     @app.exception_handler(RequestValidationError)
     async def _invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
         # FastAPI's default 422 echoes the request body back unredacted (P7 bug). Return the field + message only.
-        errors = [{"loc": [str(x) for x in e.get("loc", ())], "msg": str(e.get("msg", ""))} for e in exc.errors()]
+        raw = exc.errors()
+        errors = [{"loc": [str(x) for x in e.get("loc", ())], "msg": str(e.get("msg", ""))} for e in raw]
         detail = "; ".join(f"{'.'.join(e['loc'])}: {e['msg']}" for e in errors)
-        return _json({"error": "bad_request", "detail": detail, "errors": errors}, 422)
+        # Empty input / too long: a clear 400 with the limit (no model is called).
+        if raw and all(e.get("type") == "string_too_long" and tuple(e.get("loc", ()))[-1:] == ("text",) for e in raw):
+            length = len(raw[0].get("input") or "") or None
+            return _json({**error_payload("bad_input", ErrorType.input_too_long, detail, limit=max_chars,
+                                          length=length), "errors": errors}, 400)
+        if raw and all("request needs text, an image, or both" in str(e.get("msg", "")) for e in raw):
+            return _json({**error_payload("bad_input", ErrorType.input_empty, detail), "errors": errors}, 400)
+        return _json({**error_payload("bad_request", ErrorType.bad_request, detail), "errors": errors}, 422)
 
     @app.exception_handler(InputError)
     async def _bad_input(_: Request, exc: InputError) -> JSONResponse:
-        return _json({"error": "bad_input", "detail": str(exc)}, 400)
+        reason = str(exc)
+        return _json(error_payload("bad_input", exc.kind, reason, limit=exc.limit or max_chars, length=exc.length,
+                                   reason=(reason[:1].upper() + reason[1:]).rstrip(".") + ".",
+                                   limit_mb=round(settings.app.analyzer.max_image_bytes / 1_000_000, 1)), 400)
 
     @app.exception_handler(ConfigError)
     async def _config(_: Request, exc: ConfigError) -> JSONResponse:
-        return _json({"error": "configuration", "detail": str(exc)}, 503)
+        return _json(error_payload("configuration", config_error_type(str(exc)), str(exc)), 503)
 
     @app.exception_handler(ValueError)
     async def _value(_: Request, exc: ValueError) -> JSONResponse:
-        return _json({"error": "bad_request", "detail": str(exc)}, 400)
+        return _json(error_payload("bad_request", ErrorType.bad_request, str(exc)), 400)
+
+    @app.exception_handler(Exception)
+    async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
+        # Never a raw stack trace to the client: a plain card + the redacted one-line error.
+        log.exception("unexpected error")
+        return _json(error_payload("internal", ErrorType.unknown, f"{type(exc).__name__}: {exc}"[:500]), 500)
+
+    def answer(req: RouteRequest, mode: Mode, run) -> JSONResponse:
+        """Run (or serve from the cache) one /route or /baseline request."""
+        started = time.perf_counter()
+        key = None
+        if answer_cache is not None:
+            use_memory = mode == Mode.adaptive and router.memory_for(req) is not None
+            key = cache_key(req, mode.value, settings, use_memory=use_memory)
+            hit = None if req.no_cache else answer_cache.get(key)
+            if hit is not None:
+                original, age = hit
+                trace = cached_trace(original, age, req.request_id or f"req_{uuid.uuid4().hex[:10]}",
+                                     datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                                     (time.perf_counter() - started) * 1000)
+                trace.notes = [note(NoteType.cached, f"from {original.request_id}", age=age_text(age)),
+                               *[n for n in original.notes if n.type != NoteType.cached.value]]
+                try:
+                    tracer.write(trace)
+                except OSError as exc:
+                    log.warning("trace log: could not write cached trace %s: %s", trace.request_id, exc)
+                    trace.notes.append(note(NoteType.trace_write_failed, f"{type(exc).__name__}: {exc}"))
+                body = route_response(original)   # the original plan / nodes, for display (labelled as original)
+                body.update({
+                    "request_id": trace.request_id, "trace_id": trace.request_id, "cached": True,
+                    "cache": {"original_request_id": original.request_id, "original_timestamp": original.timestamp,
+                              "age_s": round(age, 1), "age_text": age_text(age)},
+                    "original_metrics": body["metrics"],
+                    "metrics": zero_metrics((time.perf_counter() - started) * 1000),
+                    "notes": [n.model_dump() for n in trace.notes],
+                })
+                return _json(body)
+        trace = run()
+        if key is not None and cacheable(trace, settings):
+            answer_cache.put(key, trace)
+        return _json(route_response(trace))
 
     @app.get("/health")
     def health() -> JSONResponse:
+        busy = provider_status()      # per provider: last 429 (seconds ago), blocked for, queue - never a key
         roles = {}
         for role in ModelRole:
             rc = settings.roles[role]
@@ -121,7 +217,15 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
             "mode": "mock" if settings.mock else "real",
             "mock": settings.mock,
             "roles": roles,
-            "providers": {name: {"key_set": pc.api_key is not None} for name, pc in settings.providers.items()},
+            "providers": {name: {"key_set": pc.api_key is not None, **busy.get(name, {})}
+                          for name, pc in settings.providers.items()},
+            "fallback_enabled": settings.fallback_enabled,
+            "fallbacks": {r.value: {"provider": settings.roles[r].fallback_provider,
+                                    "model": settings.roles[r].fallback_model,
+                                    "problems": settings.fallback_problems(r)}
+                          for r in ModelRole if settings.roles[r].fallback_provider or settings.roles[r].fallback_model},
+            "cache": {"enabled": answer_cache is not None, "entries": len(answer_cache) if answer_cache else 0,
+                      "ttl_s": answer_cache.ttl_s if answer_cache else None},
             "escalation_enabled": settings.app.escalation.enabled,
             "memory_enabled": settings.app.memory.enabled,
             "retrieval": {"documents": router.retriever.doc_count, "chunks": len(router.retriever.chunks),
@@ -143,14 +247,14 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
 
     @app.post("/route")
     def route(req: RouteRequest) -> JSONResponse:
-        return _json(route_response(router.route(req)))
+        return answer(req, Mode.adaptive, lambda: router.route(req))
 
     @app.post("/baseline")
     def baseline(req: RouteRequest, mode: Mode = Query(Mode.baseline_strong)) -> JSONResponse:
         if mode in (Mode.adaptive, Mode.adaptive_memory):
             return _json({"error": "bad_request",
                           "detail": "mode must be baseline_strong, baseline_medium or baseline_small"}, 400)
-        return _json(route_response(router.baseline(req, mode)))
+        return answer(req, mode, lambda: router.baseline(req, mode))
 
     @app.get("/traces")
     def traces(limit: int = Query(20, ge=1, le=200)) -> JSONResponse:

@@ -87,7 +87,7 @@ dashboard show a role as e.g. `gpt-oss-120b · high`; prices are looked up by mo
 |---|---|---|---|
 | `SMALL_LLM` | `openai/gpt-oss-20b` · effort `low` | $0.17 / $0.36 | trivial / simple questions |
 | `MEDIUM_LLM` | `openai/gpt-oss-120b` · effort `low` | $0.33 / $0.71 | moderate questions, first escalation step |
-| `STRONG_LLM` | `openai/gpt-oss-120b` · effort `high` | $0.33 / $0.71 (more reasoning tokens per answer) | complex and high-risk questions |
+| `STRONG_LLM` | `openai/gpt-oss-120b` · effort `medium` | $0.33 / $0.71 (more reasoning tokens per answer) | complex and high-risk questions |
 | `VISION_LLM` | `qwen/qwen3.8-27b` · effort `none` | $0.80 / $4.00 | images (the only role that ever receives an image) |
 | `VERIFIER_LLM` | `qwen/qwen3.8-27b` · effort `none` | $0.80 / $4.00 | independent check of high-risk answers (different family from STRONG) |
 
@@ -95,8 +95,10 @@ Prices: <https://console.groq.com/docs/models>, checked 2026-12-04. Efforts: gpt
 Qwen 3.8 `none|default|low|medium|high` (<https://console.groq.com/docs/reasoning>). gpt-oss calls also send
 `include_reasoning=false`, so reasoning text never ends up in the answer (Qwen's `<think>` blocks are stripped).
 Reasoning tokens are recorded when the provider reports them (`usage.completion_tokens_details.reasoning_tokens`);
-they are part of the billed output tokens. STRONG gets `max_tokens` 4096 so a high-effort answer isn't cut off;
-a cut-off answer is still flagged `truncated`.
+they are part of the billed output tokens. STRONG gets `max_tokens` 4096 so a long answer isn't cut off;
+a cut-off answer is still flagged `truncated`. The STRONG default effort changed from `high` to `medium` after P12:
+at `high`, short vague questions sometimes used all 4096 tokens on hidden reasoning and returned an empty answer
+(the adapter then retries once at the next lower effort). The final-1 benchmark below was run at `high`.
 
 ---
 
@@ -218,6 +220,29 @@ Reprice a recorded run after a price change (no model calls; writes a new direct
 - **`Missing GROQ_API_KEY ...` (HTTP 503)**: real mode without a key. Add the key to `.env` or set
   `NEUROROUTE_MOCK=true`, then restart the API.
 - **`HTTP 429` / rate limit**: the free tier's per-minute or per-day limit. Wait a minute, or move a role to Gemini.
+
+### When something goes wrong
+
+NeuroRoute either answers or says, in plain words, what went wrong and what to do next. It never invents an
+answer after a failed call and never switches to mock on its own.
+
+- **Every failure has a card**: a short title ("The free AI service is busy right now."), one sentence of
+  explanation, "What you can do", a **Try again** button (it counts down when the provider said how long to wait),
+  and the raw error in a closed **Technical details** box. Keys are never shown.
+- **Kinds of failure**: model ran out of space while thinking, service busy, daily free limit reached, took too
+  long, service not responding, model not set up (missing or rejected key), model retired, blocked by the safety
+  filter, unusable reply, cost or time limit reached, empty / too-long question, unusable image, server unreachable.
+- **Answers that worked but are worth a remark** get a small tag: *Retried with less thinking*, *Answered by backup
+  model*, *Instant: cached from N min ago*, *Answer was cut off*, *Not verified*, *No matching documents, answered
+  from general knowledge*.
+- **Busy free tier**: requests to one provider queue instead of colliding; if the wait would be over 20 s you get
+  "busy, try again in N seconds" straight away. A role can name a backup (`*_FALLBACK_PROVIDER` /
+  `*_FALLBACK_MODEL` in `.env`): it is used only when the main provider is busy or down.
+- **Same question twice**: answered instantly from an in-memory cache (1 hour). It costs $0 and 0 calls; the
+  original run's numbers are shown, labelled as the original. **Run fresh** asks the models again.
+- **The top of the Route page** shows whether the API is reachable, REAL or MOCK mode, and each provider as OK,
+  busy or not configured.
+- **Benchmarks are never affected**: they always run with the cache and the backup models switched off.
 
 Other tools: `scripts\plan_demo.py` (plans for 8 sample requests, no model call),
 `scripts\make_test_images.py` (regenerates `data/images/`).

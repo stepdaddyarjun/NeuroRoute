@@ -226,7 +226,11 @@ def _case_detail(case: dict[str, Any], client: Any, models: dict) -> None:
         try:
             rec = client.trace(rid)
         except ApiError as exc:
-            ui.hint(f"Could not load trace {rid}: {exc.message}")
+            if exc.status == 404:
+                ui.hint(f"The recorded pathway for {rid} is not in this machine's trace log (data/traces/), so it "
+                        "can't be shown. The row's numbers above come from the results file.")
+            else:
+                ui.failure_card(vm.api_error_view(exc.as_dict()) or vm.error_view("unknown"), compact=True)
             return
         res = vm.normalize(rec)
         ui.section(5, f"Pathway · {mode}", vm.pathway_headline(res))
@@ -241,7 +245,10 @@ def render(ctx: dict[str, Any]) -> None:
     ss = _ss()
     runs = list_runs()
     if not runs:
-        ui.section(1, "Benchmark", {"lead": "", "emph": "No benchmark results", "tail": " yet."}, first=True)
+        ui.section(1, "Benchmark", {"lead": "", "emph": "No benchmark results found", "tail": " in results/."},
+                   first=True)
+        st.html('<p class="nr-body">Each run lives in results/&lt;run&gt;/ with run.json and summary.json. None were '
+                'found, so there is nothing to chart yet. Create one with:</p>')
         ui.mono_block(r".\.venv\Scripts\python.exe scripts\run_benchmark.py --help")
         return
     by_id = {r["run_id"]: r for r in runs}
@@ -281,6 +288,11 @@ def render(ctx: dict[str, Any]) -> None:
             + "</p>")
     ui.metric_strip(vm.bench_metrics(summary), cls="six")
 
+    if not data["rows"]:      # summary exists but the per-case rows are gone: say so, never blank charts
+        ui.hint(f"No per-case results found in results/{ss.bench_run}/raw/results.jsonl, so the latency chart, the "
+                "escalation chart and the case table can't be drawn. The summary numbers above come from "
+                "summary.json.")
+
     # 02 charts
     theme = ui.current_theme()
     lc = summary.get("learning_curve")
@@ -291,16 +303,24 @@ def render(ctx: dict[str, Any]) -> None:
     c1, c2 = st.columns(2, gap="large")
     with c1:
         _chart_card(vm.acc_cost_headline(summary), charts.accuracy_vs_cost(vm.acc_cost_points(summary), theme), "acc")
+    no_rows = (f"No per-case results found in results/{ss.bench_run}/raw/results.jsonl." if not data["rows"]
+               else "No cases in this split, so there is nothing to chart here.")
     with c2:
-        _chart_card(vm.latency_headline(summary), charts.latency_distribution(vm.latency_points(rows), theme), "lat")
+        if rows:
+            _chart_card(vm.latency_headline(summary), charts.latency_distribution(vm.latency_points(rows), theme), "lat")
+        else:
+            ui.hint(no_rows)
     c3, c4 = st.columns(2, gap="large")
     with c3:
         cats = [r["category"] for r in vm.category_rows(summary)]
         _chart_card(vm.cost_category_headline(summary),
                     charts.cost_by_category(vm.cost_by_category(summary), theme, cats), "cat")
     with c4:
-        eo = vm.escalation_outcomes(rows)
-        _chart_card(vm.escalation_headline(eo), charts.escalation_outcomes(eo["bars"], theme), "esc")
+        if rows:
+            eo = vm.escalation_outcomes(rows)
+            _chart_card(vm.escalation_headline(eo), charts.escalation_outcomes(eo["bars"], theme), "esc")
+        else:
+            ui.hint(no_rows)
     if lc or cq:                         # P11: learning curve (adaptive_memory vs adaptive) + confidence quality
         c5, c6 = st.columns(2, gap="large")
         if lc:

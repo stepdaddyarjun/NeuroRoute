@@ -133,6 +133,28 @@ class EffortAttempt(Strict):
     latency_ms: float = 0.0
     cost_usd: float = 0.0               # estimated cost at reference prices (filled in by the executor)
     error: str | None = None
+    # Reliability session: an attempt can also be one side of a provider FALLBACK (primary, then backup).
+    provider: str | None = None         # None = the call's own provider
+    model: str | None = None            # None = the call's own model (pricing is looked up by this id)
+    requests: int = 1                   # billable model requests inside this attempt (an effort retry makes 2)
+    error_type: str | None = None
+
+
+class ErrorInfo(Strict):
+    """A failure explained for people (reliability session). Built from neuroroute/core/errors.py."""
+    type: str                           # an ErrorType value, e.g. "rate_limited"
+    title: str                          # "The free AI service is busy right now."
+    explanation: str                    # one plain sentence
+    what_to_try: str
+    retry_after_s: float | None = None  # seconds, when the provider told us
+    detail: str = ""                    # the raw technical detail (redacted)
+
+
+class Note(Strict):
+    """Something the user should know about an answer that still worked (retried, backup model, cached, ...)."""
+    type: str                           # a NoteType value, e.g. "fallback_used"
+    text: str                           # plain words, shown as a small tag
+    detail: str = ""
 
 
 class LLMCallResult(Strict):
@@ -157,6 +179,23 @@ class LLMCallResult(Strict):
     # TOTAL of both requests; reasoning_effort is the effort of the last request; effort_attempts lists each one.
     retried_reason: str | None = None
     effort_attempts: list[EffortAttempt] = Field(default_factory=list)
+    # Reliability session.
+    error_type: str | None = None       # ErrorType of a failed call (rate_limited, timeout, invalid_key, ...)
+    retry_after_s: float | None = None  # what the provider asked us to wait, when it said so
+    # Provider fallback: the primary provider failed (429 / 5xx / timeout / connection) and the role's backup
+    # answered (or failed too). Tokens and latency above are then the TOTAL of both sides; fallback_attempts lists
+    # each side with its own provider, model, tokens and (filled in by the executor) cost. Never mock.
+    fallback_from: str | None = None    # "groq:openai/gpt-oss-120b"
+    fallback_to: str | None = None      # "gemini:gemini-3-flash-preview"
+    fallback_reason: str | None = None  # the primary's error type, e.g. "rate_limited"
+    fallback_attempts: list[EffortAttempt] = Field(default_factory=list)
+
+    @property
+    def requests(self) -> int:
+        """Billable model requests this call made (effort retry = 2; fallback = both sides)."""
+        if self.fallback_attempts:
+            return sum(a.requests for a in self.fallback_attempts)
+        return max(1, len(self.effort_attempts))
 
 
 # ---------------------------------------------------------------- analysis / estimation
@@ -450,6 +489,7 @@ class RouteRequest(Strict):
     confidence_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     request_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
     use_memory: bool | None = None   # P10: None = settings memory.enabled; false = neither read nor write memory
+    no_cache: bool = False           # reliability session: skip the API's answer cache ("Run fresh")
 
     @model_validator(mode="after")
     def _not_empty(self) -> "RouteRequest":
@@ -500,6 +540,12 @@ class NodeResult(Strict):
     error: str | None = None
     retried_reason: str | None = None     # "empty_after_reasoning" when the adapter retried at a lower effort
     effort_attempts: list[EffortAttempt] = Field(default_factory=list)   # both requests, each with tokens + cost
+    error_type: str | None = None         # reliability session: ErrorType of a failed node
+    retry_after_s: float | None = None
+    fallback_from: str | None = None      # provider:model that failed (the backup then ran)
+    fallback_to: str | None = None
+    fallback_reason: str | None = None
+    fallback_attempts: list[EffortAttempt] = Field(default_factory=list)  # both sides, each with tokens + cost
 
 
 class EscalationRecord(Strict):
@@ -595,3 +641,9 @@ class Trace(Strict):
     termination_reason: TerminationReason
     budget: BudgetSnapshot | None = None
     error: str | None = None
+    # Reliability session.
+    error_info: ErrorInfo | None = None     # set when no answer was produced: plain title / explanation / what to try
+    notes: list[Note] = Field(default_factory=list)   # retried, backup model, not verified, no documents, ...
+    cached: bool = False                    # this request was answered from the API's answer cache (0 calls, $0)
+    cached_from_request_id: str | None = None
+    cached_age_s: float | None = None

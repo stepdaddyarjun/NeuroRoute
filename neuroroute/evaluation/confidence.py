@@ -162,7 +162,12 @@ class ConfidenceEvaluator:
             if verdict is None:
                 r = status.get(vid)
                 why = (vd or {}).get("parse_error") or (r.error or r.reason if r else "verify node did not run")
-                signals.append(self._signal("verifier", None, f"verdict MISSING ({why}) - never counted as a pass"))
+                # Reliability session: a verifier that could not run LOWERS confidence (scored like "unsure"),
+                # but it is never counted as a pass (passed=None: neither pass nor a blocking fail on its own).
+                missing = self._signal("verifier", cfg.verifier_values["unsure"],
+                                       f"verdict MISSING ({why}) - scored as unsure (lowers confidence), "
+                                       "never counted as a pass")
+                signals.append(missing.model_copy(update={"passed": None}))
                 if must_support:
                     extra_failures.append("verifier_missing")
             else:

@@ -48,7 +48,8 @@ def main(argv: list[str] | None = None) -> int:
 
     from neuroroute.benchmark.dataset import load_sources
     from neuroroute.benchmark.metrics import format_table, write_summary
-    from neuroroute.benchmark.runner import MixedRunError, estimate_calls, make_judge, regrade, run_benchmark
+    from neuroroute.benchmark.runner import (MixedRunError, benchmark_settings, estimate_calls, make_judge, regrade,
+                                             run_benchmark)
 
     if args.regrade:
         if not args.out:
@@ -63,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     from neuroroute.core.schemas import Mode
     from neuroroute.execution.graph import NeuroRouter
 
-    settings = load_settings()
+    settings = benchmark_settings(load_settings())   # provider fallback OFF: every row is the configured model
     if not settings.mock:
         problems = settings.real_mode_problems()
         if problems:

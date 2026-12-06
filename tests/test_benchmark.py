@@ -58,6 +58,13 @@ def test_invalid_cases_are_rejected(tmp_path):
 # ---------------------------------------------------------------- runner (mock)
 
 @pytest.fixture
+def settings(settings):
+    """Benchmarks always run with provider fallback OFF (reliability session; asserted by run_benchmark)."""
+    from neuroroute.benchmark.runner import benchmark_settings
+    return benchmark_settings(settings)
+
+
+@pytest.fixture
 def router(settings, tracer):
     return NeuroRouter(settings, trace_logger=tracer)
 

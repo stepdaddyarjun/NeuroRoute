@@ -5,6 +5,9 @@ Design rules:
 - With mock off, using a role whose key/model/base URL is missing raises ConfigError that names
   the exact env var to fix.
 - Keys are stored as SecretStr and registered for redaction, so they never print.
+- Reliability session: a role may name a BACKUP (*_FALLBACK_PROVIDER / *_FALLBACK_MODEL). It is used only when the
+  main provider is busy or down (429 / 5xx / timeout / connection), never for a bad key or a bad request, never
+  mock. NEUROROUTE_FALLBACK=false switches it off; the benchmark always switches it off.
 """
 from __future__ import annotations
 
@@ -101,6 +104,12 @@ class RoleConfig(_Strict):
     provider: str
     model: str
     reasoning_effort: str | None = None   # *_REASONING_EFFORT; None/empty = not sent
+    fallback_provider: str | None = None  # *_FALLBACK_PROVIDER; None = no backup for this role
+    fallback_model: str | None = None     # *_FALLBACK_MODEL (no reasoning effort is sent to the backup)
+
+    @property
+    def has_fallback(self) -> bool:
+        return bool(self.fallback_provider and self.fallback_model)
 
     @property
     def env_prefix(self) -> str:
@@ -128,6 +137,8 @@ class AdapterSettings(_Strict):
     max_retries: int = Field(default=2, ge=0, le=2)
     backoff_base_s: float = 1.0
     backoff_max_s: float = 20
+    max_queue_wait_s: float = 20     # reliability: a longer wait for a free slot fails fast as "rate_limited"
+    quota_after_s: float = 300       # a 429 asking to wait longer than this = a daily/long quota ("quota_exhausted")
     default_max_tokens: int = 512
     max_tokens_by_role: dict[str, int] = Field(default_factory=dict)
     temperature: float = 0.2
@@ -252,6 +263,26 @@ class Settings(_Strict):
     app: AppSettings
     default_budget_preset: str
     pricing_path: Path
+    fallback_enabled: bool = True     # NEUROROUTE_FALLBACK; the benchmark always runs with it OFF
+
+    def fallback_problems(self, role: ModelRole) -> list[str]:
+        """Why the role's backup cannot be used (empty list = usable, or no backup configured)."""
+        rc = self.roles[role]
+        if not (rc.fallback_provider or rc.fallback_model):
+            return []
+        p = rc.env_prefix
+        if not rc.has_fallback:
+            return [f"{p}_FALLBACK_PROVIDER and {p}_FALLBACK_MODEL must both be set (or both left empty)"]
+        if rc.fallback_provider not in self.providers:
+            return [f"{p}_FALLBACK_PROVIDER={rc.fallback_provider!r} is not a known provider "
+                    f"(use one of: {', '.join(PROVIDER_SPECS)})"]
+        pc = self.providers[rc.fallback_provider]
+        problems = []
+        if pc.api_key is None:
+            problems.append(f"Missing {pc.key_env} (needed by the backup {p}_FALLBACK_PROVIDER={rc.fallback_provider})")
+        if not pc.base_url:
+            problems.append(f"Missing {pc.base_url_env} (needed by the backup {p}_FALLBACK_PROVIDER)")
+        return problems
 
     def role_problems(self, role: ModelRole) -> list[str]:
         """Everything that would stop a REAL call for this role (empty list = ready)."""
@@ -349,6 +380,8 @@ def load_settings(env: Mapping[str, str] | None = None, *,
             provider=(get(f"{prefix}_PROVIDER") or "groq").lower(),
             model=get(f"{prefix}_MODEL") or UNSET_MODEL,
             reasoning_effort=effort,
+            fallback_provider=(get(f"{prefix}_FALLBACK_PROVIDER") or "").lower() or None,
+            fallback_model=get(f"{prefix}_FALLBACK_MODEL"),
         )
 
     app = load_app_settings(settings_path)
@@ -356,5 +389,7 @@ def load_settings(env: Mapping[str, str] | None = None, *,
     if preset not in app.budgets:
         raise ConfigError(f"NEUROROUTE_BUDGET_PRESET={preset!r} is not one of {sorted(app.budgets)}")
 
+    fallback_raw = get("NEUROROUTE_FALLBACK")
     return Settings(mock=_truthy(get("NEUROROUTE_MOCK")), roles=roles, providers=providers, app=app,
-                    default_budget_preset=preset, pricing_path=pricing_path)
+                    default_budget_preset=preset, pricing_path=pricing_path,
+                    fallback_enabled=True if fallback_raw is None else _truthy(fallback_raw))

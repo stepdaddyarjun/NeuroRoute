@@ -55,14 +55,20 @@ class BudgetManager:
     # ------------------------------------------------------------ recording
     def charge(self, actual: LLMCallResult) -> float:
         """Record a finished model call (failed calls count: they used a request). Returns its reference cost.
-        A reasoning-effort retry made two requests: both count as model calls (tokens are already the total)."""
-        self.model_calls += max(1, len(actual.effort_attempts))
+        A reasoning-effort retry made two requests: both count as model calls (tokens are already the total).
+        A provider fallback: each side is priced at ITS OWN provider and model (the backup can cost differently)."""
+        self.model_calls += actual.requests
         self.input_tokens += actual.input_tokens
         self.output_tokens += actual.output_tokens
-        cost, _ = self.prices.reference_cost(actual.model, actual.input_tokens, actual.output_tokens)
+        parts = [(a.provider or actual.provider, a.model or actual.model, a.input_tokens, a.output_tokens)
+                 for a in actual.fallback_attempts]
+        if not parts:
+            parts = [(actual.provider, actual.model, actual.input_tokens, actual.output_tokens)]
+        cost = 0.0
+        for provider, model, tin, tout in parts:
+            cost += self.prices.reference_cost(model, tin, tout)[0]
+            self.billed_cost_usd += self.prices.billed_cost(provider, model, tin, tout)
         self.estimated_cost_usd += cost
-        self.billed_cost_usd += self.prices.billed_cost(actual.provider, actual.model,
-                                                        actual.input_tokens, actual.output_tokens)
         return cost
 
     def record_escalation(self) -> None:

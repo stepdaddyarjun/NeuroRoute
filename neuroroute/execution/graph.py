@@ -16,6 +16,13 @@ P4:
 P10 routing memory: when memory is on for a request (settings memory.enabled, or the request's use_memory),
 the plan step READS it (similar past requests may move the starting tier) and finalize WRITES one record AFTER
 the trace is written. With memory off, it is neither read nor written. Baselines never touch it.
+
+Reliability session: finalize also attaches
+- error_info when no answer was produced: a plain title / explanation / what to try (core/errors.py), from the
+  failed node's error type (a provider error wins over a budget stop, because it is the real cause);
+- notes for an answer that worked but is worth a remark: retried with less thinking, answered by the backup
+  model, cut off, not verified, no matching documents, calculator failed, stronger model failed, budget stop;
+- a trace-log or routing-memory problem never blocks the answer: it is logged and becomes a note.
 """
 from __future__ import annotations
 
@@ -28,16 +35,19 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from neuroroute.adapters.factory import create_adapter
-from neuroroute.analysis.analyzer import analyze
+from neuroroute.analysis.analyzer import InputError, analyze
 from neuroroute.analysis.estimator import RetrievalProbe, estimate
 from neuroroute.components.calculator import make_component as make_calculator
 from neuroroute.components.retrieval import Retriever
 from neuroroute.core.config import ConfigError, Settings
+from neuroroute.core.errors import (FALLBACK_WHY, ErrorType, NoteType, error_info, note, provider_name)
 from neuroroute.core.pricing import PriceTable
-from neuroroute.core.schemas import (CONFIDENCE_LABEL, AttemptRecord, BudgetAllocation, ComplexityEstimate, ConfidenceReport,
-                                     Condition, EscalationRecord, ExecutionPlan, InputAnalysis, LLMTask, Mode,
-                                     NodeStatus, NodeType, PlanComplexity, PlanNode, RouteRequest, RoutingDecision,
-                                     StoppingCondition, TerminationReason, Trace)
+from neuroroute.core.schemas import (CONFIDENCE_LABEL, LLM_NODE_TYPES, RETRIED_EMPTY_AFTER_REASONING, AttemptRecord,
+                                     BudgetAllocation, BudgetSnapshot, ComplexityEstimate, ConfidenceReport,
+                                     Condition, ErrorInfo, EscalationRecord, ExecutionPlan, InputAnalysis, LLMTask,
+                                     Mode, ModelRole, Note, NodeResult, NodeStatus, NodeType, PlanComplexity,
+                                     PlanNode, RouteRequest, RoutingDecision, StoppingCondition, TerminationReason,
+                                     Trace)
 from neuroroute.evaluation.confidence import ConfidenceEvaluator
 from neuroroute.evaluation.escalation import HARD_MAX_ESCALATIONS, EscalationController
 from neuroroute.execution.executor import AdapterFactory, ExecutionResult, Executor
@@ -80,7 +90,29 @@ class RouteState(TypedDict, total=False):
     escalations: list[EscalationRecord]
     stop: TerminationReason | None             # set by the escalate node when it refuses to escalate
     memory: RoutingMemory | None               # P10: None = memory off for this request (no read, no write)
+    notes: list[Note]                          # reliability: e.g. "routing memory was unavailable"
     trace: Trace
+
+
+ANSWER_NODE_TYPES = LLM_NODE_TYPES | {NodeType.vision}
+
+
+def failure_info(node_results: list[NodeResult], reason: TerminationReason, budget: BudgetSnapshot | None,
+                 error: str | None) -> ErrorInfo:
+    """Why no answer was produced, in plain words. A failed model call (rate limit, timeout, bad key, ...) is the
+    real cause even when the budget then refused an escalation, so it wins; then budget / deadline; else unknown."""
+    failed = [r for r in node_results if r.status == NodeStatus.failed and r.error_type]
+    failed.sort(key=lambda r: r.type in ANSWER_NODE_TYPES)       # answer nodes last = preferred
+    if failed:
+        r = failed[-1]
+        return error_info(r.error_type or ErrorType.unknown, f"{r.node_id} {r.type.value}: {r.error or r.reason}",
+                          retry_after_s=r.retry_after_s)
+    stop_detail = "; ".join(budget.exhausted_reasons) if budget and budget.exhausted_reasons else (error or "")
+    if reason == TerminationReason.budget_exhausted:
+        return error_info(ErrorType.budget_exhausted, stop_detail)
+    if reason == TerminationReason.deadline_exceeded:
+        return error_info(ErrorType.deadline_exceeded, stop_detail)
+    return error_info(ErrorType.unknown, error or reason.value)
 
 
 class NeuroRouter:
@@ -162,17 +194,34 @@ class NeuroRouter:
         for node in plan.nodes:
             role = spec(node.type).role
             if role is not None:
+                if role == ModelRole.vision and self.settings.role_problems(role):
+                    raise InputError("this request has an image, but the vision model (VISION_LLM) is not set up: "
+                                     + "; ".join(self.settings.role_problems(role)), kind="image_invalid")
                 problems += [p for p in self.settings.role_problems(role) if p not in problems]
         if problems:
             raise ConfigError("; ".join(problems))
 
     def _plan(self, state: RouteState) -> dict:
         req = state["request"]
-        plan = self.planner.plan(state["analysis"], state["estimate"], request_id=req.request_id,
-                                 budget_preset=req.budget_preset, confidence_threshold=req.confidence_threshold,
-                                 memory=state.get("memory"), use_memory_override=req.use_memory)
+        notes = list(state.get("notes") or [])
+        memory = state.get("memory")
+
+        def make(mem: RoutingMemory | None) -> ExecutionPlan:
+            return self.planner.plan(state["analysis"], state["estimate"], request_id=req.request_id,
+                                     budget_preset=req.budget_preset, confidence_threshold=req.confidence_threshold,
+                                     memory=mem, use_memory_override=req.use_memory)
+        try:
+            plan = make(memory)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            if memory is None:
+                raise
+            # A broken / unreadable memory file must not block the answer: plan without it, and say so.
+            log.warning("routing memory: could not read %s: %s", memory.path, exc)
+            notes.append(note(NoteType.memory_unavailable, f"{type(exc).__name__}: {exc}"))
+            memory = None
+            plan = make(None)
         self._preflight(plan)
-        return {"plan": plan, "initial_plan": plan, "amended_plan": None,
+        return {"plan": plan, "initial_plan": plan, "amended_plan": None, "memory": memory, "notes": notes,
                 "budget": BudgetManager(plan.budget, self.prices), "executions": [], "evaluations": [],
                 "escalation_count": 0, "escalations": [], "stop": None}
 
@@ -220,6 +269,50 @@ class NeuroRouter:
         if state.get("escalation_count", 0) >= 1:
             return TerminationReason.max_escalations_reached
         return TerminationReason.no_fix_available          # escalation switched off in settings
+
+    @staticmethod
+    def _notes(state: RouteState, chosen: ExecutionResult | None, reason: TerminationReason) -> list[Note]:
+        """Small remarks on an answer that worked (never alarming; the answer itself stays as it is)."""
+        notes = list(state.get("notes") or [])
+        execs = state.get("executions", [])
+        if chosen is None or chosen.answer is None:
+            return notes
+        plan = state["amended_plan"] if (state.get("amended_plan") is not None
+                                         and chosen.plan_id == state["amended_plan"].plan_id) else state["initial_plan"]
+        by_id = {r.node_id: r for r in chosen.node_results}
+        executed = [r for r in chosen.node_results if r.status == NodeStatus.executed]
+        if any(r.retried_reason == RETRIED_EMPTY_AFTER_REASONING for r in executed):
+            r = next(r for r in executed if r.retried_reason == RETRIED_EMPTY_AFTER_REASONING)
+            efforts = " -> ".join(a.reasoning_effort or "default" for a in r.effort_attempts)
+            notes.append(note(NoteType.retried_lower_effort, f"{r.node_id}: {efforts}"))
+        for r in executed:
+            if r.fallback_from:
+                notes.append(note(NoteType.fallback_used, f"{r.node_id}: {r.fallback_from} -> {r.fallback_to}",
+                                  to=provider_name(r.fallback_to), frm=provider_name(r.fallback_from),
+                                  why=FALLBACK_WHY.get(r.fallback_reason or "", "unavailable")))
+        answer_result = by_id.get(chosen.answer_node or "")
+        if answer_result is not None and answer_result.truncated:
+            notes.append(note(NoteType.truncated, f"{answer_result.node_id}: finish_reason length"))
+        for n in plan.nodes:
+            r = by_id.get(n.id)
+            if r is None:
+                continue
+            if n.type == NodeType.verify and not chosen.node_data.get(n.id, {}).get("verdict"):
+                notes.append(note(NoteType.not_verified, f"{n.id}: {r.error or r.reason}"))
+            elif n.type == NodeType.retrieve and (r.status == NodeStatus.failed or (
+                    r.status == NodeStatus.executed and not chosen.node_data.get(n.id, {}).get("relevant"))):
+                notes.append(note(NoteType.retrieval_empty, f"{n.id}: {r.error or r.reason}"))
+            elif n.type == NodeType.calculator and r.status == NodeStatus.failed:
+                notes.append(note(NoteType.calculator_failed, f"{n.id}: {r.error or r.reason}"))
+        if len(execs) > 1 and chosen is execs[0] and execs[-1].answer is None:
+            info = failure_info(execs[-1].node_results, reason, None, execs[-1].stopped_reason)
+            notes.append(note(NoteType.escalation_failed, info.detail, reason=info.title))
+        elif reason == TerminationReason.budget_exhausted:
+            esc = state.get("escalations") or []
+            why = (esc[-1].budget_problems or [esc[-1].reason]) if esc else [chosen.stopped_reason or "budget"]
+            notes.append(note(NoteType.budget_exhausted, "; ".join(why),
+                              reason="the cost limit was reached"))
+        return notes
 
     def _finalize(self, state: RouteState) -> dict:
         mode = state.get("mode", Mode.adaptive)
@@ -309,14 +402,22 @@ class NeuroRouter:
             attempts=attempts, final_answer=answer, final_answer_plan_id=chosen.plan_id if chosen and not abstained else None,
             abstained=abstained, low_confidence=adaptive and not accepted,
             termination_reason=reason, budget=snap, error=error,
+            error_info=failure_info(node_results, reason, snap, error) if chosen is None or chosen.answer is None
+            else None,
+            notes=self._notes(state, chosen, reason),
         )
-        self.tracer.write(trace)
+        try:
+            self.tracer.write(trace)
+        except OSError as exc:                    # never block the answer on the trace log
+            log.warning("trace log: could not write trace %s: %s", trace.request_id, exc)
+            trace.notes.append(note(NoteType.trace_write_failed, f"{type(exc).__name__}: {exc}"))
         memory = state.get("memory")
         if adaptive and memory is not None:       # P10: after the trace is written; failed requests are skipped
             try:
                 memory.remember(trace)
-            except OSError as exc:                # the answer is already final; a disk problem must not lose it
+            except (OSError, ValueError) as exc:  # the answer is already final; a disk problem must not lose it
                 log.warning("routing memory: could not write %s: %s", memory.path, exc)
+                trace.notes.append(note(NoteType.memory_unavailable, f"{type(exc).__name__}: {exc}"))
         return {"trace": trace}
 
     # ------------------------------------------------------------ public API

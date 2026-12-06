@@ -100,5 +100,7 @@ def test_verifier_missing_blocks_high_risk(settings, prices):
                    node_data={"n3": {"verdict": None, "issues": [], "parse_error": "verifier reply was not valid JSON"}})
     r = ConfidenceEvaluator(settings.app.confidence).evaluate(plan, ex, text)
     v = sig(r, "verifier")
-    assert v.applies is False and "MISSING" in v.detail and "never counted as a pass" in v.detail
+    # reliability session: a missing verdict now LOWERS confidence (scored like "unsure"), still never a pass
+    assert v.applies is True and v.value == 0.5 and v.passed is None
+    assert "MISSING" in v.detail and "never counted as a pass" in v.detail
     assert "verifier_missing" in r.blocking_failures and not r.accepted

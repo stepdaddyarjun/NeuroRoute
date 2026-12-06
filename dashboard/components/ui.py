@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -85,19 +86,58 @@ def hint(text: str) -> None:
 
 
 def failure_html(fv: dict, compact: bool = False) -> str:
-    """A plain-English failure (viewmodel.error_view): big title, one sentence, what to try, raw error small/grey."""
-    raw = f'<div class="fr">Technical details: {esc(fv["raw"])}</div>' if fv.get("raw") else ""
+    """A plain-English failure (viewmodel.error_view): large title, one sentence, "What you can do", and the raw
+    technical detail in small grey text inside a collapsed "Technical details" box (HTML <details>)."""
+    raw = (f'<details class="fr"><summary>Technical details</summary><div>{esc(fv["raw"])}</div></details>'
+           if fv.get("raw") else "")
     return (f'<div class="nr-fail{" compact" if compact else ""}"><div class="ft">{esc(fv["title"])}</div>'
-            f'<div class="fx">{esc(fv["explain"])}</div><div class="fy"><b>What to try</b>{esc(fv["try"])}</div>'
+            f'<div class="fx">{esc(fv["explain"])}</div><div class="fy"><b>What you can do</b>{esc(fv["try"])}</div>'
             f'{raw}</div>')
+
+
+# Live countdown on a Try again button: the label reads "Try again in 23 s" and the button stays disabled until
+# the wait the provider asked for is over. Pure browser-side (no reruns); the deadline is kept in session state, so
+# a rerun does not restart it.
+COUNTDOWN_JS = """
+<script>
+(function(){
+  const sel = '.st-key-%(key)s button', end = Date.now() + %(ms)d;
+  function tick(){
+    const b = document.querySelector(sel);
+    if (!b) { return; }
+    const p = b.querySelector('p') || b, left = Math.ceil((end - Date.now()) / 1000);
+    if (left > 0) { p.textContent = 'Try again in ' + left + ' s'; b.disabled = true; setTimeout(tick, 250); }
+    else { p.textContent = 'Try again'; b.disabled = false; }
+  }
+  setTimeout(tick, 50);
+})();
+</script>"""
 
 
 def failure_card(fv: dict, *, retry_key: str | None = None, on_retry: Any = None, args: tuple = (),
                  compact: bool = False) -> None:
-    """failure_html + a Try again button (only when there is something to retry)."""
+    """failure_html + a Try again button (only when there is something to retry), counting down when the provider
+    said how long to wait."""
     st.html(failure_html(fv, compact))
-    if retry_key and on_retry is not None:
-        st.button("Try again", key=retry_key, on_click=on_retry, args=args)
+    if not (retry_key and on_retry is not None):
+        return
+    st.button("Try again", key=retry_key, on_click=on_retry, args=args)
+    wait = fv.get("retry_after")
+    if wait:
+        ss = st.session_state
+        ident = f"{fv.get('kind')}|{fv.get('raw')}"
+        if ss.get(f"{retry_key}__id") != ident:          # a new failure: start its countdown
+            ss[f"{retry_key}__id"] = ident
+            ss[f"{retry_key}__until"] = time.time() + float(wait)
+        left_ms = int(max(0.0, ss[f"{retry_key}__until"] - time.time()) * 1000)
+        if left_ms > 0:
+            st.html(COUNTDOWN_JS % {"key": retry_key, "ms": left_ms}, unsafe_allow_javascript=True)
+
+
+def tag_pills(tags: list[dict], cls: str = "quiet") -> str:
+    """Small neutral tags (viewmodel.answer_tags): cached, retried, backup model, not verified, ..."""
+    return "".join(f'<span class="nr-pill {cls}" title="{esc(t.get("detail") or "")}">{esc(t["text"])}</span>'
+                   for t in tags)
 
 
 def routing_line(text: str = "ROUTING") -> str:
@@ -106,7 +146,7 @@ def routing_line(text: str = "ROUTING") -> str:
 
 def _fmt(value: float | int | None, decimals: int, prefix: str, suffix: str) -> str:
     if value is None:
-        return "—"
+        return "not recorded"
     return f"{prefix}{value:,.{decimals}f}{suffix}"
 
 

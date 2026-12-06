@@ -3,7 +3,8 @@
 Errors become ApiError with a kind the UI can design for:
   offline  - nothing listening at the API URL
   timeout  - the API did not answer in time
-  http     - the API answered with an error status (its JSON detail is kept)
+  http     - the API answered with an error status (its JSON detail is kept, and its plain-English card
+             {type, title, explanation, what_to_try, retry_after_s} when it sent one)
 """
 from __future__ import annotations
 
@@ -16,10 +17,16 @@ DEFAULT_URL = "http://127.0.0.1:8000"
 START_COMMAND = r".\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000"
 
 
+CARD_KEYS = ("type", "title", "explanation", "what_to_try", "retry_after_s")
+
+
 class ApiError(Exception):
-    def __init__(self, kind: str, message: str, status: int | None = None):
+    def __init__(self, kind: str, message: str, status: int | None = None, info: dict[str, Any] | None = None):
         super().__init__(message)
-        self.kind, self.message, self.status = kind, message, status
+        self.kind, self.message, self.status, self.info = kind, message, status, info
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"kind": self.kind, "message": self.message, "status": self.status, "info": self.info}
 
 
 class ApiClient:
@@ -45,7 +52,8 @@ class ApiClient:
             detail = body.get("detail") if isinstance(body, dict) else body
             if isinstance(detail, list):    # FastAPI validation errors
                 detail = "; ".join(str(d.get("msg", d)) for d in detail)
-            raise ApiError("http", f"HTTP {r.status_code}: {detail}", status=r.status_code)
+            info = {k: body.get(k) for k in CARD_KEYS} if isinstance(body, dict) and body.get("type") else None
+            raise ApiError("http", f"HTTP {r.status_code}: {detail}", status=r.status_code, info=info)
         return body
 
     def health(self) -> dict[str, Any]:

@@ -31,8 +31,11 @@ def _list(rows: list[dict[str, Any]], selected: str | None) -> None:
             tags += '<span class="tag mock">MOCK</span>'
         if r["escalated"]:
             tags += '<span class="tag esc">ESC</span>'
+        if r["cached"]:
+            tags += '<span class="tag">CACHED</span>'
         if r["failure"]:
             tags += f'<span class="tag esc" title="{ui.esc(r["failure"])}">NOT ANSWERED</span>'
+            tags += f'<div class="nr-caption">{ui.esc(r["failure"])}</div>'
         mem = ui.esc(r["memory"]) + (' <span class="tag esc">LEARNED</span>' if r["learned"] else "")
         img = '<span class="tag img">IMG</span>' if r["has_image"] else ""
         cls = ' class="sel"' if r["request_id"] == selected else ""
@@ -61,7 +64,8 @@ def render(ctx: dict[str, Any]) -> None:
         traces = ctx["client"].traces(LIMIT)
     except ApiError as exc:
         ui.section(1, "Traces", {"lead": "", "emph": "Could not load", "tail": " the traces."}, first=True)
-        ui.hint(exc.message)
+        ui.failure_card(vm.api_error_view(exc.as_dict()) or vm.error_view("unknown"), retry_key="retry_traces",
+                        on_retry=lambda: None)
         return
     if not traces:
         ui.section(1, "Traces", {"lead": "", "emph": "No requests", "tail": " recorded yet."}, first=True)

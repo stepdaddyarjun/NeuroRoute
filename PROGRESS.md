@@ -951,3 +951,64 @@ questions it spends all 4096 tokens on hidden reasoning and returns empty conten
 - The retry is not budget-checked before it is sent (it adds up to 4096 more output tokens, about $0.003 at reference
   prices on gpt-oss-120b; $0 on the free tier). The budget sees it afterwards.
 - Not looked at in a real browser by eye.
+
+### Reliability + plain-English errors (2026-12-06, approved outside the phase plan)
+Goal: on free-tier APIs the live demo either answers or explains, in plain words, what went wrong and what to do.
+
+**Works (backend):**
+- `neuroroute/core/errors.py`: one catalogue of error types (empty_after_reasoning, rate_limited, quota_exhausted,
+  timeout, provider_down, missing_key, invalid_key, config_error, model_not_found, content_blocked, bad_request,
+  bad_response, budget_exhausted, deadline_exceeded, input_empty, input_too_long, image_invalid, unknown), each with
+  title / explanation / what to try / retry_after / redacted detail; plus notes for answers that worked.
+- Adapter: every failure typed; Qwen effort low -> none on an empty answer; safety blocks and malformed replies
+  caught and not retried; a daily-quota 429 is not retried.
+- Provider fallback: optional `*_FALLBACK_PROVIDER` / `*_FALLBACK_MODEL` (+ `NEUROROUTE_FALLBACK`). One try on
+  busy/down only (never 401/403/400, never mock); both sides recorded and priced at their own model.
+- Throttle: one per provider, shared by concurrent requests (they queue); a wait over 20 s fails fast as
+  rate_limited (quota_exhausted when the provider asked for > 5 min); a 429's Retry-After holds back other requests.
+- Router: `error_info` on a trace with no answer (a provider error wins over a budget stop); `notes` for retried,
+  backup model, cut off, not verified, no matching documents, calculator failed, stronger model failed, budget
+  stop, trace log / routing memory unavailable (both never block the answer). A verifier that could not run now
+  LOWERS confidence (scored as unsure, never a pass).
+- API: plain error cards on every error; empty / too-long input -> 400 with the limit; image_invalid (bad image or
+  no vision model); 500 = a card, never a stack trace. In-memory answer cache (1 h, 200 entries, successes only,
+  `no_cache`, original metrics kept, cached traces written with 0 calls / $0). `/health` shows per-provider busy
+  state, backups and the cache.
+- Benchmark: refuses to run with the cache or fallback on; run.json records `cache: false, fallback: false`.
+- `.env.example`: STRONG effort high -> medium (empty answers on vague questions). Your own `.env` is unchanged.
+
+**Works (dashboard):**
+- viewmodel ERROR_TEXT = the user's wording for every type + api_unreachable; reads the API's `error_info` /
+  node `error_type` first, the old text rules only for older traces.
+- Error card: big title, one sentence, "What you can do", Try again (live countdown when retry_after is known),
+  raw detail in a closed "Technical details" box.
+- Used in: Answer ("Not answered: <title>"), both Compare sides (which side failed, its own Try again; deltas say
+  "NOT COMPARABLE: <side> FAILED"), flow node ("✗ <short>", "· retried", "· backup", "· cached"), inspector,
+  terminal ("ran out of space while thinking → retried at medium → answered", "Groq was busy → answered by backup
+  (Gemini)"), Traces list (title + CACHED tag) and detail, Benchmark ("No benchmark results found in results/",
+  missing per-case rows -> a message instead of blank charts; trace-load failure -> a card).
+- Tags: Retried with less thinking, Answered by backup model (Gemini) because Groq was busy, Instant: cached from N
+  min ago (+ Run fresh), Answer was cut off, Not verified, No matching documents.
+- Cached answers show the ORIGINAL run's numbers everywhere (metric cards, Compare), labelled.
+- Status strip on Route: API reachable, REAL/MOCK, each provider OK / busy (rate limited N s ago) / not configured.
+- Route and Compare buttons are disabled while a request runs.
+
+**B7 audit (blank / "–" / "None" / "nan" / "No answer" / raw exception), fixed:** metric card "—" for a missing
+value -> "not recorded"; Traces load failure showed the raw exception -> error card + Try again; Benchmark trace-load
+failure showed the raw exception -> card (404 -> plain sentence); API-offline page -> catalogue card; empty
+benchmark folder -> "No benchmark results found in results/"; missing per-case rows -> message instead of empty
+latency / escalation charts; cached answer showed "$0 / <1 ms" as if it were a run -> original numbers, labelled.
+Still showing "?" (not in the banned list): a plan's budget preset or retrieval k when the plan lacks it.
+
+**Checks:** `pytest -q` -> **722 passed** (609 + 113 new: tests/test_reliability.py, tests/test_dashboard_reliability.py).
+Tests changed on purpose: empty input 400 (was 422), missing verdict scored as unsure, benchmark tests build
+fallback-off settings, one memory test uses no_cache, old dashboard wording tests updated to the new wording.
+
+**Doesn't / open:**
+- No real call made: fallback, the countdown button and the status strip are proven offline only; not looked at
+  in a real browser.
+- Cache and throttle are per API process (lost on restart; not shared between several uvicorn workers).
+- A repeated (cached) question no longer adds a routing-memory record.
+- Future benchmark scores can differ slightly from final-1 (missing verifier verdict now lowers confidence).
+
+**Next:** a short real smoke test (proposed in the report, waiting for approval), then the submission steps.

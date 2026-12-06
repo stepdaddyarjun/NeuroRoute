@@ -113,6 +113,30 @@ def _retry() -> None:
         ss.error = None
 
 
+def _retry_route_only(no_cache: bool = False) -> None:
+    """Try again (or Run fresh) for the NeuroRoute side only: the fixed-pipeline result, if any, is kept."""
+    ss = _ss()
+    last = ss.get("last_pending")
+    if not last:
+        return
+    payload = dict(last["payload"])
+    if no_cache:
+        payload["no_cache"] = True
+    ss.pending = {**last, "payload": payload, "compare": False, "keep_baseline": True}
+    ss.error = None
+
+
+def _run_fresh_baseline() -> None:
+    _ss().pending_baseline = "fresh"
+    _ss().baseline_error = None
+
+
+def _busy() -> bool:
+    """A request is waiting to run: the Route and Compare buttons are disabled (no double-click)."""
+    ss = _ss()
+    return bool(ss.get("pending") or ss.get("pending_baseline"))
+
+
 def _ask_baseline() -> None:
     _ss().pending_baseline = True
     _ss().baseline_error = None
@@ -150,11 +174,10 @@ def _hero() -> None:
 
 def _offline(message: str) -> None:
     st.html('<div class="nr-sec first"><div class="nr-kick"><span class="n">!!</span><span class="k">API OFFLINE</span>'
-            '<span class="r"></span></div><h2 class="nr-h2">The router is <em>not answering</em> yet.</h2>'
-            '<p class="nr-body">The dashboard cannot reach the NeuroRoute API, so it cannot route anything. '
-            'Start the API in a second terminal (repo root), then reload this page.</p></div>')
+            '<span class="r"></span></div></div>')
+    ui.failure_card(vm.error_view("api_unreachable", message), retry_key="retry_health", on_retry=lambda: None)
+    st.html('<div class="nr-caption">To start it locally (second terminal, repo root):</div>')
     ui.mono_block(START_COMMAND)
-    st.html(f'<div class="nr-caption">{ui.esc(message)}</div>')
 
 
 def _input_area(health: dict) -> None:
@@ -182,8 +205,10 @@ def _input_area(health: dict) -> None:
             st.html('<div class="nr-caption">ON: SIMILAR PAST REQUESTS MAY MOVE THE STARTING TIER ONE STEP, AND THIS '
                     'REQUEST IS REMEMBERED. OFF: NEITHER READ NOR WRITTEN.</div>')
         st.space("stretch")
-        st.button("Compare with fixed pipeline", key="go_compare", on_click=_submit, args=(True, health))
-        st.button("Route →", key="go_route", type="primary", on_click=_submit, args=(False, health))
+        st.button("Compare with fixed pipeline", key="go_compare", on_click=_submit, args=(True, health),
+                  disabled=_busy())
+        st.button("Route →", key="go_route", type="primary", on_click=_submit, args=(False, health),
+                  disabled=_busy())
     if ss.hint:
         ui.hint(ss.hint)
     default_preset = health.get("default_budget_preset", "normal")
@@ -206,12 +231,25 @@ def _run_pending(client: Any) -> None:
         res = vm.normalize(client.route(pend["payload"]))
         res["input_text"] = pend["text"]
         ss.result, ss.result_req = res, pend
-        ss.baseline, ss.baseline_error = None, None
+        if not pend.get("keep_baseline"):
+            ss.baseline, ss.baseline_error = None, None
         ss.pending_baseline = bool(pend.get("compare"))
     except ApiError as exc:
-        ss.error = {"kind": exc.kind, "message": exc.message}
+        ss.error = exc.as_dict()
     finally:
         slot.empty()
+    st.rerun()       # draw the page again with the buttons enabled (they were disabled while this ran)
+
+
+def _status_strip(health: dict | None) -> None:
+    """API reachable, REAL or MOCK, and each provider OK / busy / not configured (never a key)."""
+    ss = _ss()
+    recent = (((ss.get("error") or {}).get("info") or {}).get("type")
+              or ((ss.get("result") or {}).get("error_info") or {}).get("type"))
+    items = vm.status_strip(health, {"kind": recent} if recent else None)
+    st.html('<div class="nr-status">' + "".join(
+        f'<span>{ui.esc(i["label"])} <b class="{i["tone"]}">{ui.esc(i["value"])}</b></span>' for i in items)
+        + "</div>")
 
 
 def _error_block() -> None:
@@ -275,7 +313,7 @@ def _answer_section(res: dict, can_retry: bool = False) -> None:
         with st.container(key="nr_answer_card_warn"):
             if av["mock"]:
                 st.html('<div class="nr-anshead"><span class="nr-pill warn">MOCK OUTPUT</span></div>')
-            ui.failure_card(av["failure"], retry_key="retry_answer" if can_retry else None, on_retry=_retry)
+            ui.failure_card(av["failure"], retry_key="retry_answer" if can_retry else None, on_retry=_retry_route_only)
         return
     tier = vm.TIER.get(a_type, "tool")
     key = "nr_answer_card_warn" if av["warning"] else f"nr_answer_card_{tier if tier in TIER_COLOR else 'small'}"
@@ -285,14 +323,18 @@ def _answer_section(res: dict, can_retry: bool = False) -> None:
             pills.append(f'<span class="nr-pill quiet">{ui.esc(a_model)}</span>')
         if res.get("escalation_count"):
             pills.append('<span class="nr-pill warn">after 1 escalation</span>')
-        if av["retried"]:
-            pills.append(f'<span class="nr-pill quiet">{ui.esc(vm.RETRIED_TAG)}</span>')
+        pills.append(ui.tag_pills(av["tags"]))      # cached, retried, backup model, not verified, ...
         if av["mock"]:
             pills.append('<span class="nr-pill warn">MOCK OUTPUT</span>')
         head = '<div class="nr-anshead">' + "".join(pills) + "</div>"
+        for line in av.get("notes") or []:
+            head += f'<div class="nr-caption">{ui.esc(line)}</div>'
         if av["warning"]:
             head += f'<div class="nr-warn">▲ {ui.esc(av["warning"])}</div>'
         st.html(head)
+        if av["cached"] and can_retry:
+            st.button("Run fresh", key="run_fresh", on_click=_retry_route_only, args=(True,), disabled=_busy(),
+                      help="Ask the models again instead of reusing the cached answer")
         st.markdown(av["text"])
         if av["tools"]:
             st.html('<div class="nr-tools">' + "".join(f'<div class="nr-tool">{ui.esc(t)}</div>' for t in av["tools"])
@@ -370,10 +412,14 @@ def _model_chips(r: dict) -> str:
 
 
 def _contender(r: dict, us: bool) -> str:
-    m = r.get("metrics") or {}
+    m = vm.run_metrics(r)          # a cached side shows its ORIGINAL run's numbers, never $0 / instant
     who = 'Neuro<em>Route</em>' if us else "Fixed pipeline"
     how = (f"adaptive · {((r.get('plan') or {}).get('budget') or {}).get('preset', '?')} budget" if us
            else "always retrieve → strong model")
+    if r.get("cached"):
+        how += f" · CACHED: original run from {vm.cache_age(r)} ago"
+    if vm.is_failed(r):
+        how += " · DID NOT ANSWER"
     return (f'<div class="nr-contender{" us" if us else ""}"><div class="who">{who}</div>'
             f'<div class="how">{ui.esc(how)}</div><div class="chips">{_model_chips(r)}</div><div class="big">'
             f'<div><span>LATENCY</span><strong>{ui.esc(vm.fmt_ms(m.get("total_latency_ms")))}</strong></div>'
@@ -386,9 +432,10 @@ def _compare_section(res: dict, client: Any) -> None:
     ss = _ss()
     if not (ss.baseline or ss.pending_baseline or ss.baseline_error):
         st.html('<div style="margin-top:44px"></div>')
-        st.button("Compare with fixed pipeline", key="go_compare_under", on_click=_ask_baseline)
+        st.button("Compare with fixed pipeline", key="go_compare_under", on_click=_ask_baseline, disabled=_busy())
         return
     if ss.pending_baseline:
+        fresh = ss.pending_baseline == "fresh"
         ss.pending_baseline = False
         slot = st.empty()
         slot.html(ui.routing_line("Running the fixed pipeline (retrieve → strong model)"))
@@ -397,13 +444,18 @@ def _compare_section(res: dict, client: Any) -> None:
             payload.pop("confidence_threshold", None)
             payload.pop("budget_preset", None)       # the fixed pipeline runs on the default budget
             payload.pop("use_memory", None)          # baselines never use routing memory
+            payload.pop("no_cache", None)
+            if fresh:
+                payload["no_cache"] = True
             ss.baseline = vm.normalize(client.baseline(payload, "baseline_strong"))
+            ss.baseline_error = None
         except ApiError as exc:
-            ss.baseline_error = {"kind": exc.kind, "message": exc.message}
+            ss.baseline, ss.baseline_error = None, exc.as_dict()
         finally:
             slot.empty()
+        st.rerun()       # buttons were disabled while the fixed pipeline ran
     if ss.baseline_error and not ss.baseline:
-        fv = vm.api_error_view(ss.baseline_error)
+        fv = vm.api_error_view(ss.baseline_error) or vm.error_view("unknown")
         ui.section(6, "Versus the fixed pipeline", {"lead": "The fixed pipeline did not run: ", "emph": fv["title"],
                                                     "tail": ""})
         ui.failure_card(fv, retry_key="retry_baseline", on_retry=_ask_baseline)
@@ -428,17 +480,27 @@ def _compare_section(res: dict, client: Any) -> None:
     with st.container(key="nr_compare_answers"):
         st.html('<div class="nr-label" style="margin:26px 0 10px 0">The two answers, side by side</div>')
         c1, c2 = st.columns(2, gap="medium")
-        for col, label, r, k, again in ((c1, "NEUROROUTE", res, "us", _retry),
-                                        (c2, "FIXED PIPELINE", base, "them", _ask_baseline)):
+        sides = ((c1, "NEUROROUTE", res, "us", _retry_route_only, (), (True,)),
+                 (c2, "FIXED PIPELINE", base, "them", _ask_baseline, (), None))
+        for col, label, r, k, again, args, fresh_args in sides:
             with col, st.container(key=f"nr_cmp_ans_{k}"):
                 pills = f'<span class="nr-pill">{label}</span>'
-                if vm.retried_lower(r, r.get("final_answer_plan_id")) and not vm.is_failed(r):
-                    pills += f'<span class="nr-pill quiet">{ui.esc(vm.RETRIED_TAG)}</span>'
-                st.html(f'<div class="nr-anshead">{pills}</div>')
                 fv = vm.failure_view(r)
-                if fv:      # never a bare "No answer.": say why, in plain words
-                    ui.failure_card(fv, retry_key=f"retry_cmp_{k}", on_retry=again, compact=True)
+                if not fv:
+                    pills += ui.tag_pills(vm.answer_tags(r))
+                st.html(f'<div class="nr-anshead">{pills}</div>')
+                if fv:      # never a bare "No answer.": say WHICH side failed and why, with its own Try again
+                    st.html(f'<div class="nr-label">{"NeuroRoute" if k == "us" else "The fixed pipeline"} did '
+                            'not answer</div>')
+                    ui.failure_card(fv, retry_key=f"retry_cmp_{k}", on_retry=again, args=args, compact=True)
                 else:
+                    if r.get("cached"):
+                        if k == "us":
+                            st.button("Run fresh", key="run_fresh_us", on_click=_retry_route_only, args=fresh_args,
+                                      disabled=_busy())
+                        else:
+                            st.button("Run fresh", key="run_fresh_them", on_click=_run_fresh_baseline,
+                                      disabled=_busy())
                     st.markdown(vm.CITATION.sub(lambda m: f"`[{m.group(1)}]`", r.get("final_answer") or ""))
 
 
@@ -496,8 +558,9 @@ def render(ctx: dict[str, Any]) -> None:
         _hero()
     if health is None:
         _offline(ctx.get("health_error") or "")
-    else:
-        st.html('<div style="margin-top:30px"></div>')
+    _status_strip(health)
+    if health is not None:
+        st.html('<div style="margin-top:22px"></div>')
         _input_area(health)
         _run_pending(client)
         _error_block()

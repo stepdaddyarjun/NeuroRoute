@@ -10,6 +10,9 @@
   learning online: cases run in file order and each request may use records written by EARLIER requests of the
   same run. Its memory file is per run (results/<run>/memory.jsonl) and starts EMPTY. Memory sees only runtime
   signals (confidence, acceptance, escalation, cost, latency), never the grade.
+- Reliability session: a benchmark ALWAYS runs with the answer cache OFF and provider fallback OFF, so published
+  numbers stay comparable (every row is a fresh call to the configured model). run_benchmark refuses to start
+  otherwise (assert_fair_conditions) and records cache=false, fallback=false in run.json.
 """
 from __future__ import annotations
 
@@ -43,6 +46,26 @@ _INFRA = re.compile(r"HTTP \d{3}|timeout|timed out|connection|rate.?limit|too ma
 
 class MixedRunError(RuntimeError):
     """Raised when a run directory already holds rows from the other mode (mock vs real)."""
+
+
+class UnfairRunError(RuntimeError):
+    """Raised when a benchmark would run with the answer cache or provider fallback switched on."""
+
+
+def benchmark_settings(settings: Settings) -> Settings:
+    """The settings a benchmark must use: provider fallback OFF (each row = the configured model, nothing else)."""
+    return settings.model_copy(update={"fallback_enabled": False})
+
+
+def assert_fair_conditions(router) -> None:
+    """Cache and fallback must both be off for a benchmark (published numbers stay comparable)."""
+    for where, s in (("router", router.settings), ("executor", getattr(getattr(router, "executor", None),
+                                                                        "settings", router.settings))):
+        if s.fallback_enabled:
+            raise UnfairRunError(f"provider fallback is ON ({where} settings): a benchmark must run with it off. "
+                                 "Build the router with benchmark_settings(settings).")
+    if getattr(router, "answer_cache", None) is not None:
+        raise UnfairRunError("an answer cache is attached to the router: a benchmark must run without it")
 
 
 def raw_path(out_dir: Path) -> Path:
@@ -106,6 +129,9 @@ def write_run_meta(out_dir: Path, settings: Settings, cases_path: Path | list[Pa
                                                                   settings.pricing_path),
         "labels": {"cost": "estimated cost at reference prices",
                    "confidence": "heuristic confidence (not a calibrated probability)"},
+        # reliability session: every row is a fresh call to the configured model (asserted in run_benchmark)
+        "cache": False,
+        "fallback": settings.fallback_enabled,
     })
     if case_order:
         meta["case_order"] = case_order
@@ -259,6 +285,7 @@ def run_benchmark(router, cases: list[Case], modes: list[Mode], out_dir: Path, *
                   log: Callable[[str], None] = print) -> dict:
     """sources: {case_id: "dev" | "heldout" | ...}; default = the source name of the (single) cases file."""
     settings: Settings = router.settings
+    assert_fair_conditions(router)       # cache OFF and fallback OFF, or no run at all
     out_dir = Path(out_dir)
     check_run_dir(out_dir, settings.mock)
     if sources is None:

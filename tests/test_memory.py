@@ -338,8 +338,8 @@ def test_default_store_is_the_mode_file(settings, tracer):
 def test_memory_stats_and_reset(settings, tracer):
     client = TestClient(create_app(settings, trace_logger=tracer))
     assert client.get("/memory/stats").json()["records"] == 0
-    for _ in range(2):
-        assert client.post("/route", json={"text": PHOTO}).status_code == 200
+    for _ in range(2):      # no_cache: a cache hit runs no model, so it would teach memory nothing
+        assert client.post("/route", json={"text": PHOTO, "no_cache": True}).status_code == 200
     client.post("/route", json={"text": PHOTO, "use_memory": False})
     st = client.get("/memory/stats").json()
     assert st["records"] == 2 and st["per_task_type"] == {PHOTO_TASK.value: 2} and st["mock"] is True
@@ -357,7 +357,8 @@ def test_memory_stats_and_reset(settings, tracer):
 # ---------------------------------------------------------------- benchmark
 
 def test_benchmark_adaptive_memory_is_online_per_run_and_starts_empty(tmp_path, settings, tracer):
-    router = NeuroRouter(settings, trace_logger=tracer)
+    from neuroroute.benchmark.runner import benchmark_settings
+    router = NeuroRouter(benchmark_settings(settings), trace_logger=tracer)
     cases = [c for c in load_cases(CASES) if c.id in {"S01", "S02", "F01"}]
     out = tmp_path / "run"
     (out).mkdir()

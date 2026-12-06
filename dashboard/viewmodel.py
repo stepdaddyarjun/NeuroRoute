@@ -57,6 +57,11 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
             "escalation_count": data.get("escalation_count", 0), "escalations": data.get("escalations") or [],
             "budget": budget, "input_text": data.get("input_text", ""), "timestamp": data.get("timestamp"),
             "has_image": bool(data.get("has_image")),
+            # reliability session (older traces: absent -> no card, no notes, not cached)
+            "error_info": data.get("error_info"), "notes": data.get("notes") or [],
+            "cached": bool(data.get("cached")), "cached_age_s": data.get("cached_age_s"),
+            "cache": ({"original_request_id": data.get("cached_from_request_id"), "age_s": data.get("cached_age_s")}
+                      if data.get("cached") else None),
         }
     out = dict(data)
     out.setdefault("input_text", "")
@@ -64,6 +69,7 @@ def normalize(data: dict[str, Any]) -> dict[str, Any]:
     out.setdefault("evaluations", [])
     out.setdefault("escalations", [])
     out.setdefault("metrics", {})
+    out.setdefault("notes", [])
     return out
 
 
@@ -120,60 +126,126 @@ def fmt_int(n: int | float | None) -> str:
     return NOT_RECORDED if n is None else f"{int(n):,}"
 
 
-# ---------------------------------------------------------------- plain-English failures (bug fix after P12)
-# ONE mapping from each kind of failure to words a non-technical judge understands. Every place that can show a
-# failure (Answer, both sides of Compare, the flow-diagram node, the terminal, Traces, Benchmark) goes through
-# failure_view / error_view, and always keeps the raw technical error next to it (small, grey).
+# ---------------------------------------------------------------- plain-English failures (reliability session)
+# ONE catalogue from each kind of failure to words a non-technical judge understands. It mirrors
+# neuroroute/core/errors.py (the dashboard never imports the engine); the API also sends the words with each error.
+# Every place that can show a failure (Answer, both sides of Compare, the flow-diagram node, the terminal, Traces,
+# Benchmark) goes through failure_view / node_failure / error_view, and keeps the raw technical detail (redacted by the
+# API) in a collapsed "Technical details" box. Never a blank, a dash, "None", "nan" or a bare "No answer".
 
+_SETUP = "This is a setup issue for the project owner."
 ERROR_TEXT: dict[str, dict[str, str]] = {
     "empty_after_reasoning": {
-        "title": "The model ran out of thinking room",
-        "explain": "The AI used all of its allowed words thinking privately and had none left to write the answer, "
-                   "even after trying again at a lower thinking level.",
-        "try": "Ask a more specific question, or try again.",
-        "short": "out of thinking room"},
+        "title": "The AI model ran out of space while thinking.",
+        "explain": "It used its whole word limit planning the answer and didn't get to write it. We retried with less "
+                   "thinking, and that didn't work either.",
+        "try": "Ask a more specific question, or click Try again.",
+        "short": "ran out of space while thinking"},
     "rate_limited": {
-        "title": "The free AI service is busy",
-        "explain": "Too many questions reached the free AI service in the last minute, so it asked us to slow down.",
-        "try": "Wait about 30 seconds, then try again.",
+        "title": "The free AI service is busy right now.",
+        "explain": "Too many questions in a short time.",
+        "try": "Try again in about {n} seconds.",
         "short": "service busy"},
+    "quota_exhausted": {
+        "title": "Today's free usage limit has been reached.",
+        "explain": "The free AI plan only allows a set number of questions per day.",
+        "try": "Please watch the demo video, or try again later.",
+        "short": "daily limit reached"},
     "timeout": {
-        "title": "The AI took too long to reply",
-        "explain": "No reply arrived within the time limit, so the request was stopped instead of waiting forever.",
-        "try": "Try again in a moment, or ask a shorter question.",
+        "title": "The AI took too long to answer.",
+        "explain": "It didn't reply within 30 seconds.",
+        "try": "Try again, or try a shorter question.",
         "short": "took too long"},
-    "budget_exhausted": {
-        "title": "The spending limit for this question was reached",
-        "explain": "NeuroRoute stops before it goes over the budget you chose, so it did not make another, more "
-                   "expensive attempt.",
-        "try": "Choose a bigger budget in Settings, then try again.",
-        "short": "budget used up"},
+    "provider_down": {
+        "title": "The AI service isn't responding.",
+        "explain": "This is a problem on the provider's side, not in NeuroRoute.",
+        "try": "Try again in a minute.",
+        "short": "service not responding"},
     "missing_key": {
-        "title": "The AI service key is missing or was refused",
-        "explain": "NeuroRoute needs an access key for the AI service, and it is either not set or was not accepted.",
-        "try": "Add the key named in the details to the .env file and restart the API, or switch on mock mode.",
-        "short": "key missing"},
-    "unreachable": {
-        "title": "The service could not be reached",
-        "explain": "The connection to the server failed, so the question never got an answer.",
-        "try": "Check that the NeuroRoute API is running and the internet connection works, then try again.",
-        "short": "not reachable"},
+        "title": "This model isn't set up correctly.",
+        "explain": "Its access key is missing or was rejected.",
+        "try": _SETUP, "short": "not set up"},
+    "invalid_key": {
+        "title": "This model isn't set up correctly.",
+        "explain": "Its access key is missing or was rejected.",
+        "try": _SETUP, "short": "not set up"},
+    "config_error": {
+        "title": "This model isn't set up correctly.",
+        "explain": "One of its settings is missing or not accepted.",
+        "try": _SETUP, "short": "not set up"},
+    "model_not_found": {
+        "title": "This AI model is no longer available.",
+        "explain": "The provider may have retired it.",
+        "try": _SETUP, "short": "model retired"},
+    "content_blocked": {
+        "title": "The AI provider declined to answer this.",
+        "explain": "Its safety filter blocked the request.",
+        "try": "Try rephrasing the question.",
+        "short": "blocked by safety filter"},
+    "bad_request": {
+        "title": "The AI service rejected this request.",
+        "explain": "It said the request was not valid, so trying another provider would not help.",
+        "try": "Try a shorter or simpler question. If it keeps happening, it is a setup issue for the project owner.",
+        "short": "request rejected"},
+    "bad_response": {
+        "title": "The AI sent back a reply we couldn't use.",
+        "explain": "The reply was empty or not in the expected format.",
+        "try": "Click Try again.",
+        "short": "unusable reply"},
+    "budget_exhausted": {
+        "title": "Stopped to stay within the cost limit.",
+        "explain": "Answering this fully would cost more than the selected budget allows.",
+        "try": "Pick a larger budget, or ask a simpler question.",
+        "short": "cost limit reached"},
+    "deadline_exceeded": {
+        "title": "Stopped to stay within the time limit.",
+        "explain": "Answering this fully would take longer than the selected budget allows.",
+        "try": "Pick a larger budget, or ask a simpler question.",
+        "short": "time limit reached"},
+    "input_empty": {
+        "title": "There is nothing to answer.",
+        "explain": "The question is empty and no image was attached.",
+        "try": "Type a question, attach an image, or both.",
+        "short": "empty question"},
+    "input_too_long": {
+        "title": "The question is too long.",
+        "explain": "It is longer than the limit of 8,000 characters.",
+        "try": "Shorten it to 8,000 characters or fewer.",
+        "short": "question too long"},
+    "image_invalid": {
+        "title": "This image can't be used.",
+        "explain": "It is not a supported image, it is too large, or no vision model is set up.",
+        "try": "Use a PNG, JPEG, GIF or WEBP image under 3 MB.",
+        "short": "image unusable"},
+    "api_unreachable": {
+        "title": "NeuroRoute's server isn't running or can't be reached.",
+        "explain": "The dashboard is up but the engine behind it isn't.",
+        "try": "If you're running locally, start the API. If this is the hosted demo, wait a minute: it may be "
+               "waking up.",
+        "short": "server unreachable"},
     "unknown": {
-        "title": "Something went wrong",
-        "explain": "The request failed for a reason NeuroRoute does not recognise. The technical details are below.",
-        "try": "Try again. If it keeps happening, read the details below.",
+        "title": "Something unexpected went wrong.",
+        "explain": "The details are below.",
+        "try": "Try again. If it keeps happening, watch the demo video.",
         "short": "failed"},
 }
-RETRIED_TAG = "Retried at lower thinking level"
+KIND_ALIASES = {"unreachable": "api_unreachable", "configuration": "config_error"}
+DEFAULT_WAIT_S = 30
 EMPTY_AFTER_REASONING = "empty_after_reasoning"     # NodeResult.retried_reason (neuroroute/core/schemas.py)
 
-_ERROR_RULES: list[tuple[str, tuple[str, ...]]] = [   # first match wins; matched on the lower-cased raw error
+# Older traces (before error types were recorded): classify the raw error text. First match wins.
+_ERROR_RULES: list[tuple[str, tuple[str, ...]]] = [
     ("empty_after_reasoning", ("empty answer",)),
+    ("quota_exhausted", ("per day", "(tpd)", "(rpd)", "quota", "daily limit")),
     ("rate_limited", ("http 429", "rate limit", "ratelimit", "rate_limited", "too many requests")),
-    ("missing_key", ("api_key", "api key", "http 401", "http 403", "authentication")),
-    ("timeout", ("timeout", "timed out", "deadline", "did not answer within")),
+    ("invalid_key", ("http 401", "http 403", "invalid api key", "authentication")),
+    ("missing_key", ("_api_key", "api key")),
+    ("model_not_found", ("http 404", "decommissioned", "does not exist", "model_not_found")),
+    ("content_blocked", ("content_filter", "safety")),
+    ("timeout", ("timeout", "timed out", "did not answer within")),
     ("budget_exhausted", ("budget",)),
-    ("unreachable", ("connection", "connecterror", "no api is answering", "could not reach", "http 503")),
+    ("api_unreachable", ("no api is answering", "could not reach the api")),
+    ("provider_down", ("http 500", "http 502", "http 503", "http 504", "connection", "unavailable")),
 ]
 
 
@@ -186,22 +258,46 @@ def classify_error(raw: str | None) -> str:
     return "unknown"
 
 
-def error_view(kind: str, raw: str | None = None, *, retried: bool = False) -> dict[str, str]:
-    """{kind, title, explain, try, short, raw}: what the UI shows for one failure. retried=False: an empty answer
-    that was NOT retried (the effort was already low or not sent), so the text does not claim a retry."""
-    t = dict(ERROR_TEXT.get(kind) or ERROR_TEXT["unknown"])
-    if kind == "empty_after_reasoning" and not retried:
-        t["explain"] = "The AI used all of its allowed words thinking privately and had none left to write the answer."
-    return {"kind": kind if kind in ERROR_TEXT else "unknown", **t, "raw": (raw or "").strip()}
+def _kind(kind: str | None) -> str:
+    k = KIND_ALIASES.get(kind or "", kind or "unknown")
+    return k if k in ERROR_TEXT else "unknown"
 
 
-def api_error_view(err: dict[str, Any] | None) -> dict[str, str] | None:
-    """A dashboard -> API failure ({"kind": offline|timeout|http, "message"}) in plain words."""
+def error_view(kind: str | None, raw: str | None = None, *, retried: bool = False,
+               retry_after: float | None = None) -> dict[str, Any]:
+    """{kind, title, explain, try, short, raw, retry_after}: what the UI shows for one failure.
+    retried=False: an empty answer that was NOT retried (the effort was already the lowest), so the text does not
+    claim a retry. retry_after: seconds the provider asked us to wait (the Try again button counts down)."""
+    k = _kind(kind)
+    t = dict(ERROR_TEXT[k])
+    if k == "empty_after_reasoning" and not retried:
+        t["explain"] = "It used its whole word limit planning the answer and didn't get to write it."
+    t["try"] = t["try"].format(n=round(retry_after) if retry_after else DEFAULT_WAIT_S)
+    return {"kind": k, **t, "raw": (raw or "").strip(), "retry_after": retry_after}
+
+
+def info_view(info: dict[str, Any] | None, raw: str | None = None) -> dict[str, Any] | None:
+    """An error card the API sent ({type, title, explanation, what_to_try, retry_after_s, detail}). The API's own
+    words are used (they carry specifics such as the exact length limit); a missing field falls back to ours."""
+    if not info:
+        return None
+    base = error_view(info.get("type"), raw or info.get("detail"), retry_after=info.get("retry_after_s"))
+    return {**base, "title": info.get("title") or base["title"], "explain": info.get("explanation") or base["explain"],
+            "try": info.get("what_to_try") or base["try"]}
+
+
+def api_error_view(err: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A dashboard -> API failure ({"kind": offline|timeout|http, "message", "info"?}) in plain words."""
     if not err:
         return None
     msg = err.get("message") or ""
-    kind = {"offline": "unreachable", "timeout": "timeout"}.get(err.get("kind") or "") or classify_error(msg)
-    return error_view(kind, msg)
+    if err.get("kind") == "offline":
+        return error_view("api_unreachable", msg)
+    if err.get("info") and err["info"].get("type"):
+        return info_view(err["info"], msg)
+    if err.get("kind") == "timeout":
+        return error_view("timeout", msg)
+    return error_view(classify_error(msg), msg)
 
 
 def is_failed(result: dict[str, Any] | None) -> bool:
@@ -211,32 +307,35 @@ def is_failed(result: dict[str, Any] | None) -> bool:
     return bool(result.get("abstained")) or not (result.get("final_answer") or "").strip()
 
 
-def failure_view(result: dict[str, Any] | None) -> dict[str, str] | None:
-    """Why this request has no answer, in plain words (None when it has one). The failing model call explains
-    it best, so it comes first; then the termination reason; then the trace's error field."""
+def failure_view(result: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Why this request has no answer, in plain words (None when it has one). The API's error card comes first;
+    older results: the failing model call's error type, then its raw text, then the termination reason."""
     if not is_failed(result):
         return None
     assert result is not None
-    failed = [r for r in result.get("node_results") or [] if r.get("status") in ("failed", "not_implemented")
-              and (r.get("error") or r.get("reason"))]
     raw = str(result.get("error") or "")
+    if result.get("error_info"):
+        return info_view(result["error_info"], raw or None)
+    failed = [r for r in result.get("node_results") or [] if r.get("status") in ("failed", "not_implemented")
+              and (r.get("error") or r.get("reason") or r.get("error_type"))]
     for r in reversed(failed):
-        kind = classify_error(r.get("error") or r.get("reason"))
+        kind = r.get("error_type") or classify_error(r.get("error") or r.get("reason"))
         if kind != "unknown":
             return error_view(kind, raw or f"{r['node_id']} {r['type']}: {r.get('error') or r.get('reason')}",
-                              retried=bool(r.get("retried_reason")))
+                              retried=bool(r.get("retried_reason")), retry_after=r.get("retry_after_s"))
     term = result.get("termination_reason") or ""
     if term in ("budget_exhausted", "deadline_exceeded"):
-        return error_view("budget_exhausted" if term == "budget_exhausted" else "timeout", raw or term)
+        return error_view(term, raw or term)
     return error_view(classify_error(raw), raw or (f"termination: {term}" if term else "no answer text returned"))
 
 
-def node_failure(res: dict[str, Any] | None) -> dict[str, str] | None:
+def node_failure(res: dict[str, Any] | None) -> dict[str, Any] | None:
     """A failed node's failure in plain words (None when it did not fail)."""
     if not res or res.get("status") not in ("failed", "not_implemented"):
         return None
     raw = res.get("error") or res.get("reason") or ""
-    return error_view(classify_error(raw), raw, retried=bool(res.get("retried_reason")))
+    return error_view(res.get("error_type") or classify_error(raw), raw, retried=bool(res.get("retried_reason")),
+                      retry_after=res.get("retry_after_s"))
 
 
 def retried_lower(result: dict[str, Any] | None, plan_id: str | None = None) -> bool:
@@ -247,20 +346,94 @@ def retried_lower(result: dict[str, Any] | None, plan_id: str | None = None) -> 
     return any(r.get("status") == "executed" and r.get("retried_reason") == EMPTY_AFTER_REASONING for r in rows)
 
 
-def row_failure(row: dict[str, Any] | None) -> dict[str, str] | None:
+def row_failure(row: dict[str, Any] | None) -> dict[str, Any] | None:
     """A benchmark row that has no usable answer, in plain words (None when it answered)."""
     if not row:
         return None
     status, detail = row.get("status") or "ok", row.get("status_detail") or ""
     if status == "rate_limited":
-        return error_view("rate_limited", detail)
+        kind = classify_error(detail)
+        return error_view(kind if kind == "quota_exhausted" else "rate_limited", detail)
     if status != "ok":
         return error_view(classify_error(detail), detail or status)
     if not row.get("abstained") and (row.get("answer") or "").strip():
         return None
     term = row.get("termination") or ""
-    kind = {"budget_exhausted": "budget_exhausted", "deadline_exceeded": "timeout"}.get(term, "unknown")
+    kind = term if term in ("budget_exhausted", "deadline_exceeded") else "unknown"
     return error_view(kind, f"termination: {term}" if term else "no answer text returned")
+
+
+# ---------------------------------------------------------------- success tags (small, neutral, never alarming)
+
+RETRIED_TAG = "Retried with less thinking"
+TRUNCATED_TEXT = "This answer was cut off because it hit the length limit."
+NOTE_TAG = {
+    "retried_lower_effort": RETRIED_TAG,
+    "truncated": "Answer was cut off",
+    "not_verified": "Not verified",
+    "retrieval_empty": "No matching documents, answered from general knowledge",
+    "calculator_failed": "Calculator failed, answered by the AI directly",
+    "trace_write_failed": "Not saved to the trace log",
+    "memory_unavailable": "Routing memory unavailable",
+}
+PROVIDER_LABEL = {"groq": "Groq", "gemini": "Gemini", "openai_compatible": "custom provider"}
+FALLBACK_WHY = {"rate_limited": "busy", "quota_exhausted": "out of free quota", "provider_down": "not responding",
+                "timeout": "too slow"}
+
+
+def _provider(provider_model: str | None) -> str:
+    p = (provider_model or "").split(":", 1)[0]
+    return PROVIDER_LABEL.get(p, p or "the main provider")
+
+
+def fallback_tag(res: dict[str, Any]) -> str:
+    """'Answered by backup model (Gemini) because Groq was busy'."""
+    return (f"Answered by backup model ({_provider(res.get('fallback_to'))}) because "
+            f"{_provider(res.get('fallback_from'))} was {FALLBACK_WHY.get(res.get('fallback_reason') or '', 'unavailable')}")
+
+
+def cache_age(result: dict[str, Any]) -> str:
+    c = result.get("cache") or {}
+    if c.get("age_text"):
+        return c["age_text"]
+    age = c.get("age_s", result.get("cached_age_s"))
+    if age is None:
+        return "earlier"
+    return "a few seconds" if age < 60 else ("1 minute" if age < 120 else f"{int(age // 60)} minutes")
+
+
+def answer_tags(result: dict[str, Any]) -> list[dict[str, str]]:
+    """Small neutral tags for an answer that worked: cached, retried, backup model, cut off, not verified, ...
+    From the API's notes; older results (no notes) still get the retried / cut-off tags from their nodes."""
+    tags: list[dict[str, str]] = []
+    if result.get("cached"):
+        tags.append({"type": "cached", "text": f"Instant: cached from {cache_age(result)} ago",
+                     "detail": "same question answered earlier; this request made 0 model calls and cost $0"})
+    notes = [n for n in result.get("notes") or [] if n.get("type") != "cached"]
+    for n in notes:
+        text = NOTE_TAG.get(n.get("type") or "") or n.get("text") or ""
+        if text:
+            tags.append({"type": n.get("type") or "note", "text": text, "detail": n.get("detail") or ""})
+    if not notes:
+        if retried_lower(result, result.get("final_answer_plan_id")):
+            tags.append({"type": "retried_lower_effort", "text": RETRIED_TAG, "detail": ""})
+        if any(r.get("truncated") and r.get("status") == "executed" for r in result.get("node_results") or []):
+            tags.append({"type": "truncated", "text": NOTE_TAG["truncated"], "detail": ""})
+    seen, out = set(), []
+    for t in tags:
+        if t["text"] not in seen:
+            seen.add(t["text"])
+            out.append(t)
+    return out
+
+
+def run_metrics(result: dict[str, Any]) -> dict[str, Any]:
+    """The numbers that describe how this answer was PRODUCED: for a cached answer, the original run's
+    (this request itself made 0 calls and cost $0). Used for metric cards and Compare, so a cached side never looks
+    faster or cheaper than a fresh run."""
+    if result.get("cached") and result.get("original_metrics"):
+        return result["original_metrics"]
+    return result.get("metrics") or {}
 
 
 # ---------------------------------------------------------------- attempts (original plan, amended plan)
@@ -403,8 +576,13 @@ def _node_sub(node: dict, res: dict | None, models: dict[str, str]) -> str:
     if nf:
         return f"✗ {nf['short']}"
     if res and res.get("model"):
-        return model_label(res) + (" · retried" if res.get("retried_reason") == EMPTY_AFTER_REASONING
-                                   and res.get("status") == "executed" else "")
+        tags = ""
+        if res.get("status") == "executed":
+            if res.get("retried_reason") == EMPTY_AFTER_REASONING:
+                tags += " · retried"
+            if res.get("fallback_from"):
+                tags += " · backup"
+        return model_label(res) + tags
     return models.get(t, "")
 
 
@@ -508,7 +686,9 @@ def layout_graph(result: dict[str, Any], models: dict[str, str] | None = None) -
                     status = "failed"
                 nd = {"key": f"a{k}:{n['id']}", "kind": "node", "node_id": n["id"], "type": n["type"],
                       "tier": TIER.get(n["type"], "tool"), "label": n["type"].upper(),
-                      "sub": _node_sub(n, res, models),
+                      "sub": _node_sub(n, res, models) + (" · cached" if result.get("cached") and res
+                                                          and res.get("status") == "executed" and res.get("model")
+                                                          else ""),
                       "x": mid - row_w / 2 + col * (NODE_W + GAP_X), "y": rows_top + layer_i * (NODE_H + GAP_Y),
                       "w": NODE_W, "h": NODE_H, "layer": layer_i, "lane": k,
                       "shape": "diamond" if n["type"] == "verify" else "rect",
@@ -591,7 +771,14 @@ def _node_line(node: dict, res: dict, plan_node: dict, escalation: bool) -> dict
         return {"g": "○", "cls": "dim", "name": t, "text": f"{tag}skipped · {cond} is false", "right": ""}
     if status in ("failed", "not_implemented"):
         nf = node_failure(res) or error_view("unknown")
-        return {"g": "✗", "cls": "red", "name": t, "text": f"{tag}failed · {nf['title']}",
+        text = f"{tag}failed · {nf['title']}"
+        if res.get("fallback_from"):
+            text += f" (backup {_provider(res.get('fallback_to'))} failed too)"
+        elif res.get("retried_reason") == EMPTY_AFTER_REASONING:
+            efforts = [a.get("reasoning_effort") or "default" for a in res.get("effort_attempts") or []]
+            if len(efforts) == 2:
+                text += f" → retried at {efforts[1]} → empty again"
+        return {"g": "✗", "cls": "red", "name": t, "text": text,
                 "right": fmt_ms(res.get("latency_ms")) if res.get("latency_ms") else ""}
     reason = res.get("reason") or ""
     if t == "retrieve":
@@ -617,7 +804,13 @@ def _node_line(node: dict, res: dict, plan_node: dict, escalation: bool) -> dict
         if res.get("truncated"):
             text += " · TRUNCATED"
     if res.get("retried_reason") == EMPTY_AFTER_REASONING:
-        text += f" · {RETRIED_TAG.lower()}"
+        efforts = [a.get("reasoning_effort") or "default" for a in res.get("effort_attempts") or []]
+        text += (f" · ✗ ran out of space while thinking → retried at {efforts[1]} → answered" if len(efforts) == 2
+                 else f" · {RETRIED_TAG.lower()}")
+    if res.get("fallback_from"):
+        text += (f" · {_provider(res.get('fallback_from'))} was "
+                 f"{FALLBACK_WHY.get(res.get('fallback_reason') or '', 'unavailable')} → answered by backup "
+                 f"({_provider(res.get('fallback_to'))})")
     right = fmt_ms(res.get("latency_ms")) if (res.get("latency_ms") or 0) > 0 else ""
     return {"g": "●", "cls": "green" if not escalation else "amber", "name": t, "text": tag + text, "right": right}
 
@@ -709,7 +902,7 @@ def build_replay(result: dict[str, Any], layout: dict[str, Any]) -> dict[str, An
                         "line": {"g": "!", "cls": "amber", "name": "budget",
                                  "text": f"escalation refused · {esc.get('reason', '')}", "right": ""}})
 
-    m = result.get("metrics") or {}
+    m = run_metrics(result)
     conf = result.get("confidence")
     done_bits = [f"confidence {conf:.2f}" if conf is not None else "no confidence score",
                  f"total {fmt_ms(m.get('total_latency_ms'))}", fmt_usd(m.get("estimated_cost_usd"))]
@@ -719,6 +912,9 @@ def build_replay(result: dict[str, Any], layout: dict[str, Any]) -> dict[str, An
     fv = failure_view(result)
     if fv:      # plain words first: what went wrong, then the numbers
         done_bits = [f"not answered · {fv['title']}", *done_bits[1:]]
+    if result.get("cached"):   # the steps above are the ORIGINAL run; this request was answered from the cache
+        done_bits.append(f"original run · this time answered instantly from the cache ({cache_age(result)} old): "
+                         "0 calls, $0")
     raw.append({"stage": "done", "fixed": True, "node": "s:output",
                 "line": {"g": "✗" if fv else "!" if bad else "✓", "cls": "red" if fv else "amber" if bad else "green",
                          "name": "done",
@@ -773,7 +969,8 @@ def title_view(text: str, limit: int = 160) -> dict[str, Any]:
 
 def metric_strip(result: dict[str, Any]) -> list[dict[str, Any]]:
     cx = result.get("complexity") or {}
-    m = result.get("metrics") or {}
+    m = run_metrics(result)          # a cached answer shows the ORIGINAL run's numbers, labelled as such
+    cached = bool(result.get("cached"))
     term = result.get("termination_reason") or ""
     stopped_early = term not in ("confidence_met", "baseline_complete", "")
     lat = m.get("total_latency_ms")
@@ -789,9 +986,10 @@ def metric_strip(result: dict[str, Any]) -> list[dict[str, Any]]:
          "text": "n/a", "sub": cx.get("category", "fixed pipeline").replace("_", " ") if cx
          else "fixed pipeline: not estimated"},
         {"label": "LATENCY", "value": None if lat is None else lat / 1000, "decimals": 2, "prefix": "",
-         "suffix": " s", "sub": f"{m.get('model_calls', 0)} model call{'' if m.get('model_calls', 0) == 1 else 's'}"},
+         "suffix": " s", "sub": ("original run · now instant" if cached else
+                                 f"{m.get('model_calls', 0)} model call{'' if m.get('model_calls', 0) == 1 else 's'}")},
         {"label": "EST. COST", "value": m.get("estimated_cost_usd"), "decimals": 6, "prefix": "$", "suffix": "",
-         "sub": "at reference prices"},
+         "sub": "original run · now $0, 0 calls" if cached else "at reference prices"},
         {"label": "CONFIDENCE", "value": result.get("confidence"), "decimals": 2, "prefix": "", "suffix": "",
          "text": conf_text, "sub": conf_sub},
         {"label": "ESCALATIONS", "value": result.get("escalation_count", 0), "decimals": 0, "prefix": "",
@@ -822,7 +1020,7 @@ def answer_view(result: dict[str, Any]) -> dict[str, Any]:
     fv = failure_view(result)
     if fv:      # no answer: the failure card says why (plain words + the raw error), so no warning line
         return {"text": "", "tools": tools, "warning": None, "mock": bool(result.get("mock")), "failure": fv,
-                "retried": False}
+                "retried": False, "tags": [], "cached": bool(result.get("cached"))}
     if result.get("low_confidence"):
         ev = final_evaluation(result)
         reason = TERMINATION_TEXT.get(result.get("termination_reason", ""), "")
@@ -831,8 +1029,12 @@ def answer_view(result: dict[str, Any]) -> dict[str, Any]:
         warn = "LOW CONFIDENCE · " + reason
     if result.get("error"):
         warn = (warn + " · " if warn else "") + "ERROR · " + str(result["error"])[:200]
+    tags = answer_tags(result)
+    notes = [t for t in tags if t["type"] in ("truncated", "escalation_failed", "budget_exhausted")]
+    lines = [TRUNCATED_TEXT if t["type"] == "truncated" else t["text"] for t in notes]
     return {"text": text, "tools": tools, "warning": warn, "mock": bool(result.get("mock")), "failure": None,
-            "retried": retried_lower(result, final_pid)}
+            "retried": retried_lower(result, final_pid), "tags": [t for t in tags if t not in notes],
+            "notes": lines, "cached": bool(result.get("cached"))}
 
 
 def confidence_view(result: dict[str, Any]) -> dict[str, Any] | None:
@@ -869,6 +1071,10 @@ def _row_note(r: dict[str, Any]) -> str:
     nf = node_failure(r)
     if nf:
         return nf["title"]
+    if r.get("fallback_from"):
+        parts = [f"{_provider(a.get('provider'))}: {a.get('output_tokens', 0)} tok, {fmt_usd(a.get('cost_usd'))}"
+                 for a in r.get("fallback_attempts") or []]
+        return fallback_tag(r) + (" · " + " → ".join(parts) if parts else "")
     if r.get("retried_reason") == EMPTY_AFTER_REASONING:
         parts = [f"{a.get('reasoning_effort') or 'default'}: {a.get('output_tokens', 0)} tok, "
                  f"{fmt_usd(a.get('cost_usd'))}{' (empty)' if a.get('empty') else ''}"
@@ -920,7 +1126,11 @@ def nodes_run(result: dict[str, Any]) -> int:
 
 
 def compare_rows(adaptive: dict[str, Any], baseline: dict[str, Any]) -> list[dict[str, Any]]:
-    a, b = adaptive.get("metrics") or {}, baseline.get("metrics") or {}
+    """Each side's numbers (a CACHED side shows its original run's numbers, so it never looks faster or cheaper
+    than a fresh run). If a side failed, the deltas say "not comparable" instead of a number."""
+    a, b = run_metrics(adaptive), run_metrics(baseline)
+    failed = [name for name, r in (("NeuroRoute", adaptive), ("fixed pipeline", baseline)) if is_failed(r)]
+    not_comparable = ("NOT COMPARABLE: " + " AND ".join(failed).upper() + " FAILED") if failed else None
     spec = [
         ("LATENCY", "latency", a.get("total_latency_ms"), b.get("total_latency_ms"), fmt_ms),
         ("EST. COST", "cost", a.get("estimated_cost_usd"), b.get("estimated_cost_usd"), fmt_usd),
@@ -935,7 +1145,7 @@ def compare_rows(adaptive: dict[str, Any], baseline: dict[str, Any]) -> list[dic
         top = max(av or 0, bv or 0)
         rows.append({"label": label, "kind": kind, "a": av, "b": bv, "a_text": fmt(av), "b_text": fmt(bv),
                      "a_frac": (av or 0) / top if top else 0.0, "b_frac": (bv or 0) / top if top else 0.0,
-                     "delta": delta_text(d, kind), "better": d["better"]})
+                     "delta": not_comparable or delta_text(d, kind), "better": None if not_comparable else d["better"]})
     return rows
 
 
@@ -1201,7 +1411,7 @@ def compare_headline(adaptive: dict[str, Any], baseline: dict[str, Any]) -> dict
         return {"lead": "Only NeuroRoute answered · ", "emph": "the fixed pipeline did not", "tail": f": {fb['title']}"}
     if fa:
         return {"lead": "Only the fixed pipeline answered · ", "emph": "NeuroRoute did not", "tail": f": {fa['title']}"}
-    a, b = adaptive.get("metrics") or {}, baseline.get("metrics") or {}
+    a, b = run_metrics(adaptive), run_metrics(baseline)
     c = delta(a.get("estimated_cost_usd"), b.get("estimated_cost_usd"))
     lat = delta(a.get("total_latency_ms"), b.get("total_latency_ms"))
     if c["diff"] is None or c["better"] is None:
@@ -1582,6 +1792,7 @@ def trace_rows(traces: list[dict[str, Any]], query: str = "") -> list[dict[str, 
         out.append({"request_id": t.get("request_id"), "time": (t.get("timestamp") or "")[:19].replace("T", " "),
                     "memory": mv["short"] if mv else ("off" if t.get("mode") == "adaptive" else "not used (fixed)"),
                     "failure": (failure_view(normalize(t)) or {}).get("title"),
+                    "cached": bool(t.get("cached")),
                     "learned": bool(mv and mv["changed"]),
                     "text": text if len(text) <= 70 else text[:69].rstrip() + "…", "has_image": bool(t.get("has_image")),
                     "complexity": cx.get("score"), "category": cx.get("category"),
@@ -1677,3 +1888,38 @@ def confidence_quality_headline(cq: dict[str, Any] | None) -> dict[str, str]:
     word = "better than chance" if auc > 0.5 else ("no better than chance" if auc == 0.5 else "worse than chance")
     return {"lead": "Confidence ranks right above wrong answers ", "emph": f"AUROC {auc:.2f}",
             "tail": f", {word} (n = {cq['n']}; small n, not a calibration)"}
+
+
+# ================================================================ status strip (Route page, from /health)
+
+def status_strip(health: dict[str, Any] | None, recent_error: dict[str, Any] | None = None) -> list[dict[str, str]]:
+    """[{label, value, tone}]: API reachable, REAL or MOCK, and per provider OK / busy / not configured.
+    Built only from /health and the dashboard's own last error; never shows any key."""
+    if health is None:
+        return [{"label": "API", "value": "not reachable", "tone": "bad"}]
+    mock = bool(health.get("mock"))
+    items = [{"label": "API", "value": "reachable", "tone": "ok"},
+             {"label": "MODE", "value": "MOCK (simulated, no real calls)" if mock else "REAL", "tone":
+              "warn" if mock else "ok"}]
+    roles = health.get("roles") or {}
+    used = {r.get("provider") for r in roles.values() if r.get("provider")}
+    used |= {f.get("provider") for f in (health.get("fallbacks") or {}).values() if f.get("provider")}
+    providers = health.get("providers") or {}
+    busy_kind = (recent_error or {}).get("kind")
+    for name in sorted(p for p in used if p):
+        p = providers.get(name) or {}
+        label = PROVIDER_LABEL.get(name, name).upper()
+        ago = p.get("rate_limited_s_ago")
+        if mock:
+            value, tone = "not needed in mock mode", "warn"
+        elif not p.get("key_set"):
+            value, tone = "not configured", "bad"
+        elif (p.get("blocked_for_s") or 0) > 0 or (ago is not None and ago < 300):
+            value = f"busy (rate limited {ago:.0f} s ago)" if ago is not None else "busy"
+            tone = "warn"
+        else:
+            value, tone = "OK", "ok"
+        items.append({"label": label, "value": value, "tone": tone})
+    if busy_kind in ("rate_limited", "quota_exhausted") and not mock:
+        items.append({"label": "LAST ERROR", "value": ERROR_TEXT[busy_kind]["short"], "tone": "warn"})
+    return items

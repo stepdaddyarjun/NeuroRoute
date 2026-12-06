@@ -9,7 +9,12 @@
   include_reasoning=false, so reasoning text never enters the answer (Qwen's <think> blocks are stripped)
 - errors are returned as status="error" with text=None (never an invented answer), redacted
 - empty answer after reasoning (text empty, finish_reason "length"): ONE retry at the next lower reasoning effort
-  (high -> medium -> low); both requests are recorded (effort_attempts, retried_reason="empty_after_reasoning")
+  (high -> medium -> low; Qwen also low -> none); both requests are recorded (effort_attempts,
+  retried_reason="empty_after_reasoning")
+- reliability session: every failure gets an error_type (core/errors.py): rate_limited, quota_exhausted, timeout,
+  provider_down, invalid_key, model_not_found, content_blocked, bad_request, bad_response. A 429 with Retry-After
+  blocks the shared provider throttle for that long, so other requests wait (or fail fast) instead of each
+  hitting the same 429. A queue wait over max_queue_wait_s fails fast as rate_limited.
 """
 from __future__ import annotations
 
@@ -22,8 +27,9 @@ from typing import Any
 import openai
 
 from neuroroute.adapters.base import Message, clean_output, guard_image
-from neuroroute.adapters.throttle import Throttle
+from neuroroute.adapters.throttle import Throttle, ThrottleWaitTooLong
 from neuroroute.core.config import AdapterSettings, is_gpt_oss
+from neuroroute.core.errors import ErrorType
 from neuroroute.core.redact import redact
 from neuroroute.core.schemas import (RETRIED_EMPTY_AFTER_REASONING, CallStatus, EffortAttempt, LLMCallResult,
                                      ModelRole)
@@ -66,8 +72,57 @@ def _is_retryable(exc: Exception) -> bool:
     return code is not None and (code == 429 or 500 <= code < 600)
 
 
-# The one step down used when a reasoning model returns an empty answer. "low" has nothing lower: no retry.
+# The one step down used when a reasoning model returns an empty answer. gpt-oss: "low" has nothing lower (no
+# retry). Qwen 3 also accepts "none" (no hidden reasoning at all), so low -> none there.
 LOWER_EFFORT = {"high": "medium", "medium": "low"}
+LOWER_EFFORT_QWEN = {**LOWER_EFFORT, "low": "none"}
+
+
+def lower_effort(model: str, effort: str | None) -> str | None:
+    table = LOWER_EFFORT_QWEN if "qwen" in model.lower() else LOWER_EFFORT
+    return table.get(effort or "")
+
+
+# Provider finish reasons that mean "refused for safety" (OpenAI: content_filter; Gemini: SAFETY / blocked ...).
+BLOCKED_FINISH = {"content_filter", "safety", "blocked", "prohibited_content", "spii", "blocklist"}
+_BLOCKED_WORDS = ("safety", "blocked", "content_filter", "content filter", "prohibited")
+_PER_MINUTE_WORDS = ("per minute", "(rpm)", "(tpm)", "requests per min", "tokens per min")
+_QUOTA_WORDS = ("per day", "daily", "(rpd)", "(tpd)", "quota")
+_GONE_WORDS = ("decommissioned", "model_not_found", "does not exist", "no longer supported", "deprecated")
+
+
+def classify_exception(exc: Exception, retry_after: float | None, quota_after_s: float = 300) -> ErrorType:
+    """Which ErrorType a failed request is (see core/errors.py for what each means to a person)."""
+    if isinstance(exc, ThrottleWaitTooLong):    # our own queue: a very long wait means the provider's quota is out
+        return ErrorType.quota_exhausted if exc.wait_s > quota_after_s else ErrorType.rate_limited
+    if isinstance(exc, openai.APITimeoutError) or "timeout" in type(exc).__name__.lower():
+        return ErrorType.timeout
+    if isinstance(exc, openai.APIConnectionError):
+        return ErrorType.provider_down
+    code = _status_code(exc)
+    msg = str(exc).lower()
+    if code == 429:
+        if any(w in msg for w in _PER_MINUTE_WORDS):
+            return ErrorType.rate_limited
+        if any(w in msg for w in _QUOTA_WORDS) or (retry_after is not None and retry_after > quota_after_s):
+            return ErrorType.quota_exhausted
+        return ErrorType.rate_limited
+    if code in (401, 403):
+        return ErrorType.invalid_key
+    if code == 404 or (code is not None and 400 <= code < 500 and any(w in msg for w in _GONE_WORDS)):
+        return ErrorType.model_not_found
+    if code is not None and 400 <= code < 500 and any(w in msg for w in _BLOCKED_WORDS):
+        return ErrorType.content_blocked
+    if code is not None and 500 <= code < 600:
+        return ErrorType.provider_down
+    if code is not None and 400 <= code < 500:
+        return ErrorType.bad_request
+    if isinstance(exc, (openai.APIResponseValidationError, ValueError, TypeError, AttributeError, IndexError,
+                        KeyError)):
+        return ErrorType.bad_response
+    if "connect" in type(exc).__name__.lower():
+        return ErrorType.provider_down
+    return ErrorType.unknown
 
 
 def _empty_after_reasoning(r: LLMCallResult) -> bool:
@@ -132,7 +187,7 @@ class OpenAICompatAdapter:
         guard_image(self.role, messages)
         kwargs = self._kwargs(messages, max_tokens, temperature, json_mode)
         first = self._request(kwargs, self.reasoning_effort)
-        lower = LOWER_EFFORT.get(self.reasoning_effort or "")
+        lower = lower_effort(self.model, self.reasoning_effort)
         if not (_empty_after_reasoning(first) and lower):
             return first
         second = self._request({**kwargs, "reasoning_effort": lower}, lower)
@@ -160,32 +215,55 @@ class OpenAICompatAdapter:
         attempts = 0
         while True:
             attempts += 1
-            self.throttle.wait()
             try:
+                self.throttle.wait(self.settings.max_queue_wait_s)
                 resp = self.client.chat.completions.create(**kwargs)
             except Exception as exc:  # noqa: BLE001 - every failure becomes a recorded error result
-                retry_after = _retry_after_seconds(exc)
+                retry_after = exc.wait_s if isinstance(exc, ThrottleWaitTooLong) else _retry_after_seconds(exc)
                 code = _status_code(exc)
                 label = f"HTTP {code}" if code else type(exc).__name__
                 message = redact(f"{label}: {exc}")[:500]
+                kind = classify_exception(exc, retry_after, self.settings.quota_after_s)
+                if code == 429:      # tell every other request on this provider to hold back too
+                    if retry_after is not None:
+                        self.throttle.block_for(retry_after)
+                    else:
+                        self.throttle.mark_rate_limited()
                 if _is_retryable(exc) and attempts <= self.settings.max_retries:
                     delay = retry_after if retry_after is not None \
                         else self.settings.backoff_base_s * (2 ** (attempts - 1))
-                    if delay <= self.settings.backoff_max_s:
+                    if delay <= self.settings.backoff_max_s and kind != ErrorType.quota_exhausted:
                         self._sleep(delay)
                         continue
                     message += f" (server asked to wait {delay:.0f}s - likely a free-tier limit; not waiting)"
-                return self._result(CallStatus.error, start, attempts, effort, error=message)
+                return self._result(CallStatus.error, start, attempts, effort, error=message, error_type=kind.value,
+                                    retry_after_s=round(retry_after, 1) if retry_after is not None else None)
 
-            usage = getattr(resp, "usage", None)
-            choice = resp.choices[0] if getattr(resp, "choices", None) else None
-            text = clean_output(choice.message.content if choice and choice.message else None)
-            finish = getattr(choice, "finish_reason", None) if choice else None
+            try:
+                usage = getattr(resp, "usage", None)
+                choice = resp.choices[0] if getattr(resp, "choices", None) else None
+                if choice is None:
+                    raise ValueError("the reply had no choices")
+                raw_text = choice.message.content if choice.message else None
+                if raw_text is not None and not isinstance(raw_text, str):
+                    raise ValueError(f"the reply's content is a {type(raw_text).__name__}, not text")
+                text = clean_output(raw_text)
+                finish = getattr(choice, "finish_reason", None)
+                input_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+                output_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+                return self._result(CallStatus.error, start, attempts, effort, error_type=ErrorType.bad_response.value,
+                                    error=redact(f"malformed reply: {type(exc).__name__}: {exc}")[:500])
+            if isinstance(finish, str) and finish.lower() in BLOCKED_FINISH and not text:
+                return self._result(CallStatus.error, start, attempts, effort, finish_reason=finish,
+                                    error_type=ErrorType.content_blocked.value,
+                                    input_tokens=input_tokens, output_tokens=output_tokens,
+                                    usage_reported=usage is not None,
+                                    error=f"the provider blocked the reply (finish_reason={finish!r})")
             return self._result(
                 CallStatus.ok, start, attempts, effort, text=text,
                 finish_reason=finish, truncated=finish == "length",
-                input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
-                output_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+                input_tokens=input_tokens, output_tokens=output_tokens,
                 reasoning_tokens=_reasoning_tokens(usage) if usage is not None else None,
                 usage_reported=usage is not None,
             )

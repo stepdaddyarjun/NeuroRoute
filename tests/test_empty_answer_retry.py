@@ -192,6 +192,7 @@ def test_both_attempts_empty_is_a_clear_failure_never_an_invented_answer(tmp_pat
 
 from dashboard import viewmodel as vm   # noqa: E402
 from dashboard.components.ui import failure_html  # noqa: E402
+from html import unescape  # noqa: E402
 
 RAW = {
     "empty_after_reasoning": "model returned an empty answer",
@@ -199,7 +200,8 @@ RAW = {
     "timeout": "APITimeoutError: Request timed out.",
     "budget_exhausted": "no answer produced - a0 llm_strong: skipped: budget exhausted",
     "missing_key": "Missing GROQ_API_KEY (needed because STRONG_LLM_PROVIDER=groq)",
-    "unreachable": "APIConnectionError: Connection error.",
+    "provider_down": "APIConnectionError: Connection error.",
+    "api_unreachable": "No API is answering at http://127.0.0.1:8000.",
     "unknown": "ValueError: something odd",
 }
 
@@ -209,18 +211,19 @@ def test_each_error_kind_has_a_plain_message(kind):
     assert vm.classify_error(RAW[kind]) == kind
     fv = vm.error_view(kind, RAW[kind])
     assert fv["title"] and fv["explain"] and fv["try"] and fv["raw"] == RAW[kind]
-    page = failure_html(fv)
+    page = unescape(failure_html(fv))
     assert fv["title"] in page and fv["explain"] in page and "Technical details" in page
     assert "None" not in page and "nan" not in page.replace("explanation", "")
 
 
 def test_rate_limit_message_says_wait_about_30_seconds():
     fv = vm.error_view("rate_limited")
-    assert fv["title"] == "The free AI service is busy" and "30 seconds" in fv["try"]
+    assert fv["title"] == "The free AI service is busy right now." and fv["try"] == "Try again in about 30 seconds."
+    assert vm.error_view("rate_limited", retry_after=12)["try"] == "Try again in about 12 seconds."
 
 
 def test_dashboard_to_api_errors_are_mapped():
-    assert vm.api_error_view({"kind": "offline", "message": "No API is answering at x"})["kind"] == "unreachable"
+    assert vm.api_error_view({"kind": "offline", "message": "No API is answering at x"})["kind"] == "api_unreachable"
     assert vm.api_error_view({"kind": "timeout", "message": "The API did not answer within 150 s"})["kind"] == "timeout"
     assert vm.api_error_view({"kind": "http", "message": "HTTP 503: Missing GROQ_API_KEY (...)"})["kind"] == "missing_key"
     assert vm.api_error_view(None) is None
@@ -229,8 +232,8 @@ def test_dashboard_to_api_errors_are_mapped():
 def test_empty_message_only_claims_a_retry_when_there_was_one():
     retried = {"status": "failed", "error": EMPTY_ANSWER_ERROR, "retried_reason": "empty_after_reasoning"}
     plain = {"status": "failed", "error": EMPTY_ANSWER_ERROR}
-    assert "lower thinking level" in vm.node_failure(retried)["explain"]
-    assert "lower thinking level" not in vm.node_failure(plain)["explain"]
+    assert "We retried with less thinking" in vm.node_failure(retried)["explain"]
+    assert "retried" not in vm.node_failure(plain)["explain"]
 
 
 def test_budget_termination_without_a_failed_call():
@@ -280,7 +283,7 @@ def test_failed_route_in_every_viewmodel_place(failed_responses):
     assert next(n for n in layout["nodes"] if n["key"] == "s:output")["sub"].startswith("not answered · ")
     lines = [s["line"]["text"] for s in vm.build_replay(res, layout)["steps"]]
     assert any(fv["title"] in ln for ln in lines if ln.startswith("not answered"))
-    assert any("failed · The model ran out of thinking room" in ln for ln in lines)
+    assert any("failed · The AI model ran out of space while thinking." in ln for ln in lines)
     texts = [m.get("text") for m in vm.metric_strip(res) if m["value"] is None]
     assert "none" in texts
     for text in lines + [str(vm.metric_strip(res)), str(vm.node_rows(res))]:
@@ -293,18 +296,19 @@ def test_failed_baseline_and_compare_headline(failed_responses):
     b = vm.normalize(copy.deepcopy(failed_responses["baseline_failed"]))
     assert vm.failure_view(a) is None and vm.failure_view(b)["kind"] == "empty_after_reasoning"
     h = vm.compare_headline(a, b)
-    assert h["emph"] == "the fixed pipeline did not" and "thinking room" in h["tail"]
+    assert h["emph"] == "the fixed pipeline did not" and "ran out of space while thinking" in h["tail"]
     r429 = vm.normalize(copy.deepcopy(failed_responses["baseline_429"]))
-    assert vm.failure_view(r429)["title"] == "The free AI service is busy"
+    assert vm.failure_view(r429)["title"] == "The free AI service is busy right now."
 
 
 def test_retried_answer_gets_the_tag(failed_responses):
     res = vm.normalize(copy.deepcopy(failed_responses["route_retried"]))
     av = vm.answer_view(res)
     assert av["failure"] is None and av["retried"] is True
-    assert any("Retried at lower thinking level" in r["note"] for r in vm.node_rows(res))
+    assert any("Retried with less thinking" in r["note"] for r in vm.node_rows(res))
+    assert "Retried with less thinking" in [t["text"] for t in av["tags"]]
     lines = [s["line"]["text"] for s in vm.build_replay(res, vm.layout_graph(res))["steps"]]
-    assert any("retried at lower thinking level" in ln for ln in lines)
+    assert any("ran out of space while thinking → retried at medium → answered" in ln for ln in lines)
 
 
 def test_trace_rows_mark_failures(failed_responses, tmp_path):
@@ -313,7 +317,7 @@ def test_trace_rows_mark_failures(failed_responses, tmp_path):
                   "node_results": res["node_results"], "abstained": True, "final_answer": res["final_answer"],
                   "termination_reason": res["termination_reason"], "error": res["error"], "input_text": "q"}
     (row,) = vm.trace_rows([trace_like])
-    assert row["failure"] == "The model ran out of thinking room"
+    assert row["failure"] == "The AI model ran out of space while thinking."
 
 
 def test_benchmark_rows_in_plain_words():
@@ -339,8 +343,8 @@ def test_dashboard_shows_plain_failures_and_try_again(monkeypatch, failed_respon
     at.button(key="go_compare").click().run()
     assert not at.exception
     page = _html(at)
-    assert "Not answered: <em>The model ran out of thinking room</em>" in page
-    assert "The free AI service is busy" in page and "Wait about 30 seconds" in page
+    assert "Not answered: <em>The AI model ran out of space while thinking.</em>" in page
+    assert "The free AI service is busy right now." in page and "Try again in about 30 seconds." in page
     assert "Technical details" in page and "HTTP 429" in page
     keys = {b.key for b in at.button}
     assert {"retry_answer", "retry_cmp_us", "retry_cmp_them"} <= keys
@@ -360,7 +364,7 @@ def test_dashboard_shows_the_retried_tag(monkeypatch, failed_responses):
     at.button(key="chip_2").click().run()
     at.button(key="go_route").click().run()
     assert not at.exception
-    assert "Retried at lower thinking level" in _html(at)
+    assert "Retried with less thinking" in _html(at)
 
 
 def test_dashboard_api_offline_during_route_is_plain(monkeypatch):
@@ -372,5 +376,6 @@ def test_dashboard_api_offline_during_route_is_plain(monkeypatch):
     at.button(key="chip_2").click().run()
     at.button(key="go_route").click().run()
     page = _html(at)
-    assert "The service could not be reached" in page and "No API is answering" in page
+    assert "NeuroRoute&#x27;s server isn&#x27;t running or can&#x27;t be reached." in page
+    assert "No API is answering" in page
     assert "retry" in {b.key for b in at.button}

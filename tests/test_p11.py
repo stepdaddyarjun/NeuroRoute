@@ -36,6 +36,13 @@ def test_sources_are_named_and_duplicate_ids_refused(tmp_path):
 
 
 @pytest.fixture
+def settings(settings):
+    """Benchmarks always run with provider fallback OFF (reliability session; asserted by run_benchmark)."""
+    from neuroroute.benchmark.runner import benchmark_settings
+    return benchmark_settings(settings)
+
+
+@pytest.fixture
 def mock_run(settings, tracer, tmp_path):
     router = NeuroRouter(settings, trace_logger=tracer)
     cases, src = load_sources([DEV, HELD])

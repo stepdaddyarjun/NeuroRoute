@@ -168,7 +168,7 @@ def test_invalid_verifier_json_is_missing_not_pass(router):
     t = router(f).route(RouteRequest(text=HIGH_RISK))
     first = t.confidence_signals["evaluations"][0]
     v = next(s for s in first["signals"] if s["name"] == "verifier")
-    assert v["applies"] is False and "MISSING" in v["detail"]
+    assert v["passed"] is None and v["value"] == 0.5 and "MISSING" in v["detail"]   # lowers confidence, never a pass
     assert "verifier_missing" in first["blocking_failures"] and not first["accepted"]
     assert t.low_confidence and t.termination_reason != TR.confidence_met
     verify_results = [r for r in t.node_results if r.type == T.verify]

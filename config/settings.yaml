@@ -6,6 +6,8 @@ adapter:
   max_retries: 2           # only on 429 / 5xx
   backoff_base_s: 1.0      # 1s, 2s, ... unless the server sends Retry-After
   backoff_max_s: 20        # a Retry-After longer than this (e.g. a daily limit) is NOT waited for
+  max_queue_wait_s: 20     # several users at once: a longer wait for a free slot fails fast ("rate_limited")
+  quota_after_s: 300       # a 429 asking to wait longer than this is a daily/long quota ("quota_exhausted")
   default_max_tokens: 512
   # Output-token limit per role. Includes hidden reasoning tokens (gpt-oss, Qwen3), so long answers need more.
   # P2 real run: medium/strong answers were cut off at 512.

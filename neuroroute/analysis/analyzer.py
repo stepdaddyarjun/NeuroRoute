@@ -13,7 +13,13 @@ from neuroroute.core.schemas import InputAnalysis, Modality
 
 
 class InputError(ValueError):
-    """Bad user input (e.g. an invalid image). The API turns this into HTTP 400."""
+    """Bad user input (e.g. an invalid image). The API turns this into HTTP 400.
+    kind: input_empty | input_too_long | image_invalid (core/errors.py ErrorType); limit / length when known."""
+
+    def __init__(self, message: str, *, kind: str = "image_invalid", limit: int | None = None,
+                 length: int | None = None) -> None:
+        super().__init__(message)
+        self.kind, self.limit, self.length = kind, limit, length
 
 
 def _rx(*words: str) -> re.Pattern[str]:
@@ -84,7 +90,7 @@ def decode_image(image_b64: str, max_bytes: int) -> tuple[bytes, str]:
     if not raw:
         raise InputError("image is empty")
     if len(raw) > max_bytes:
-        raise InputError(f"image is {len(raw)} bytes; the limit is {max_bytes}")
+        raise InputError(f"image is {len(raw)} bytes; the limit is {max_bytes}", limit=max_bytes, length=len(raw))
     for magic, mime in _MAGIC.items():
         if raw.startswith(magic):
             return raw, mime
@@ -116,9 +122,10 @@ def split_sub_questions(text: str) -> list[str]:
 def analyze(text: str, image_b64: str | None = None, *, settings: AnalyzerSettings) -> InputAnalysis:
     text = (text or "").strip()
     if not text and not image_b64:
-        raise InputError("request has no text and no image")
+        raise InputError("request has no text and no image", kind="input_empty")
     if len(text) > settings.max_text_chars:
-        raise InputError(f"text is {len(text)} characters; the limit is {settings.max_text_chars}")
+        raise InputError(f"text is {len(text)} characters; the limit is {settings.max_text_chars}",
+                         kind="input_too_long", limit=settings.max_text_chars, length=len(text))
 
     modalities = [Modality.text] if text else []
     image_mime, image_bytes, data_url = None, 0, None

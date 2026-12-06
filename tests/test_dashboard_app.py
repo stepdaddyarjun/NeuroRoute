@@ -138,7 +138,7 @@ def test_failed_request_keeps_previous_result_and_offers_retry(monkeypatch, data
     assert not at.exception
     page = _html(at)
     # plain-English title first (bug fix after P12), the raw error still shown underneath
-    assert "The AI service key is missing or was refused" in page and "HTTP 503: Missing GROQ_API_KEY" in page
+    assert "This model isn&#x27;t set up correctly." in page and "HTTP 503: Missing GROQ_API_KEY" in page
     assert '<span class="k">REQUEST</span>' in page                         # previous result still shown
     assert at.button(key="retry")
 

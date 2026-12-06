@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from neuroroute.adapters.base import ModelAdapter, build_messages
 from neuroroute.adapters.factory import create_adapter
 from neuroroute.core.config import Settings, model_label
+from neuroroute.core.errors import ErrorType
 from neuroroute.core.pricing import PriceTable
 from neuroroute.core.redact import redact
 from neuroroute.core.schemas import (EMPTY_ANSWER_ERROR, LLM_NODE_TYPES, RETRIED_EMPTY_AFTER_REASONING, CallStatus,
@@ -200,15 +201,20 @@ class Executor:
         result = adapter.complete(messages, max_tokens=node.params.get("max_tokens"))
         cost = budget.charge(result)
         # A reasoning-effort retry: price each request on its own, so the trace shows what each one cost.
-        effort_attempts = [a.model_copy(update={"cost_usd": round(
-            budget.prices.reference_cost(result.model, a.input_tokens, a.output_tokens)[0], 8)})
-            for a in result.effort_attempts]
+        def priced(attempts):
+            return [a.model_copy(update={"cost_usd": round(budget.prices.reference_cost(
+                a.model or result.model, a.input_tokens, a.output_tokens)[0], 8)}) for a in attempts]
+
+        effort_attempts = priced(result.effort_attempts)
         common = dict(node_id=node.id, type=node.type, model=result.model,
                       model_label=model_label(result.model, result.reasoning_effort),
                       reasoning_effort=result.reasoning_effort, input_tokens=result.input_tokens,
                       output_tokens=result.output_tokens, reasoning_tokens=result.reasoning_tokens,
                       latency_ms=result.latency_ms, cost_usd=round(cost, 8),
-                      retried_reason=result.retried_reason, effort_attempts=effort_attempts)
+                      retried_reason=result.retried_reason, effort_attempts=effort_attempts,
+                      retry_after_s=result.retry_after_s, fallback_from=result.fallback_from,
+                      fallback_to=result.fallback_to, fallback_reason=result.fallback_reason,
+                      fallback_attempts=priced(result.fallback_attempts))
         retry_note = ""
         if result.retried_reason == RETRIED_EMPTY_AFTER_REASONING and len(effort_attempts) == 2:
             a, b = effort_attempts
@@ -217,6 +223,10 @@ class Executor:
                           f"retry at {b.reasoning_effort} "
                           + ("answered" if result.status == CallStatus.ok and result.text
                              else "was empty too" if b.empty else f"failed ({b.error})"))
+        if result.fallback_from:
+            retry_note += (f" - main provider {result.fallback_from} failed ({result.fallback_reason}); backup "
+                           f"{result.fallback_to} " + ("answered" if result.status == CallStatus.ok and result.text
+                                                       else "failed too"))
         if node.type == NodeType.verify and result.status == CallStatus.ok:
             v = parse_verdict(result.text)
             if v.verdict is None:
@@ -240,8 +250,14 @@ class Executor:
                                output_summary=_summary(result.text), **common),
                     NodeOutput(status=NodeStatus.executed, text=result.text, data={"truncated": result.truncated}))
         error = result.error or EMPTY_ANSWER_ERROR
+        if result.error_type:
+            error_type = result.error_type
+        elif result.finish_reason == "length":    # every output token went to hidden reasoning (retried or not)
+            error_type = ErrorType.empty_after_reasoning.value
+        else:                                     # the call worked but the reply had no text
+            error_type = ErrorType.bad_response.value
         return (NodeResult(status=NodeStatus.failed, reason="model call failed" + retry_note, error=redact(error),
-                           **common),
+                           error_type=error_type, **common),
                 NodeOutput(status=NodeStatus.failed))
 
     # ------------------------------------------------------------ main loop
@@ -319,7 +335,8 @@ class Executor:
                 result, output = self._run_model(node, analysis, outputs, budget, plan)
             except Exception as exc:  # noqa: BLE001 - recorded, never hidden, never replaced with invented text
                 result = NodeResult(node_id=node.id, type=node.type, status=NodeStatus.failed,
-                                    reason="node raised an error", error=redact(f"{type(exc).__name__}: {exc}")[:500])
+                                    reason="node raised an error", error=redact(f"{type(exc).__name__}: {exc}")[:500],
+                                    error_type=ErrorType.unknown.value)
                 output = NodeOutput(status=NodeStatus.failed)
             results.append(result)
             outputs[node.id] = output

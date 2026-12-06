@@ -93,7 +93,7 @@ def _inspector_data(result: dict[str, Any], layout: dict[str, Any]) -> dict[str,
     out: dict[str, dict] = {}
     res_by_key = {f"a{a['index']}:{r['node_id']}": r for a in vm.attempts(result) for r in a["results"]}
     cx = result.get("complexity") or {}
-    m = result.get("metrics") or {}
+    m = vm.run_metrics(result)        # a cached answer: the original run's numbers (this request cost $0)
     for n in layout["nodes"]:
         k = n["key"]
         if n["kind"] == "node":
@@ -113,6 +113,8 @@ def _inspector_data(result: dict[str, Any], layout: dict[str, Any]) -> dict[str,
                                        f"{mv.get('rule_tier')} → {mv.get('planned_tier')}"])
             if r.get("retried_reason") == vm.EMPTY_AFTER_REASONING:
                 rows.append(["retry", vm.RETRIED_TAG.lower()])
+            if r.get("fallback_from"):
+                rows.append(["backup", vm.fallback_tag(r)])
             note = (r.get("error") or r.get("reason") or "")[:260]
             if nf:      # plain words first, the raw error after them
                 note = f"{nf['title']}. {nf['explain']} Details: {note}"[:420]
@@ -153,7 +155,9 @@ def _inspector_data(result: dict[str, Any], layout: dict[str, Any]) -> dict[str,
                                ["confidence", f"{conf:.2f}" if conf is not None else
                                 "none (no answer to score)" if fv else "not scored"],
                                ["total", vm.fmt_ms(m.get("total_latency_ms"))],
-                               ["est. cost", vm.fmt_usd(m.get("estimated_cost_usd"))]],
+                               ["est. cost", vm.fmt_usd(m.get("estimated_cost_usd"))]]
+                      + ([["cached", f"answered from the cache ({vm.cache_age(result)} old): this request 0 calls, "
+                                     "$0; numbers above are the original run's"]] if result.get("cached") else []),
                       "note": (f"NOT ANSWERED: {fv['title']}. {fv['explain']} {fv['try']}" if fv
                                else "LOW CONFIDENCE" if result.get("low_confidence") else "")}
     return out
