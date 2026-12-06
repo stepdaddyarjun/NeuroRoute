@@ -1312,3 +1312,9 @@ at a dead port (any accidental internet call fails), `pytest -q` with this repo'
 - The voice sentence and the README "Try" examples were not re-run live this session (no real calls).
 
 **Next:** fill in the links, record the video, push, final live check on the hosted link.
+
+**After Session 5 (your request, 2026-12-06):** Gemini backups on for the hosted demo: render.yaml sets all 5
+`*_LLM_FALLBACK_PROVIDER=gemini` / `*_LLM_FALLBACK_MODEL=gemini-3-flash-preview` (used only when Groq is busy or
+down; needs GEMINI_API_KEY on Render; Gemini price is still TODO-VERIFY, free tier billed $0). tests/test_session4.py
+allows these keys to differ from .env.example (changed on purpose). Live demo and repo links filled in; still to fill:
+[VIDEO_URL] (README, SLIDES), [SLIDES_URL] (README). The backup has still not been seen live.

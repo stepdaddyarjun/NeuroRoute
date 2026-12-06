@@ -16,7 +16,7 @@ and the real dashboard code (Streamlit AppTest against `http://127.0.0.1:8000`).
 
 ## Before judging: the hosted link
 
-If the judges use the public link ([LIVE_DEMO_URL]) instead of your laptop:
+If the judges use the public link (https://neuroroute-ym1l.onrender.com) instead of your laptop:
 1. **Open it 5 minutes early** to wake it up (free hosting sleeps after 15 minutes without visitors; waking takes
    about a minute).
 2. **Run one question**, e.g. the **GREETING** chip, and wait for the answer (this also wakes the model provider).

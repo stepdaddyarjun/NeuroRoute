@@ -2,7 +2,7 @@
 
 ## For judges
 
-**Live demo: [LIVE_DEMO_URL] · Demo video: [VIDEO_URL] · Slides: [SLIDES_URL]**
+**Live demo: https://neuroroute-ym1l.onrender.com · Demo video: [VIDEO_URL] · Slides: [SLIDES_URL]**
 
 Free hosting: the first load can take ~1 minute while the server wakes up. The demo is rate-limited to stay free.
 
@@ -245,7 +245,7 @@ names the missing variable (for example `Missing GROQ_API_KEY ...`). It never fa
 
 ## Run it
 
-**No install needed to try it:** open the live demo link at the top ([LIVE_DEMO_URL]). The steps below run it on
+**No install needed to try it:** open the live demo link at the top (https://neuroroute-ym1l.onrender.com). The steps below run it on
 your own computer (Windows PowerShell). The hosted version runs on Linux via `python scripts/start_hosted.py`
 (see "Deploy" below).
 

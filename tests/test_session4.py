@@ -30,6 +30,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SECRETS = {"GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_COMPATIBLE_API_KEY", "DEMO_ACCESS_CODE"}
 # render.yaml may differ from .env.example only here (your Session 4 decision: the benchmark's effort)
 RENDER_OVERRIDES = {"STRONG_LLM_REASONING_EFFORT": "high", "NEUROROUTE_MOCK": "false", "NEUROROUTE_PUBLIC_DEMO": "true"}
+# ... and the Gemini backups (your decision after Session 5: backups on for the public demo)
+RENDER_OVERRIDES |= {f"{r}_LLM_FALLBACK_{k}": v for r in ("SMALL", "MEDIUM", "STRONG", "VISION", "VERIFIER")
+                     for k, v in (("PROVIDER", "gemini"), ("MODEL", "gemini-3-flash-preview"))}
 
 
 def _html(at: AppTest) -> str:

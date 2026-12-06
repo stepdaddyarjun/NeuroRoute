@@ -2,8 +2,8 @@
 # dashboard (0.0.0.0:$PORT, public). See README -> "Deploy (Render free tier)".
 # Values match .env.example, except STRONG_LLM_REASONING_EFFORT=high (as in the final-1 benchmark).
 # Secrets have `sync: false` and NO value: Render asks for them when you first apply the Blueprint.
-# Empty settings from .env.example (the *_FALLBACK_* backups, OPENAI_COMPATIBLE_*) are left out: unset and empty
-# mean the same thing to NeuroRoute. Add them later in Render -> Environment if you want a backup model.
+# Values match .env.example also EXCEPT the *_FALLBACK_* backups: set here to Gemini (empty in .env.example).
+# Empty settings from .env.example (OPENAI_COMPATIBLE_*) are left out: unset and empty mean the same thing.
 services:
   - type: web
     name: neuroroute
@@ -68,9 +68,30 @@ services:
         value: groq
       - key: AUDIO_MODEL
         value: whisper-large-v3-turbo
-      # --- Backup models: on (they only act when a role names a backup, see the note at the top)
+      # --- Backup models: Gemini free tier, used ONLY when Groq is busy or down (429 / 5xx / timeout), one try,
+      # budget-checked first. Needs GEMINI_API_KEY. Voice (AUDIO) has no backup.
       - key: NEUROROUTE_FALLBACK
         value: "true"
+      - key: SMALL_LLM_FALLBACK_PROVIDER
+        value: gemini
+      - key: SMALL_LLM_FALLBACK_MODEL
+        value: gemini-3-flash-preview
+      - key: MEDIUM_LLM_FALLBACK_PROVIDER
+        value: gemini
+      - key: MEDIUM_LLM_FALLBACK_MODEL
+        value: gemini-3-flash-preview
+      - key: STRONG_LLM_FALLBACK_PROVIDER
+        value: gemini
+      - key: STRONG_LLM_FALLBACK_MODEL
+        value: gemini-3-flash-preview
+      - key: VISION_LLM_FALLBACK_PROVIDER
+        value: gemini
+      - key: VISION_LLM_FALLBACK_MODEL
+        value: gemini-3-flash-preview
+      - key: VERIFIER_LLM_FALLBACK_PROVIDER
+        value: gemini
+      - key: VERIFIER_LLM_FALLBACK_MODEL
+        value: gemini-3-flash-preview
       # --- Defaults
       - key: NEUROROUTE_BUDGET_PRESET
         value: normal

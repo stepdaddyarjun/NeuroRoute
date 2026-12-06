@@ -5,8 +5,8 @@ Numbers are copied from `results/final-1/summary.csv` (real run 2026-12-05 UTC, 
 cost at reference prices** (real Groq prices). Confidence is a **heuristic, not a calibrated probability**.
 Screenshots marked 📷 must be taken by hand from the dashboard (none are in the repo yet).
 
-**Links for the last slide (fill in):** Live demo: [LIVE_DEMO_URL] · Demo video: [VIDEO_URL] · Code:
-[REPO_URL]
+**Links for the last slide (fill in):** Live demo: https://neuroroute-ym1l.onrender.com · Demo video: [VIDEO_URL] · Code:
+https://github.com/stepdaddyarjun/NeuroRoute
 
 ---
 
@@ -93,7 +93,7 @@ side by side (hollow = oracle, computed, not run).
   (4 rows, all wrong → right, applied to every mode, documented).
 - **Safety rails:** a hard **budget stop** (`budget_exhausted`, LOW confidence, best answer kept); **never invents an
   answer** after a failed call (abstains, says why); keys redacted everywhere.
-- **Live link:** [LIVE_DEMO_URL] (free hosting: the first load can take ~1 minute; rate-limited to stay free).
+- **Live link:** https://neuroroute-ym1l.onrender.com (free hosting: the first load can take ~1 minute; rate-limited to stay free).
 - **Router overhead:** 1.7 ms p50 per routing decision (519 decisions/s on one core); memory lookup is linear:
   13.5 ms at 1k records, 64 ms at 5k (the next thing to fix: an inverted index).
 
