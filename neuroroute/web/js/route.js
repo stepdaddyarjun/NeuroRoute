@@ -231,7 +231,7 @@ function readDataURL(blob) {
   });
 }
 
-async function setImage(blob, name) {
+async function setImage(blob, name, preview = true) {
   const pd = (app.health && app.health.public_demo) || {};
   const maxMb = pd.max_image_mb || 3;
   if (!/^image\/(png|jpeg|webp|gif)$/.test(blob.type)) { hint("Please choose a PNG, JPEG, WebP or GIF image."); return; }
@@ -248,7 +248,7 @@ async function setImage(blob, name) {
   show($("image-pop"), false);
   $("image-pop").open = false;
   hint("");
-  schedulePreview();
+  if (preview) schedulePreview();
 }
 
 function removeImage(refresh = true) {
@@ -350,7 +350,12 @@ async function loadScenarios() {
   }
 }
 
+// A chip only fills in the question (and its image / budget): nothing is drawn until Route → (or until you edit
+// the text, which shows the $0 plan preview).
 async function pickScenario(sc) {
+  if (st.previewCtl) st.previewCtl.abort();
+  st.previewSeq++;
+  clearPreview();
   $("prompt").value = sc.text;
   setPreset(sc.preset || st.defaultPreset);
   hint("");
@@ -359,14 +364,13 @@ async function pickScenario(sc) {
     try {
       const resp = await fetch(`/samples/${encodeURIComponent(sc.image)}`);
       if (!resp.ok) throw new Error();
-      await setImage(await resp.blob(), sc.image);
+      await setImage(await resp.blob(), sc.image, false);
     } catch {
       hint(`The scenario image ${sc.image} is missing.`);
     }
   } else {
     removeImage(false);
   }
-  schedulePreview();
   $("prompt").focus();
 }
 

@@ -1785,8 +1785,13 @@ token), and a benchmark case's pathway says traces are private here. Fixed: the 
 "Settings" and a "Proof" page from the replaced design; it now says "the box above the question" (API card,
 dashboard text, `.env.example`). 1183 tests; routing 0 of 64.
 
+**After the first deploy (2026-12-08, your report):** (1) the site asked for an access code: `render.yaml` had
+`DEMO_REQUIRE_ACCESS=true`. Your decision: open demo (online hackathon, judges can't be sent a code), so it is now
+`"false"` and the `DEMO_ACCESS_CODE` entry is gone (the per-visitor 4/min, 40/day and the 300/day total still
+apply; free tier only, so no bill). (2) Clicking a TRY chip drew the $0 live preview at once, which looked like a
+result: a chip now only fills in the question (+ image / budget); nothing is drawn until Route → (editing the text
+still shows the preview). Checked in the browser (mock). Tests updated (`test_session4`, `test_web_console`).
+
 **Next (yours, in the Render dashboard; I can't create services from here):** New -> Blueprint -> this repository ->
-branch `final` -> service `neuroroute-final`; type the 3 secrets (`GROQ_API_KEY`, `GEMINI_API_KEY`,
-`DEMO_ACCESS_CODE`); deploy. Then open the link, check the chip says API ONLINE · REAL, and route one question with
-the code. Do NOT merge `final` into `main` without keeping `main`'s `render.yaml` (the first service would change).
+branch `final` -> service `neuroroute-final`; type the 2 secrets (`GROQ_API_KEY`, `GEMINI_API_KEY`); deploy. Then open the link, check the chip says API ONLINE · REAL, and route one question. Do NOT merge `final` into `main` without keeping `main`'s `render.yaml` (the first service would change).
 

@@ -4,7 +4,7 @@
 # Values match .env.example, except STRONG_LLM_REASONING_EFFORT=high (as in the final-1 benchmark), the Gemini
 # *_FALLBACK_* backups, and the public-API settings below (NEUROROUTE_UI, NEUROROUTE_PUBLIC_API, NEUROROUTE_TRUST_PROXY,
 # DEMO_REQUIRE_ACCESS).
-# Secrets have `sync: false` and NO value: Render asks for them when you first apply the Blueprint.
+# Secrets have `sync: false` and NO value: Render asks for them when you first apply the Blueprint (2 keys).
 # Empty settings from .env.example (OPENAI_COMPATIBLE_*) are left out: unset and empty mean the same thing.
 services:
   - type: web
@@ -24,8 +24,6 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
-      - key: DEMO_ACCESS_CODE
-        sync: false
       # --- Mode
       - key: NEUROROUTE_MOCK
         value: "false"
@@ -39,9 +37,11 @@ services:
       # Render's proxy is ours to trust: the visitor is the first X-Forwarded-For value
       - key: NEUROROUTE_TRUST_PROXY
         value: "true"
-      # Running a question needs DEMO_ACCESS_CODE (as on the first service); preview, Proof and Ops stay open
+      # Open demo (your decision, 2026-12-08: the hackathon is online, judges can't be sent a code privately).
+      # No access code: anyone with the link can run questions, within the per-visitor and daily limits below.
+      # To require a code again: set this to "true" AND add DEMO_ACCESS_CODE as a secret in the Render dashboard.
       - key: DEMO_REQUIRE_ACCESS
-        value: "true"
+        value: "false"
       # --- Client-side throttle (requests per minute, per provider)
       - key: GROQ_RPM
         value: "25"

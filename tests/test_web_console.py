@@ -390,12 +390,18 @@ def test_render_yaml_runs_the_console_on_branch_final():
     by_key = {v["key"]: v.get("value") for v in svc["envVars"]}
     assert (svc["name"], svc["branch"], svc["healthCheckPath"]) == ("neuroroute-final", "final", "/health")
     assert by_key["NEUROROUTE_UI"] == "console" and by_key["NEUROROUTE_PUBLIC_API"] == "true"
-    assert by_key["NEUROROUTE_TRUST_PROXY"] == "true" and by_key["DEMO_REQUIRE_ACCESS"] == "true"
-    for secret in ("GROQ_API_KEY", "GEMINI_API_KEY", "DEMO_ACCESS_CODE"):
+    # open demo (2026-12-08): no access code on neuroroute-final, so Render doesn't ask for one
+    assert by_key["NEUROROUTE_TRUST_PROXY"] == "true" and by_key["DEMO_REQUIRE_ACCESS"] == "false"
+    assert "DEMO_ACCESS_CODE" not in by_key
+    for secret in ("GROQ_API_KEY", "GEMINI_API_KEY"):
         assert by_key[secret] is None
     s = load_settings({**{k: v for k, v in by_key.items() if v is not None}, "GROQ_API_KEY": "gsk_x",
-                       "GEMINI_API_KEY": "g_x", "DEMO_ACCESS_CODE": "c"})
-    assert s.public_demo.public_api and s.public_demo.require_code and s.public_demo.trust_proxy
+                       "GEMINI_API_KEY": "g_x"})
+    assert s.public_demo.public_api and not s.public_demo.require_code and s.public_demo.trust_proxy
+    c = TestClient(create_app(load_settings({**{k: v for k, v in by_key.items() if v is not None},
+                                             "NEUROROUTE_MOCK": "true", "NEUROROUTE_SKIP_DOTENV": "1"})))
+    assert c.get("/health").json()["public_demo"]["access_code_required"] is False
+    assert c.post("/route", json=q()).status_code == 200          # questions run without a code
 
 
 # ---------------------------------------------------------------- the page's own logic, run under Node

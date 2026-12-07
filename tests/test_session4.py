@@ -33,7 +33,7 @@ RENDER_OVERRIDES = {"STRONG_LLM_REASONING_EFFORT": "high", "NEUROROUTE_MOCK": "f
 # ... and the Gemini backups (your decision after Session 5: backups on for the public demo)
 # ... and Final Prompt 4: render.yaml on branch final describes the SECOND service (one process, public API)
 RENDER_OVERRIDES |= {"NEUROROUTE_UI": "console", "NEUROROUTE_PUBLIC_API": "true", "NEUROROUTE_TRUST_PROXY": "true",
-                     "DEMO_REQUIRE_ACCESS": "true"}
+                     "DEMO_REQUIRE_ACCESS": "false"}
 RENDER_OVERRIDES |= {f"{r}_LLM_FALLBACK_{k}": v for r in ("SMALL", "MEDIUM", "STRONG", "VISION", "VERIFIER")
                      for k, v in (("PROVIDER", "gemini"), ("MODEL", "gemini-3-flash-preview"))}
 
@@ -118,8 +118,11 @@ def test_render_vars_exist_in_env_example_with_the_same_values():
 
 def test_render_has_no_secret_values():
     by_key = {v["key"]: v for v in _render_vars()}
-    for key in ("GROQ_API_KEY", "GEMINI_API_KEY", "DEMO_ACCESS_CODE"):
+    for key in ("GROQ_API_KEY", "GEMINI_API_KEY"):
         assert by_key[key] == {"key": key, "sync": False}
+    # neuroroute-final is an open demo (2026-12-08): no access code entry; if one is ever added, it has no value
+    assert by_key.get("DEMO_ACCESS_CODE", {"key": "DEMO_ACCESS_CODE", "sync": False}) == {"key": "DEMO_ACCESS_CODE",
+                                                                                        "sync": False}
     for v in _render_vars():
         if v["key"] in SECRETS or re.search(r"KEY|SECRET|TOKEN|PASSWORD|CODE", v["key"]):
             assert "value" not in v, f"{v['key']} must not have a value in render.yaml"
