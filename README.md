@@ -373,20 +373,20 @@ answer after a failed call and never switches to mock on its own.
 
 ### The web console (branch `final`)
 
-A second front end: a single-page app served by the API itself (plain HTML, CSS and JavaScript in
-`neuroroute/web/`, no build step). Start the API as above and open <http://127.0.0.1:8000/>:
+The dashboard's design, live, served by the API itself (plain HTML, CSS and JavaScript in `neuroroute/web/`, no
+build step). Start the API as above and open <http://127.0.0.1:8000/>:
 
-- **Live**: the plan appears as you type, for $0 (no model is called): the pathway graph, the words that
-  triggered each rule, the decision card (score, reasons, estimated cost and time vs always-strong, the learned
-  router's view). **Run** (or Ctrl+Enter) streams the real run: each step lights up, then the answer, the
-  confidence, the stop sentence and a link to the full trace.
-- **Race**: NeuroRoute vs always-strong on the same question, side by side, with a verdict from the two results.
-- **Proof**: the saved results (`results/final-1`, `results/router-1`) as charts, caveats first. Nothing is re-run.
-- **Ops**: this server's totals since its last restart. **My runs**: this browser's runs. **How it works**.
+- **Route**: the same hero, input and TRY chips as the dashboard. As you type, chapter 00 shows the plan for $0
+  (no model is called): the PATHWAY, the words that triggered each rule, the estimate, the cost vs always-strong and
+  the learned router's view. **Route →** (or Ctrl+Enter) streams the run: each step lights up, then chapters 01-07.
+  **Compare with fixed pipeline** runs both at the same moment, side by side.
+- **Benchmark**: the dashboard's charts, tables and cases, then the proof (caveats first, learned router vs fixed
+  pipelines). Nothing is re-run.
+- **Traces**: recorded runs, replayed. **Ops**: this server's totals since its last restart.
 
-Every number says whether it is real, estimated or mock. The Streamlit dashboard still works as before.
-Colours come from `dashboard/components/brand.py`: after changing them, run
-`.\.venv\Scripts\python.exe scripts\build_web_brand.py`.
+Every number says whether it is real, estimated or mock. The Streamlit dashboard still works as before. The page's
+HTML comes from the dashboard's own code (`dashboard/web_render.py`); after changing `dashboard/assets` or the
+colours in `dashboard/components/brand.py`, run `.\.venv\Scripts\python.exe scripts\build_web_brand.py`.
 
 ### Deploy (Render free tier)
 

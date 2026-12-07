@@ -59,8 +59,10 @@ def sse_events(raw: str) -> list[dict]:
 # ---------------------------------------------------------------- static files: types and security headers
 
 @pytest.mark.parametrize("path,ctype", [
-    ("/", "text/html"), ("/index.html", "text/html"), ("/app.css", "text/css"), ("/brand.css", "text/css"),
-    ("/js/app.js", "text/javascript"), ("/js/live.js", "text/javascript"), ("/js/proof.js", "text/javascript"),
+    ("/", "text/html"), ("/index.html", "text/html"), ("/web.css", "text/css"), ("/brand.css", "text/css"),
+    ("/theme.css", "text/css"), ("/flow.css", "text/css"), ("/hero-light.svg", "image/svg+xml"),
+    ("/js/app.js", "text/javascript"), ("/js/route.js", "text/javascript"), ("/js/proof.js", "text/javascript"),
+    ("/js/pathway.js", "text/javascript"), ("/samples/receipt.png", "image/png"),
     ("/favicon.svg", "image/svg+xml"), ("/samples/bar_chart.png", "image/png"),
     ("/fonts/JetBrainsMono-Regular.woff2", "font/woff2"), ("/fonts/InstrumentSerif-Regular.woff2", "font/woff2"),
 ])
@@ -112,7 +114,11 @@ def test_pages_obey_the_self_only_csp_and_never_build_html_from_strings():
     for name, text in texts.items():
         # no CDN / external resources: every src, href to a script or style, url() and fetch is our own origin
         assert not re.search(r"""(src=|url\(|import\s.*from\s|fetch\()\s*["']?(https?:)?//""", text), name
-        assert "innerHTML" not in text and "outerHTML" not in text and "insertAdjacentHTML" not in text, name
+        # Final Prompt 4 redesign: the server's HTML (dashboard/web_render.py, escaped there) goes in through ONE
+        # helper, dom.js insertHTML, which also drops any <script>; nothing else may set HTML
+        allowed = 1 if name == "dom.js" else 0
+        assert text.count("innerHTML") == allowed, name
+        assert "outerHTML" not in text and "insertAdjacentHTML" not in text and "document.write" not in text, name
         assert "eval(" not in text and "new Function" not in text, name
         assert 'setAttribute("style"' not in text, name
     external = re.findall(r'href="(https?://[^"]+)"', html)
@@ -131,15 +137,19 @@ def test_local_storage_is_used_only_by_store_js_and_only_for_runs_and_theme():
 
 
 def test_page_has_reduced_motion_dark_mode_phone_layout_and_aria_live():
-    css = (WEB / "app.css").read_text(encoding="utf-8")
+    css = (WEB / "web.css").read_text(encoding="utf-8")
     html = (WEB / "index.html").read_text(encoding="utf-8")
     assert "@media (prefers-reduced-motion: reduce)" in css
-    assert "@media (max-width: 760px)" in css and "grid-template-columns: 1fr;" in css
-    assert 'aria-live="polite"' in html and 'id="mock-banner"' in html
-    assert '<a class="skip" href="#main">' in html
+    assert "@media (max-width: 760px)" in css and "grid-template-columns: minmax(0, 1fr);" in css
+    assert 'aria-live="polite"' in html and 'id="mockbar"' in html
+    assert '<a class="nr-skip" href="#main">' in html
     assert 'maxlength="2000"' in html
-    for label in ("How much is accuracy worth to you?", "$0 · no model called", "Open the full trace"):
-        assert label in html
+    # the dashboard's design: same hero, same nav, same chips
+    for label in ("Every input gets <em>its own pathway.</em>", ">ROUTE<", ">BENCHMARK<", ">TRACES<", ">OPS<",
+                  "Ask anything…", "Compare with fixed pipeline", "Route →", "■ MOCK MODE"):
+        assert label in html, label
+    route = (WEB / "js" / "route.js").read_text(encoding="utf-8")
+    assert "How much is accuracy worth to you?" in route
 
 
 # ---------------------------------------------------------------- brand sync
@@ -153,8 +163,8 @@ def test_brand_css_is_generated_from_brand_py_and_not_drifted():
 def test_brand_css_has_every_colour_for_both_themes():
     from dashboard.components.brand import PALETTES
     css = build_web_brand.brand_css()
-    blocks = re.findall(r"\{([^{}]*)\}", css)
-    light, dark = blocks[0], blocks[1]
+    light = css.split(":root {", 1)[1].split("}", 1)[0]
+    dark = css.split(':root[data-theme="dark"] {', 1)[1].split("}", 1)[0]
     for key, value in PALETTES["light"].items():
         assert f"--{key}: {value};" in light
     for key, value in PALETTES["dark"].items():
@@ -169,8 +179,8 @@ def test_brand_drift_is_detected(monkeypatch):
     assert build_web_brand.main(["--check"]) == 1
 
 
-def test_fonts_in_app_css_exist():
-    css = (WEB / "app.css").read_text(encoding="utf-8")
+def test_fonts_in_web_css_exist():
+    css = (WEB / "web.css").read_text(encoding="utf-8")
     fonts = re.findall(r'url\("/fonts/([^"]+)"\)', css)
     assert len(fonts) == 5
     for f in fonts:
@@ -395,10 +405,8 @@ NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 import { readFileSync } from "node:fs";
 const [base, frontierPath, casesPath] = process.argv.slice(2);
-const live = await import(pathToFileURL(base + "/live.js").href);
-const race = await import(pathToFileURL(base + "/race.js").href);
+const live = await import(pathToFileURL(base + "/route.js").href);
 const proof = await import(pathToFileURL(base + "/proof.js").href);
-const graph = await import(pathToFileURL(base + "/graph.js").href);
 const dom = await import(pathToFileURL(base + "/dom.js").href);
 const F = JSON.parse(readFileSync(frontierPath, "utf8"));
 const cases = JSON.parse(readFileSync(casesPath, "utf8"));
@@ -406,11 +414,10 @@ const out = {
   choose: cases.choose.map((c) => live.chooseTier(c.p, c.c, c.lam)),
   recompute: proof.recompute(F),
   flips: proof.flips(F).length,
-  verdicts: cases.verdicts.map((v) => race.verdict(v.a, v.b, { mock: v.mock })),
   caveats: proof.caveats(cases.final1, { frontier: F, metrics: cases.metrics }),
-  layers: graph.layersOf(cases.nodes),
-  describe: graph.describePlan(cases.nodes),
-  fmt: [dom.fmt.usd(0), dom.fmt.usd(0.00065), dom.fmt.usd(0.0123), dom.fmt.ms(0.4), dom.fmt.ms(512.3), dom.fmt.ms(2974.7)],
+  lambdaEnds: [live.lambdaFromSlider(0), live.lambdaFromSlider(100)],
+  fmt: [dom.fmt.usd(0), dom.fmt.usd(0.00065), dom.fmt.usd(0.0123), dom.fmt.ms(0.4), dom.fmt.ms(512.3), dom.fmt.ms(2974.7),
+        dom.fmt.usd(-0.000887)],
 };
 console.log(JSON.stringify(out));
 """
@@ -427,22 +434,12 @@ def test_browser_logic_matches_python_and_the_files(tmp_path, settings, tracer):
     proof_data = load_proof()
     metrics = proof_data["router_1"]["metrics"]
     final1 = proof_data["final_1"]
-    strong_cheaper = {"a": {"metrics": {"total_latency_ms": 900, "estimated_cost_usd": 0.0004}, "confidence": 0.9},
-                      "b": {"metrics": {"total_latency_ms": 700, "estimated_cost_usd": 0.0003}, "confidence": 0.9},
-                      "mock": False}
-    ours_better = {"a": {"metrics": {"total_latency_ms": 500, "estimated_cost_usd": 0.0001}},
-                   "b": {"metrics": {"total_latency_ms": 800, "estimated_cost_usd": 0.0003}}, "mock": True}
-    nodes = [{"id": "n1", "type": "retrieve", "depends_on": [], "condition": "always"},
-             {"id": "n2", "type": "llm_small", "depends_on": ["n1"], "condition": "if_retrieval_relevant"},
-             {"id": "n3", "type": "llm_medium", "depends_on": ["n1"], "condition": "if_retrieval_not_relevant"},
-             {"id": "n4", "type": "verify", "depends_on": ["n2"], "condition": "always"}]
-    cases = {"choose": choose, "verdicts": [strong_cheaper, ours_better], "final1": final1, "metrics": metrics,
-             "nodes": nodes}
+    cases = {"choose": choose, "final1": final1, "metrics": metrics}
     (tmp_path / "cases.json").write_text(json.dumps(cases), encoding="utf-8")
     script = tmp_path / "check.mjs"
     script.write_text(NODE_SCRIPT, encoding="utf-8")
     run = subprocess.run([NODE, str(script), (WEB / "js").as_posix(), PROOF_FILES[2].as_posix(),
-                          (tmp_path / "cases.json").as_posix()], capture_output=True, text=True, timeout=60)
+                          (tmp_path / "cases.json").as_posix()], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert run.returncode == 0, run.stderr
     out = json.loads(run.stdout.strip().splitlines()[-1])
 
@@ -454,18 +451,10 @@ def test_browser_logic_matches_python_and_the_files(tmp_path, settings, tracer):
         assert got["cost"] == pytest.approx(routers[name]["cost"], rel=1e-9), name
     assert out["flips"] == sum(q["learned_tier"] != q["v1_tier"]
                                for q in json.loads(PROOF_FILES[2].read_text(encoding="utf-8"))["questions"])
-    v_strong, v_ours = out["verdicts"]
-    assert any("Always-strong was cheaper this time" in t for t in v_strong)
-    assert any("Always-strong was faster this time" in t for t in v_strong)
-    assert any("NeuroRoute finished" in t for t in v_ours) and any("cheaper)" in t for t in v_ours)
-    assert any("Mock mode" in t for t in v_ours) and not any("Mock mode" in t for t in v_strong)
-    assert all(any("Neither answer is graded" in t for t in v) for v in out["verdicts"])
     cav = " ".join(out["caveats"])
     assert "No real saving against always-medium" in cav
     assert "Average time is slower although the median is faster" in cav
     assert "Small test sets: final-1 has 64 cases" in cav and "45 questions" in cav
     assert "was not promoted" in cav
-    assert out["layers"] == [["n1"], ["n2", "n3"], ["n4"]]
-    assert out["describe"] == ("Plan: search handbook, then small model (if docs found) or medium model "
-                               "(if no docs), then check answer.")
-    assert out["fmt"] == ["$0", "$0.000650", "$0.0123", "<1 ms", "512 ms", "2.97 s"]
+    assert out["lambdaEnds"] == [100000, 1]
+    assert out["fmt"] == ["$0", "$0.000650", "$0.0123", "<1 ms", "512 ms", "2.97 s", "−$0.000887"]

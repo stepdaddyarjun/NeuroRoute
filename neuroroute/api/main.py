@@ -78,6 +78,7 @@ from neuroroute.api.demo_limits import DemoLimiter, apply_public_caps
 from neuroroute.api.live_plan import PlanLiveRequest, live_plan, load_latency_priors, try_router_model,     always_strong_nodes
 from neuroroute.api.ops import OpsStats
 from neuroroute.api.proof import ProofCache
+from neuroroute.api.webui import register_ui
 from neuroroute.api.public import (SECURITY_HEADERS, ClientLimiter, RateWindow, StreamGate, client_id, code_ok,
                                    new_view_token, token_hash, token_ok)
 from neuroroute.core.events import EventType, RunEvent
@@ -460,6 +461,9 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
     # ------------------------------------------------------------ endpoints
     @app.get("/health")
     def health() -> JSONResponse:
+        return _json(health_payload())
+
+    def health_payload() -> dict[str, Any]:
         busy = provider_status()      # per provider: last 429 (seconds ago), blocked for, queue - never a key
         roles = {}
         for role in ModelRole:
@@ -471,7 +475,7 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
             roles[role.value] = {"provider": rc.provider, "model": rc.model,
                                  "reasoning_effort": rc.reasoning_effort, "label": rc.label,
                                  "ready": not problems, "problems": problems, "optional": role in OPTIONAL_ROLES}
-        return _json({
+        return {
             # AUDIO is optional: voice input off does not make the server "degraded"
             "status": "ok" if all(r["ready"] for r in roles.values() if not r["optional"]) else "degraded",
             "audio": {"enabled": roles[ModelRole.audio.value]["ready"], "max_mb": settings.app.audio.max_mb,
@@ -510,7 +514,7 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
             "confidence_thresholds": dict(settings.app.confidence.threshold),
             "knobs": {"max_cost_usd": [0.0001, 0.01], "deadline_ms": [1000, 60000],
                       "lambda": [settings.app.router.cost_penalty_min, settings.app.router.cost_penalty_max]},
-        })
+        }
 
     @app.post("/plan")
     def plan(req: RouteRequest) -> JSONResponse:
@@ -530,6 +534,31 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
     @app.post("/plan/live")
     def plan_live(request: Request, req: PlanLiveRequest) -> JSONResponse:
         """$0 preview: never calls a model. Its own limit: 15 per second per client."""
+        out = live_preview(request, req)
+        return out if isinstance(out, JSONResponse) else _json(out)
+
+    @app.post("/ui/preview")
+    def ui_preview(request: Request, req: PlanLiveRequest) -> JSONResponse:
+        """Final Prompt 4 redesign: /plan/live drawn in the dashboard's design (same limit, same $0)."""
+        out = live_preview(request, req)
+        if isinstance(out, JSONResponse):
+            return out
+        if out.get("empty"):
+            return _json({"empty": True})
+        from dashboard import web_render
+        return _json(web_render.preview_view(req.text, out, ui_models(), req.has_image))
+
+    @app.get("/ui/status")
+    def ui_status() -> JSONResponse:
+        """The dashboard's status strip (API, REAL/MOCK, providers, demo count), from /health only: never a key."""
+        from dashboard import web_render
+        return _json({"html": web_render.csp_safe(web_render.status_strip_html(health_payload()))})
+
+    def ui_models() -> dict[str, str]:
+        from dashboard.viewmodel import role_models
+        return role_models(health_payload())
+
+    def live_preview(request: Request, req: PlanLiveRequest) -> dict | JSONResponse:
         if not live_rate.allow(client_id(request, pd.trust_proxy)):
             return _json(error_payload("rate_limit", ErrorType.too_fast,
                                        f"/plan/live: at most {LIVE_PLAN_PER_SECOND} previews per second",
@@ -540,9 +569,9 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
         if (why := lambda_refused(req.budget_preset, req.lambda_)) is not None:
             return _json(error_payload("bad_request", ErrorType.invalid_request, why), 422)
         # Routing memory is NOT read here: with 5,000 records the lookup alone pushed p95 to ~108 ms (target 30 ms).
-        return _json(live_plan(req, settings=settings, prices=router.prices, probe=router.probe,
-                               planner=router.planner, memory=None, priors=priors,
-                               router_model=try_router_model(router.planner)))
+        return live_plan(req, settings=settings, prices=router.prices, probe=router.probe,
+                         planner=router.planner, memory=None, priors=priors,
+                         router_model=try_router_model(router.planner))
 
     @app.post("/route")
     def route(request: Request, req: RouteRequest) -> JSONResponse:
@@ -713,6 +742,9 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
             return _json({"error": "bad_request",
                           "detail": "this deletes every routing-memory record; call again with ?confirm=true"}, 400)
         return _json({"deleted_records": router.memory.reset(), "store": router.memory.label})
+
+    # Final Prompt 4 redesign: the console's pages in the dashboard's design (formatting only, no model call)
+    register_ui(app, models=ui_models, json_response=_json, error_payload=error_payload, trust_proxy=pd.trust_proxy)
 
     # Final Prompt 4: the web console. Mounted LAST, so every API route above keeps priority over a file name.
     if FONTS_DIR.is_dir():

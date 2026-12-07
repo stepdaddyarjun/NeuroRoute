@@ -1,178 +1,187 @@
-// Boot: theme, pages (#live, #race, #proof, #ops, #runs, #how), server health, mock banner, settings dialog.
+// Boot: the dashboard's top bar (brand, ROUTE / BENCHMARK / TRACES / OPS, API chip, Day/Night), the pages,
+// server health (with the dashboard's "waking up" screen) and the mock bar. Final Prompt 4 redesign.
 
-import { $, show } from "./dom.js";
-import { getJSON, setAccessCode, hasAccessCode } from "./api.js";
+import { $, h, clear, show, insertHTML, routingLine } from "./dom.js";
+import { getJSON, hasAccessCode } from "./api.js";
 import * as store from "./store.js";
-import * as live from "./live.js";
-import * as race from "./race.js";
-import * as proof from "./proof.js";
+import * as route from "./route.js";
+import * as bench from "./bench.js";
+import * as traces from "./traces.js";
 import * as ops from "./ops.js";
-import * as runs from "./runs.js";
 
-const PAGES = { live, race, proof, ops, runs, how: null };
+const PAGES = { route, benchmark: bench, traces, ops };
+const TITLES = { route: "Route", benchmark: "Benchmark", traces: "Traces", ops: "Ops" };
+const WAKE_RETRY_MS = 3000;
+const WAKE_MAX_MS = 120000;
 
 export const app = {
   health: null,
   mock: false,
-  healthListeners: [],
+  page: null,
+  listeners: [],
+  resultMock: false,
+  pageMock: {},
   onHealth(fn) {
-    this.healthListeners.push(fn);
+    this.listeners.push(fn);
     if (this.health) fn(this.health);
   },
-  // The number label for a run's measurements: real or mock.
-  get runKind() {
-    return this.mock ? "mock" : "real";
-  },
   needsCode() {
-    return Boolean(this.health && this.health.public_demo && this.health.public_demo.access_code_required)
-      && !hasAccessCode();
+    return Boolean(this.health && this.health.public_demo && this.health.public_demo.access_code_required) && !hasAccessCode();
   },
-  askForCode,
+  announce(text) {
+    const el = $("sr-live");
+    el.textContent = "";
+    setTimeout(() => { el.textContent = text; }, 30);
+  },
+  // the mock bar marks mock data ON SCREEN (as the dashboard): on Route, a mock API or a mock result
+  setMockBanner(on) {
+    this.resultMock = Boolean(on);
+    updateMockBar();
+  },
+  setPageMock(page, on) {
+    this.pageMock[page] = Boolean(on);
+    updateMockBar();
+  },
 };
 
-// ---------------------------------------------------------------- theme (auto -> light -> dark -> auto)
+function updateMockBar() {
+  const p = app.page;
+  const on = p === "route" ? app.mock || app.resultMock : Boolean(app.pageMock[p]);
+  show($("mockbar"), on);
+}
+
+// ---------------------------------------------------------------- theme (☾ Night / ☀ Day, as the dashboard)
+
+function currentTheme() {
+  return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+}
 
 function applyTheme(t) {
-  const root = document.documentElement;
-  if (t) root.setAttribute("data-theme", t);
-  else root.removeAttribute("data-theme");
-  const btn = $("theme-btn");
-  const name = t || "auto";
-  btn.textContent = `Theme: ${name}`;
-  btn.setAttribute("aria-label", t ? `Theme: ${t}. Click to change.` : "Theme: follows your computer. Click to change.");
+  document.documentElement.setAttribute("data-theme", t);
+  $("theme-btn").textContent = t === "dark" ? "☀ Day" : "☾ Night";
+  $("hero-img").src = `/hero-${t}.svg`;
+  document.dispatchEvent(new CustomEvent("nr-theme", { detail: t }));
 }
 
 function initTheme() {
-  applyTheme(store.getTheme());
+  const saved = store.getTheme();
+  const os = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  applyTheme(saved || os);
   $("theme-btn").addEventListener("click", () => {
-    const now = store.getTheme();
-    const next = now === null ? "light" : now === "light" ? "dark" : null;
+    const next = currentTheme() === "dark" ? "light" : "dark";
     store.setTheme(next);
     applyTheme(next);
   });
 }
 
-// ---------------------------------------------------------------- pages
+// ---------------------------------------------------------------- pages (#route, #benchmark, #traces/<id>, #ops)
 
-let current = null;
-
-function route(focus) {
+function go(focus) {
   const raw = decodeURIComponent(window.location.hash.replace(/^#/, ""));
   const [first, ...rest] = raw.split("/");
-  const name = Object.prototype.hasOwnProperty.call(PAGES, first) ? first : "live";
+  const name = Object.prototype.hasOwnProperty.call(PAGES, first) ? first : "route";
   const arg = rest.join("/") || null;
   for (const p of Object.keys(PAGES)) {
     show($(`page-${p}`), p === name);
-    const link = document.querySelector(`.nav a[data-page="${p}"]`);
+    const link = document.querySelector(`.nr-nav a[data-page="${p}"]`);
     if (p === name) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  if (current && current !== name && PAGES[current] && PAGES[current].hide) PAGES[current].hide();
-  current = name;
-  if (PAGES[name] && PAGES[name].show) PAGES[name].show(arg);
-  document.title = `NeuroRoute · ${document.querySelector(`.nav a[data-page="${name}"]`).textContent}`;
+  if (app.page && app.page !== name && PAGES[app.page].hide) PAGES[app.page].hide();
+  app.page = name;
+  updateMockBar();
+  document.title = name === "route" ? "NeuroRoute" : `NeuroRoute · ${TITLES[name]}`;
+  if (PAGES[name].show) PAGES[name].show(arg);
   if (focus) {
-    const heading = $(`page-${name}`).querySelector("h1");
-    if (heading) {
-      heading.setAttribute("tabindex", "-1");
-      heading.focus({ preventScroll: false });
-    }
+    window.scrollTo(0, 0);
+    $("main").focus({ preventScroll: true });
   }
 }
 
-// ---------------------------------------------------------------- server health
+// ---------------------------------------------------------------- server health + status strip
+
+function setChip(state) {
+  const chip = clear($("api-chip"));
+  if (state === "online") {
+    const mode = app.mock ? "MOCK" : "REAL";
+    chip.append(h("span", { class: "nr-dot" }), "API ONLINE", h("span", { class: `tag ${mode.toLowerCase()}` }, mode));
+  } else {
+    chip.append(h("span", { class: "nr-dot off" }), state === "waking" ? "WAKING UP" : "API OFFLINE");
+  }
+}
+
+async function refreshStatus() {
+  try {
+    insertHTML($("status-strip"), (await getJSON("/ui/status")).html);
+  } catch {
+    /* the strip is informational; the chip already says whether the API answers */
+  }
+}
 
 async function loadHealth() {
-  const banner = $("offline-banner");
-  let tries = 0;
+  const t0 = Date.now();
   for (;;) {
     try {
       const health = await getJSON("/health");
       app.health = health;
       app.mock = Boolean(health.mock);
-      show(banner, false);
-      applyHealth(health);
-      app.healthListeners.forEach((fn) => fn(health));
+      clear($("offline"));
+      show($("input-area"), true);
+      setChip("online");
+      updateMockBar();
+      app.listeners.forEach((fn) => fn(health));
+      refreshStatus();
       return;
-    } catch (e) {
-      tries += 1;
-      banner.textContent = tries === 1
-        ? "Connecting to the NeuroRoute server… The free server may be waking up (about a minute)."
-        : `Still waiting for the server (try ${tries}). It retries every 5 seconds; nothing else to do.`;
-      show(banner, true);
-      await new Promise((r) => setTimeout(r, 5000));
+    } catch {
+      const waited = Date.now() - t0;
+      const off = clear($("offline"));
+      show($("input-area"), false);
+      if (waited < WAKE_MAX_MS) {
+        setChip("waking");
+        off.append(h("div", { class: "nr-fail" },
+          h("div", { class: "ft" }, "Waking up the demo server (free hosting sleeps when idle), about a minute…"),
+          h("div", { class: "fx" }, "This page checks again every 3 seconds and opens by itself when the server is ready.")),
+        routingLine(`Waiting · ${Math.round(waited / 1000)} s`));
+        await new Promise((r) => setTimeout(r, WAKE_RETRY_MS));
+      } else {
+        setChip("offline");
+        const again = h("button", { class: "nr-btn", type: "button" }, "Try again");
+        off.append(h("div", { class: "nr-fail" },
+          h("div", { class: "ft" }, "The demo server didn't wake up this time."),
+          h("div", { class: "fx" }, "It has been more than 2 minutes. The free host may still be restarting. Try again in a minute.")),
+        again);
+        await new Promise((resolve) => again.addEventListener("click", resolve, { once: true }));
+        return loadHealth();
+      }
     }
   }
 }
 
-function applyHealth(health) {
-  const chip = $("mode-chip");
-  chip.classList.remove("real", "mock");
-  if (health.mock) {
-    chip.textContent = "MOCK";
-    chip.classList.add("mock");
-    chip.title = "Mock mode: fake models, no real calls, numbers are not real.";
-  } else {
-    chip.textContent = health.status === "ok" ? "REAL · free tier" : "REAL · degraded";
-    chip.classList.add("real");
-    chip.title = health.status === "ok" ? "Real models are configured (free tier: billed $0)."
-      : "Some model roles are not set up; some questions may fail with a clear message.";
-  }
-  show($("mock-banner"), Boolean(health.mock));
-  updateSettingsButton();
-}
-
-// ---------------------------------------------------------------- settings (access code, kept in memory only)
-
-function settingsWhy() {
-  const pd = (app.health && app.health.public_demo) || {};
-  if (pd.access_code_required) {
-    return "This demo needs an access code to run questions. The live preview, Proof, Ops and How it works pages " +
-      "are open to everyone.";
-  }
-  if (pd.public_api) return "Optional: the team's access code lifts the per-visitor limits.";
-  return "This server does not ask for an access code. You can leave this empty.";
-}
-
-function updateSettingsButton() {
-  $("settings-btn").textContent = hasAccessCode() ? "Settings · code set" : "Settings";
-}
-
-function askForCode(reason) {
-  const dlg = $("settings");
-  $("settings-why").textContent = reason || settingsWhy();
-  $("access-code").value = "";
-  if (typeof dlg.showModal === "function") dlg.showModal();
-  else dlg.setAttribute("open", "");
-  $("access-code").focus();
-}
-
-function initSettings() {
-  const dlg = $("settings");
-  $("settings-btn").addEventListener("click", () => askForCode());
-  // On submit (synchronous), not on "close" (which fires a moment later): the code is set before any next click.
-  $("settings-form").addEventListener("submit", (e) => {
-    const input = $("access-code");
-    const action = e.submitter ? e.submitter.value : "save";
-    if (action === "save" && input.value.trim()) setAccessCode(input.value);
-    if (action === "forget") setAccessCode("");
-    input.value = "";
-    updateSettingsButton();
-  });
-  dlg.addEventListener("close", () => {
-    $("access-code").value = "";
-  });
+// keep the status strip and the demo's daily count fresh while the page is open
+function pollHealth() {
+  setInterval(async () => {
+    if (document.visibilityState !== "visible" || !app.health) return;
+    try {
+      app.health = await getJSON("/health");
+      app.mock = Boolean(app.health.mock);
+      setChip("online");
+      updateMockBar();
+      app.listeners.forEach((fn) => fn(app.health));
+      refreshStatus();
+    } catch {
+      setChip("offline");
+    }
+  }, 30000);
 }
 
 // ---------------------------------------------------------------- start
 
 function start() {
   initTheme();
-  initSettings();
-  for (const mod of Object.values(PAGES)) if (mod && mod.init) mod.init(app);
-  window.addEventListener("hashchange", () => route(true));
-  route(false);
-  loadHealth();
+  for (const mod of Object.values(PAGES)) if (mod.init) mod.init(app);
+  window.addEventListener("hashchange", () => go(true));
+  go(false);
+  loadHealth().then(pollHealth);
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

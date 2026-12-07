@@ -60,6 +60,7 @@ export const fmt = {
   usd(x) {
     if (x === null || x === undefined || Number.isNaN(x)) return "–";
     if (x === 0) return "$0";
+    if (x < 0) return `−${fmt.usd(-x)}`;
     const a = Math.abs(x);
     if (a >= 1) return `$${x.toFixed(2)}`;
     if (a >= 0.01) return `$${x.toFixed(4)}`;
@@ -135,4 +136,67 @@ export function debounce(fn, ms) {
   };
   d.cancel = () => clearTimeout(t);
   return d;
+}
+
+// ---------------------------------------------------------------- server-rendered HTML (Final Prompt 4 redesign)
+// The API's /ui/* endpoints send the dashboard's own HTML (dashboard/web_render.py: every value escaped there).
+// It is inserted ONLY here. Inline style="" is blocked by this site's security policy, so the server sends
+// data-style="" and it is applied through the CSSOM (allowed); <script> is never in that HTML.
+
+export function insertHTML(el, html) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  tpl.content.querySelectorAll("script").forEach((x) => x.remove());
+  el.replaceChildren(tpl.content);
+  applyStyles(el);
+  countUp(el);
+  return el;
+}
+
+export function applyStyles(root) {
+  root.querySelectorAll("[data-style]").forEach((el) => {
+    el.style.cssText = el.getAttribute("data-style");
+    el.removeAttribute("data-style");
+  });
+}
+
+// metric numbers count up once (ui.COUNT_UP_JS)
+export function countUp(root) {
+  const reduce = reducedMotion();
+  root.querySelectorAll("[data-to]:not([data-done])").forEach((el) => {
+    el.setAttribute("data-done", "1");
+    const to = parseFloat(el.dataset.to), dec = parseInt(el.dataset.dec, 10), pre = el.dataset.pre || "", suf = el.dataset.suf || "";
+    const f = (v) => pre + v.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec }) + suf;
+    if (reduce || !Number.isFinite(to)) { el.textContent = f(to); return; }
+    const t0 = performance.now(), D = 700;
+    const tick = (now) => {
+      const k = Math.min(1, (now - t0) / D), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = f(to * e);
+      if (k < 1) requestAnimationFrame(tick); else el.textContent = f(to);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+// A section header exactly like ui.section: "01 · KICKER ─────" + the big serif headline (lead <em>emph</em> tail).
+export function section(num, kicker, head = {}, first = false) {
+  const n = num === null || num === undefined ? "··" : String(num).padStart(2, "0");
+  return h("div", { class: first ? "nr-sec first" : "nr-sec" },
+    h("div", { class: "nr-kick" }, h("span", { class: "n" }, n), h("span", { class: "k" }, kicker.toUpperCase()),
+      h("span", { class: "r" })),
+    h("h2", { class: "nr-h2" }, head.lead || "", head.emph ? h("em", {}, head.emph) : null, head.tail || ""));
+}
+
+// A plain-English failure card exactly like ui.failure_html (API cards: title, explanation, what_to_try).
+export function failCard(card, { compact = false, raw = null } = {}) {
+  const c = card || {};
+  return h("div", { class: compact ? "nr-fail compact" : "nr-fail", role: "alert" },
+    h("div", { class: "ft" }, c.title || "Something went wrong."),
+    c.explanation ? h("div", { class: "fx" }, c.explanation) : null,
+    c.what_to_try ? h("div", { class: "fy" }, h("b", {}, "What you can do"), c.what_to_try) : null,
+    raw || c.detail ? h("details", { class: "fr" }, h("summary", {}, "Technical details"), h("div", {}, raw || c.detail)) : null);
+}
+
+export function routingLine(text) {
+  return h("div", { class: "nr-routing", role: "status" }, h("span", { class: "spin" }), text, h("span", { class: "ell" }, "…"));
 }

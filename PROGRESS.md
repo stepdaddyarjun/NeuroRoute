@@ -24,6 +24,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] Final Prompt 2 (branch `final`): learned router + frontier evaluation; promotion rule failed, v1 stays default, `learned` experimental; 1058 tests
 - [x] Final Prompt 3 (branch `final`): live engine (run events, /route/stream SSE, $0 /plan/live, budget knobs, stop ledger) + public-safe API; routing unchanged (0 of 64); 0 real calls; 1118 tests
 - [x] Final Prompt 4 (branch `final`): web console (Live, Race, Proof, Ops, My runs, How it works) served by FastAPI, /proof (read only), access-code gate, one-process start + render.yaml for `neuroroute-final`; routing unchanged (0 of 64); 0 real calls so far; 1159 tests
+- [x] Final Prompt 4 redesign (branch `final`, your request): the web console rebuilt in the dashboard's design (same hero, top bar, chapters 01-07, PATHWAY, Benchmark, Traces) and made live; Race/Proof/Ops/access code moved into it; routing unchanged (0 of 64); 0 real calls; 1182 tests
 
 ## Log
 
@@ -1707,4 +1708,61 @@ $env:NEUROROUTE_PUBLIC_API="true"; $env:DEMO_REQUIRE_ACCESS="true"; $env:DEMO_AC
 
 **Next:** your checklist + screenshots -> fixes; then (with your yes) the real smoke test; then the Render
 Blueprint for `neuroroute-final`.
+
+### Final Prompt 4 redesign: the web console in the dashboard's design (2026-12-08, branch `final`)
+
+**Why:** you said the new site's look was wrong and asked for the earlier design (the Streamlit dashboard: hero
+"Every input gets its own pathway.", chapters 01-07 with the PATHWAY graph + terminal + inspector, Benchmark,
+Traces), made live, with the new features added ON it instead of a new design. **Routing did not change:**
+`routing_diff --policy v1 --expect-zero` -> **0 of 64 plans changed**. **Real calls: 0, spend $0** (mock only).
+
+**How it was done (simple words):** the page does not copy the dashboard's look by hand. The server builds the
+dashboard's OWN HTML (`dashboard/web_render.py`, the same text and numbers as `views/route.py`, `benchmark.py`,
+`traces.py`, from the same `viewmodel.py`) and the page shows it, styled by the dashboard's own `theme.css` (copied
+unchanged by `scripts/build_web_brand.py`, with a drift check). The PATHWAY graph is drawn by the same Python as the
+dashboard (`dashboard/components/pathway.py`, split out of `flow.py`; the dashboard's output is byte-identical:
+checked on 1,120 traces) and played back by `js/pathway.js`, a port of `flow.js`.
+
+**What works (1182 tests pass, mock, no network; +18 in `tests/test_web_ui.py`; `tests/test_web_console.py` updated
+for the new files):**
+1. **Route** = the dashboard's Route view: hero + animated network, status strip, the big "Ask anything…" box,
+   [+ IMAGE] [+ AUDIO] [SETTINGS] popovers, COMPARE WITH FIXED PIPELINE, ROUTE →, and the dashboard's own TRY chips
+   (from `scripts/demo_scenarios.py`; the image chip attaches `receipt.png`).
+2. **Live, new on the old design:** chapter **00 LIVE PREVIEW** on every keystroke ($0, `/ui/preview` = `/plan/live`
+   drawn as a PATHWAY with trigger words underlined + three cards: estimate, cost vs always-strong, the learned
+   router with the "How much is accuracy worth to you?" slider and similar past questions ✓/✗). **ROUTE** streams:
+   the PATHWAY lights up step by step, the terminal prints each step, a budget bar drains, the first words of the
+   answer appear, then chapters 01-07 exactly as the dashboard draws them. **COMPARE** runs both at the same moment
+   with live clocks (the old Race), then chapter 06.
+3. **Benchmark** = the dashboard's page (run picker, splits, 6 views, by category, case filters/table/side-by-side,
+   open a case's recorded pathway) with the charts redrawn as SVG in the same style; then the **Proof** chapters
+   06-09 (caveats first, learned router vs fixed pipelines with the official-sweep slider, flips, recompute check,
+   learning curve, reliability, final-1 table).
+4. **Traces** = the dashboard's page (search, table, open trace -> the same chapters, replayed). On the public API
+   only this browser's runs are listed (view tokens). **Ops** in the same style (metrics, mix, last decisions).
+5. Day/Night button, the API chip, the mock bar, the waking-up screen and the access code (only when the server asks)
+   all as in the dashboard. Phone width and reduced motion checked.
+6. **New endpoints** (format only: never call a model, never write a file, never read the trace log): `POST
+   /ui/result`, `/ui/pathway`, `/ui/traces`, `/ui/preview`; `GET /ui/benchmark`, `/ui/benchmark/cases`,
+   `/ui/scenarios`, `/ui/status`. 20 requests per second per visitor, 2 MB per body, bad data -> one plain 400.
+   All HTML is escaped on the server; the page inserts it through ONE helper (no inline style or script: the CSP
+   stays self-only).
+7. Removed: the Prompt 4 design files (`app.css`, `js/live.js`, `race.js`, `runs.js`, `graph.js`).
+8. **Checked in a real browser (headless Chrome, mock):** home, preview, a high-risk compare run (escalated, all 7
+   chapters), image scenario, Benchmark (filters: C04/C05/HC02 incorrect; recorded pathway opens), Traces, Ops,
+   phone, light/dark; 0 console errors. Fixed on the way: question title missing on runs, overlapping chart labels,
+   "$-0.0008" formatting, a tier colour, an axis title overlap.
+
+**Doesn't / open:**
+- Still no real call: the real smoke test waits for your yes (about 10 calls, $0 on the free tier).
+- Not yet checked on your screen. Please open it and send screenshots of anything that looks off.
+- On the public API, a benchmark case's recorded pathway can't open (traces are private there); the page says so.
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# open http://127.0.0.1:8000/   (the Streamlit dashboard still works as before)
+```
+
+**Next:** your look at it -> fixes; then (with your yes) the real smoke test; then the Render service.
 

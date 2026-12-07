@@ -558,11 +558,21 @@ unchanged) so a redeploy never mixes old and new modules, and with the same secu
 is self-only: no inline script or style, no CDN). `.js` is registered as `text/javascript` (Windows can map it to
 `text/plain`, which browsers refuse for modules).
 
-**Modules** (`neuroroute/web/js`): `app.js` (pages by `#hash`, theme auto/light/dark, `/health`, mock banner, the
-access-code dialog), `api.js` (fetch + POST Server-Sent Events, plain-English error cards), `graph.js` (layered SVG
-pathway keyed by node id: move, fade in/out 200 ms), `live.js`, `race.js`, `proof.js` + `charts.js`, `ops.js`,
-`runs.js`, `store.js` (localStorage: ONLY run ids, view tokens and the theme, all in try/catch), `dom.js` (builds
-elements with `textContent`, never HTML strings).
+**Design = the dashboard's (redesign, 2026-12-08).** The server renders the dashboard's own HTML:
+`dashboard/web_render.py` mirrors `views/route.py`, `benchmark.py` and `traces.py` on the same `viewmodel.py`
+(no Streamlit import), and `dashboard/components/pathway.py` (split out of `flow.py`, dashboard output unchanged)
+draws the PATHWAY. `/ui/*` endpoints (`api/webui.py` + `/ui/preview`, `/ui/status` in `main.py`) only format: data
+the browser sends (a finished run, the events of a run in progress, its own traces) or the read-only `results/`
+files; never a model call, a file write or a trace-log read; 20/s per visitor, 2 MB bodies. `csp_safe` turns
+`style=""` into `data-style=""`, which the page applies through the CSSOM; `theme.css`/`flow.css` are copied from
+`dashboard/assets` by `scripts/build_web_brand.py` (drift-checked).
+
+**Modules** (`neuroroute/web/js`): `app.js` (pages by `#hash`, Day/Night, `/health` + the waking-up screen, mock
+bar), `api.js` (fetch + POST Server-Sent Events, plain-English error cards), `dom.js` (elements via `textContent`;
+`insertHTML` is the ONE place server HTML goes in), `pathway.js` (`flow.js` ported: replay, final, live, preview),
+`route.js` (preview, streaming run, compare race, chapters, image/audio, access code), `bench.js` + `charts.js`
+(the dashboard's charts as SVG), `proof.js`, `traces.js`, `ops.js`, `store.js` (localStorage: ONLY run ids, view
+tokens and the theme, all in try/catch).
 
 **Live.** Every keystroke (debounce 120 ms, the stale request aborted) -> `POST /plan/live` ($0). The trigger words
 are underlined from the feature spans (code points, as in Python) in the colour of the node they caused. The
@@ -570,8 +580,8 @@ lambda slider recomputes the learned router's choice in the browser with the sam
 `router_model.choose_tier` (tested against it). RUN -> `POST /route/stream`: nodes pulse with a timer, then turn
 green / amber / red; the amended plan comes from the `escalation_decision` event's `amended_plan`.
 
-**Race.** Two streams at once (`adaptive`, `baseline_strong`); the verdict uses only the two final results and says
-so when always-strong was faster or cheaper. No grading.
+**Compare (the race).** Two streams at once (`adaptive`, `baseline_strong`) with live clocks; then the dashboard's
+chapter 06 from the two final results. No grading.
 
 **Proof.** `GET /proof` (`api/proof.py`, read only, loaded once per process): final-1's headline metrics + router-1's
 `metrics.json` and `frontier.json`. The lambda slider steps through the OFFICIAL sweep in `frontier.json`; the file
