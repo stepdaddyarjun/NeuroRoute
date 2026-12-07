@@ -26,6 +26,7 @@ from neuroroute.adapters.base import ModelAdapter, RetryGuard, build_messages
 from neuroroute.adapters.factory import create_adapter
 from neuroroute.core.config import Settings, model_label
 from neuroroute.core.errors import ErrorType
+from neuroroute.core.events import NULL_EMITTER, EventEmitter, EventType, node_payload
 from neuroroute.core.pricing import PriceTable
 from neuroroute.core.redact import redact
 from neuroroute.core.schemas import (EMPTY_ANSWER_ERROR, LLM_NODE_TYPES, RETRIED_EMPTY_AFTER_REASONING, CallStatus,
@@ -114,6 +115,20 @@ class BudgetGuard:
             model_calls=first.requests + 1, input_tokens=first.input_tokens + input_tokens,
             output_tokens=first.output_tokens + max_tokens, cost_usd=spent + backup))
         return None if afford.ok else "; ".join(afford.reasons)
+
+
+class _EmittingList(list):
+    """The executor's node-result list: every appended result is also sent as an event (skipped -> node_skipped,
+    anything else -> node_finished). With the null emitter it is a plain list."""
+
+    def __init__(self, emit: EventEmitter, plan_id: str) -> None:
+        super().__init__()
+        self.emit, self.plan_id = emit, plan_id
+
+    def append(self, result: NodeResult) -> None:  # type: ignore[override]
+        super().append(result)
+        kind = EventType.node_skipped if result.status == NodeStatus.skipped else EventType.node_finished
+        self.emit(kind, {"plan_id": self.plan_id, **node_payload(result)})
 
 
 class Executor:
@@ -305,9 +320,12 @@ class Executor:
                 NodeOutput(status=NodeStatus.failed))
 
     # ------------------------------------------------------------ main loop
-    def run(self, plan: ExecutionPlan, analysis: InputAnalysis, budget: BudgetManager) -> ExecutionResult:
+    def run(self, plan: ExecutionPlan, analysis: InputAnalysis, budget: BudgetManager,
+            emit: EventEmitter | None = None) -> ExecutionResult:
+        """emit (Final Prompt 3, optional): node_started / node_finished / node_skipped events, live."""
+        emit = emit or NULL_EMITTER
         outputs: dict[str, NodeOutput] = {}
-        results: list[NodeResult] = []
+        results = _EmittingList(emit, plan.plan_id)
         models: list[str] = []
         labels: list[str] = []
         stopped: str | None = None
@@ -350,6 +368,7 @@ class Executor:
                 continue
 
             if node.type in self.components:          # non-model component (retrieve, calculator, ...)
+                emit(EventType.node_started, {"plan_id": plan.plan_id, "node_id": node.id, "type": node.type.value})
                 try:
                     output = self.components[node.type](node, analysis, outputs)
                     result = NodeResult(node_id=node.id, type=node.type, status=output.status,
@@ -387,6 +406,8 @@ class Executor:
                 outputs[node.id] = NodeOutput(status=NodeStatus.skipped)
                 continue
 
+            emit(EventType.node_started, {"plan_id": plan.plan_id, "node_id": node.id, "type": node.type.value,
+                                          "role": spec(node.type).role.value if spec(node.type).role else None})
             try:
                 if node.type not in MODEL_NODE_TYPES:
                     raise RuntimeError(f"no runner registered for {node.type.value}")
@@ -406,7 +427,7 @@ class Executor:
         answer, answer_node = self._resolve_answer(plan, outputs)
         node_data = {nid: {k: v for k, v in out.data.items() if k != "context"}
                      for nid, out in outputs.items() if out.status == NodeStatus.executed}
-        return ExecutionResult(plan_id=plan.plan_id, node_results=results, answer=answer, answer_node=answer_node,
+        return ExecutionResult(plan_id=plan.plan_id, node_results=list(results), answer=answer, answer_node=answer_node,
                                models_invoked=models, roles_invoked=labels, stopped_reason=stopped, node_data=node_data)
 
     @staticmethod

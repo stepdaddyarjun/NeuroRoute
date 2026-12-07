@@ -21,6 +21,8 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] Session 4 (approved, outside the phase plan): Render free-tier deploy prepared (one service, both processes), cold-start screen, env checks; 971 tests; deployed afterwards and live-checked (1 real call)
 - [x] Session 5 (approved, outside the phase plan): judge-facing README ("For judges"), DEMO/SLIDES/ARCHITECTURE updated for audio, fallback, cache and demo limits, docs consistency sweep, fresh-clone check; 976 tests
 - [x] Final Prompt 1 (branch `final`): outcome matrix batch 1: routing_diff (0 of 64 changed), 224 questions + frozen test split, collector with quota guard, report; 107 of 160 new questions collected for real (543 calls, $0 billed); 1020 tests
+- [x] Final Prompt 2 (branch `final`): learned router + frontier evaluation; promotion rule failed, v1 stays default, `learned` experimental; 1058 tests
+- [x] Final Prompt 3 (branch `final`): live engine (run events, /route/stream SSE, $0 /plan/live, budget knobs, stop ledger) + public-safe API; routing unchanged (0 of 64); 0 real calls; 1118 tests
 
 ## Log
 
@@ -1525,3 +1527,91 @@ Charts: `results/router-1/charts/router_frontier.png`, `router_learning_curve.pn
 
 **Next:** Prompt 3. More outcome data (batch 2, Prompt 5) is the most likely way to make the learned router useful;
 re-train then, but the test split stays read once (a new test needs new questions).
+
+### Final Prompt 3: live engine + public-safe API (2026-12-07, branch `final`)
+
+**Goal:** give Prompt 4's live website what it needs: a stream of events while a request runs, a $0 plan preview for
+every keystroke, budget/deadline/lambda knobs, a plain-English stop reason, and an API that is safe to expose to the
+internet. **Routing did not change:** `scripts/routing_diff.py --policy v1 --expect-zero` -> **0 of 64 plans changed**.
+
+**Real calls: 0. Spend: $0.** Everything ran in mock mode (tests, the benchmark of the preview, and one check of the
+real uvicorn server in mock mode with `.env` skipped).
+
+**What works (1118 tests pass, mock, no network; +60: `tests/test_live_engine.py` 41, `tests/test_public_api.py` 16,
+and 3 more cases in existing per-error-card tests for the 3 new error cards; the error-kind sweep was extended):**
+1. **Run events** (`neuroroute/core/events.py`): strict `RunEvent {seq, t_ms, type, data}` with the 12 types.
+   `NeuroRouter.route(..., on_event=)` / `baseline(..., on_event=)` and `Executor.run(..., emit=)`; `None` = nothing
+   changes (tested: same plan, answer and nodes with and without a callback). `node_finished` has node id, type,
+   model, status, latency, input/output/reasoning tokens, estimated cost and the redacted <= 200-char output summary.
+   Event data is key-redacted; it never has the prompt text or the prompts sent to models (the mock's answer echoes
+   the question, which is model output). A callback that crashes is logged and ignored.
+2. **`POST /route/stream`** (SSE): `/route`, `/baseline` and the stream now share ONE code path for the cache,
+   the demo limits and refunds. The router runs in a worker thread, events go through a queue; the `final` event is
+   exactly the /route JSON (tested against the stored trace). Heartbeat every 10 s, timeout 120 s (the run still
+   finishes and writes its trace; tested). If the browser leaves, sending stops; the worker still writes the trace,
+   the cache entry and the ops record. `mode=baseline_strong` for the race page; a race = 2 streams = counts 2.
+   Public: max 4 open streams (`DEMO_MAX_STREAMS`) -> 429 demo_busy. Bad input -> one `error` event, refunded.
+3. **`POST /plan/live`** (`neuroroute/api/live_plan.py`): never calls a model (tested with an adapter factory that
+   fails the test if touched). Returns score, category, reasons, feature SPANS (`FeatureHit.spans`, default `[]`, so
+   old traces load), plan nodes/edges/layers, estimated cost and latency of this plan AND of always-strong,
+   `budget_feasible` + a plain line (high-risk on a tiny budget: "can't cover a safe answer ... will not skip the
+   verifier"), and the learned router's view (p_t, c_t, chosen tier, lambda, the 3 nearest TRAINING questions with
+   their real per-tier outcomes; under v1 marked "information only"). 15 previews per second per client.
+   `scripts/latency_priors.py` reads `results/final-1/raw` read only (file hash unchanged) and writes
+   `config/latency_priors.yaml`: per-call p50 small 552 ms, medium 553 ms, strong 740 ms, vision 17,607 ms (free-tier
+   tokens-per-minute waits in final-1), verify ~2,272 ms (derived from only 4 rows), calculator 11 ms.
+   **Speed** (`scripts/bench_overhead.py --only-live`, 2000-character inputs, this laptop,
+   `results/overhead_live.json`): **p50 10.4 ms, p95 15.0 ms** (target 30 ms). With 5,000 routing-memory records it
+   was p50 77 ms, p95 108 ms, so **the preview does not read routing memory** (it says so in `memory_note`).
+4. **Knobs**: `max_cost_usd` (0.0001-0.01), `deadline_ms` (1000-60000), `lambda` (another name for `cost_penalty`) on
+   `RouteRequest` and `/plan/live`; out of range -> 422 with the field and the limit. Effective budget =
+   min(preset, knob), so a knob can only tighten (tested on the public API: `minimal` + `max_cost_usd 0.01` stays
+   $0.004). No knob = the preset unchanged. Knobs are in the answer-cache key. High-risk keeps `verify`; on a tiny
+   budget it ends `budget_exhausted` + low confidence (tested).
+5. **Stop ledger**: `Trace.stop_decision {rule, termination_reason, sentence, numbers}` from the existing
+   termination logic (no decision changed), e.g. "Stopped: confidence 1.00 is above the 0.60 bar after 1 step."
+   Rules: confident_enough, verified, max_escalations_reached, budget_exhausted, deadline_reached, no_better_option,
+   error, plus `fixed_pipeline` for baselines (approved by you). Also in the /route JSON and the `stop` event.
+6. **Public-safe API** (`NEUROROUTE_PUBLIC_API=true`, off in tests unless a test turns it on;
+   `neuroroute/api/public.py`, `neuroroute/api/ops.py`): every public-demo protection plus per-client limits 4/min
+   and 40/day on top of the global ones (client = socket address; first X-Forwarded-For only with
+   `NEUROROUTE_TRUST_PROXY=true`; tested both ways); a correct `DEMO_ACCESS_CODE` in `X-Demo-Code` lifts only the
+   per-client limits (constant-time compare; the code is registered as a secret and redacted); `view_token` on every
+   route response (`secrets.token_urlsafe(16)`, only its SHA-256 is stored in the trace); `GET /traces/{id}` needs
+   `?token=` (else 404); trace list, `/memory/reset`, `/docs`, `/openapi.json` -> 404; `/memory/stats` counts only.
+   Security headers on EVERY response in every mode (CSP self only + `data:`/`blob:` for images and audio, nosniff,
+   no-referrer); no CORS. `GET /ops/live`: since-restart totals by category/tier/mode, cache hits, p50/p95 latency,
+   estimated $ spent vs the planner's pre-run always-strong estimate (non-cached requests), provider status, the last
+   20 decisions; tested to contain no prompt text.
+7. Small changes to working code (stated reasons): `redact_obj` exempts exactly the key `view_token` (the
+   whole-value rule for keys named `*token` blanked it; the token is meant for the visitor); `/health` adds the knob
+   ranges (and, only when public, stream/client limits); 3 new error cards (client_busy, client_daily_limit,
+   too_fast) also copied into the dashboard's error texts.
+
+**Doesn't / open:**
+- No real-call check: the stream was checked in mock mode only (tests + the real uvicorn server in mock mode).
+- The preview ignores routing memory (speed), so with memory on, a sent request can start one tier away from the
+  previewed plan; `memory_note` tells the visitor.
+- Latency estimates are rough sums of per-call p50s. Example: final-1 math plans (2 calls) measured ~2.9 s p50, the sum
+  of priors gives ~1.1 s. Vision priors are inflated by free-tier waits. Shown as "estimated".
+- `/ops/live`'s always-strong number is the planner's pre-run estimate (its strong token estimate is known to be low
+  for high reasoning effort, P8), not a measurement.
+- Per-client limits, stream slots and ops totals live in memory: one process, forgotten on restart.
+- `cost_penalty`/`lambda` outside the config range on `/route` is still a 400 (old behaviour, old test); on
+  `/plan/live` it is a 422.
+- Nothing was deployed; the Render service and `render.yaml` were not touched (`NEUROROUTE_PUBLIC_API` is not set
+  there).
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# in a second window (curl.exe, not the PowerShell alias):
+curl.exe -N -X POST http://127.0.0.1:8000/route/stream -H "Content-Type: application/json" -d "{\"text\": \"How many vacation days do employees get per year?\"}"
+curl.exe -X POST http://127.0.0.1:8000/plan/live -H "Content-Type: application/json" -d "{\"text\": \"Compare TCP and UDP\", \"max_cost_usd\": 0.001}"
+curl.exe http://127.0.0.1:8000/ops/live
+.\.venv\Scripts\python.exe scripts\bench_overhead.py --only-live --repeats 50
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+```
+Public mode locally: also set `$env:NEUROROUTE_PUBLIC_API="true"` (then `/docs` is off and traces need `?token=`).
+
+**Next:** Prompt 4 (the live website on top of these endpoints).

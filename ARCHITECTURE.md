@@ -33,7 +33,7 @@ Spec sources: `docs/MASTER_PROMPT.md` (sections 4, 6, 7, 8 and 10) and the fixed
 | 15 | Verifier | `neuroroute/evaluation/verifier.py` | `VERIFIER_LLM` (different model family) returns strict JSON `{"verdict": supported/unsupported/unsure, "issues": [...]}`. Invalid JSON = verdict missing, never a pass. |
 | 16 | Escalation controller | `neuroroute/evaluation/escalation.py` | Failed signals → fix → budget check → amended plan (original kept). |
 | 17 | Tracing | `neuroroute/observability/tracing.py` | One JSON line per request in `data/traces/YYYY-MM-DD.jsonl`. |
-| 18 | API | `neuroroute/api/main.py` | FastAPI: `/health`, `/plan`, `/route`, `/baseline`, `/traces`, `/memory/stats`, `/memory/reset`. |
+| 18 | API | `neuroroute/api/main.py` | FastAPI: `/health`, `/plan`, `/plan/live`, `/route`, `/route/stream`, `/baseline`, `/traces`, `/ops/live`, `/memory/stats`, `/memory/reset`. |
 | 19 | Benchmark | `neuroroute/benchmark/` | Baselines, 44 dev + 20 frozen held-out cases, graders, the runner and charts. |
 | 20 | Dashboard | `dashboard/app.py` | Streamlit, talks to the API over HTTP only. |
 | 21 | Routing memory (P10) | `neuroroute/learning/memory.py` | Remembers how its own past requests went (first tier, confidence, escalation, cost, latency) and lets similar past requests move the starting tier ±1. No benchmark labels. See section 9. |
@@ -42,6 +42,9 @@ Spec sources: `docs/MASTER_PROMPT.md` (sections 4, 6, 7, 8 and 10) and the fixed
 | 24 | Public-demo limits | `neuroroute/api/demo_limits.py` | Only with `NEUROROUTE_PUBLIC_DEMO=true`: 6/min and 300/day for all visitors, 15 per visitor per 10 min, smaller inputs, no memory reset, own traces only. |
 | 25 | Hosted start | `scripts/start_hosted.py` | Render: API on 127.0.0.1:8000 (private) + dashboard on the public port; if one stops, both stop. |
 | 26 | Learned router (Final Prompt 2) | `neuroroute/learning/router_model.py` (+ `router_data.py`, `router_eval.py`) | Policy `learned` only (`NEUROROUTE_POLICY`; default `v1`): picks the answering tier by p_t - lambda*c_t from a logistic prior + BM25 kNN over the outcome matrix. Guardrails, tools and the budget fit stay rules. Experimental: not promoted on test (section 10). |
+| 27 | Run events (Final Prompt 3) | `neuroroute/core/events.py` | Optional `on_event` callback on the router, LangGraph loop and executor: `RunEvent {seq, t_ms, type, data}`. Counts, plans, node results and redacted 200-char output summaries only. None = nothing changes. |
+| 28 | Live stream + $0 preview (Final Prompt 3) | `neuroroute/api/main.py` (`/route/stream`), `neuroroute/api/live_plan.py` (`/plan/live`) | SSE while a request runs; instant plan preview with feature spans, layers, estimated cost/latency vs always-strong, budget feasibility and the learned router's view. No model call in the preview. |
+| 29 | Public-safe API (Final Prompt 3) | `neuroroute/api/public.py`, `neuroroute/api/ops.py` | `NEUROROUTE_PUBLIC_API=true`: per-client limits, view tokens for traces, admin endpoints and docs off, security headers, stream cap; `/ops/live` totals without prompt text. |
 
 The benchmark always runs with the cache and the backup models **off** (`run.json`: `cache: false, fallback: false`).
 
@@ -496,3 +499,50 @@ p_t - lambda * c_t. lambda is the penalty per dollar (low = willing to pay more)
   once -> `results/router-1/`.
 - **Result (test, 45 questions):** same accuracy as v1 (86.7%) at a higher estimated cost, so the pre-registered
   promotion rule failed; v1 stays the default. Details in PROGRESS.md.
+
+---
+
+## 11. Live engine and public-safe API (Final Prompt 3)
+
+Routing did not change: `routing_diff --policy v1 --expect-zero` still says 0 of 64. Everything below either watches
+a run, explains it, or protects the API.
+
+**Run events.** `NeuroRouter.route(req, on_event=...)` (also `baseline`) sends `RunEvent {seq, t_ms, type, data}`:
+`run_started -> analysis -> estimate -> plan -> (node_started -> node_finished | node_skipped)* -> confidence ->
+escalation_decision -> [plan nodes of the amended plan, confidence] -> stop`. The API adds `final` (exactly the /route
+JSON) or `error`. Data is key-redacted and never holds the prompt text or the prompts sent to models; model output
+only as the existing redacted 200-character summary. A callback that raises is logged and ignored.
+
+**`POST /route/stream?mode=adaptive|baseline_strong`.** Same body, validation, limits, cache and refunds as `/route`
+(one shared code path). The run happens in a worker thread; events go through a queue to an SSE response. Heartbeat
+comment every 10 s, timeout 120 s (an `error` event; the run still finishes and writes its trace). If the browser
+leaves, sending stops; the trace, cache entry and ops record are still written by the worker. A race page = 2 streams
+(counts 2). Public: at most `DEMO_MAX_STREAMS` (4) open streams, else `429 demo_busy`.
+
+**`POST /plan/live`** (no model call, ever): analyzer + estimator + planner (+ the learned router's p_t, c_t, chosen
+tier, lambda and the 3 nearest TRAINING questions with their real per-tier outcomes; under policy v1 information only).
+Feature spans = character positions of the words that fired each feature (`FeatureHit.spans`, default `[]`). Estimated
+cost = planner token estimates x reference prices; estimated latency = sum of per-call p50s from
+`config/latency_priors.yaml` (built by `scripts/latency_priors.py` from `results/final-1/raw`, read only). It does
+NOT read routing memory: with 5,000 memory records the lookup pushed p95 from ~15 ms to ~108 ms (target 30 ms);
+`memory_note` says so. 15 previews per second per client.
+
+**Knobs.** `max_cost_usd` (0.0001-0.01), `deadline_ms` (1000-60000), `lambda` (= `cost_penalty`). The effective
+budget is `min(preset, knob)` (`planner.effective_allocation`), so a knob can only tighten. No knob = the preset
+unchanged. A high-risk plan keeps `verify`; if the budget can't pay, the run stops with `low_confidence` +
+`budget_exhausted` (the existing path).
+
+**Stop ledger.** `Trace.stop_decision = {rule, termination_reason, sentence, numbers}` computed in `finalize` from
+the termination reason the existing logic chose: confident_enough, verified, max_escalations_reached,
+budget_exhausted, deadline_reached, no_better_option, error, fixed_pipeline (baselines).
+
+**Public-safe API (`NEUROROUTE_PUBLIC_API=true`)** = every `NEUROROUTE_PUBLIC_DEMO` protection plus: per-client limits
+`DEMO_CLIENT_PER_MINUTE` (4) / `DEMO_CLIENT_PER_DAY` (40) on top of the global ones (client = socket address; the
+first `X-Forwarded-For` value only with `NEUROROUTE_TRUST_PROXY=true`); a correct `DEMO_ACCESS_CODE` in `X-Demo-Code`
+lifts only the per-client limits; every route response carries a random `view_token` (only its SHA-256 is stored in
+the trace) and `GET /traces/{id}` needs `?token=` (else 404); the trace list, `/memory/reset`, `/docs` and
+`/openapi.json` are 404; `/memory/stats` returns counts only. Always (any mode): Content-Security-Policy (own origin;
+`data:`/`blob:` for images and audio), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, no CORS.
+`GET /ops/live`: since-restart totals (by category, tier, mode; cache hits; p50/p95 latency; estimated $ spent vs the
+planner's pre-run estimate of always-strong for the same non-cached requests; provider status; the last 20 decisions).
+Never prompt text, images, audio or answers.

@@ -13,6 +13,11 @@ Design rules:
   (in mock mode too: setting AUDIO_* is how voice input is switched on).
 - Session 3: NEUROROUTE_PUBLIC_DEMO=true turns on the public-link protection (global per-minute / per-day request
   limits, smaller input caps, admin endpoints off). Locally it stays false and nothing changes.
+- Final Prompt 3: NEUROROUTE_PUBLIC_API=true = the API itself faces the internet (the website talks to FastAPI
+  directly). It switches on everything NEUROROUTE_PUBLIC_DEMO does PLUS per-client limits (DEMO_CLIENT_PER_MINUTE /
+  DEMO_CLIENT_PER_DAY; client = socket address, or the first X-Forwarded-For value only when
+  NEUROROUTE_TRUST_PROXY=true), view tokens for traces, no /docs, no trace list. DEMO_ACCESS_CODE (a secret,
+  redacted) in the X-Demo-Code header lifts ONLY the per-client limits. DEMO_MAX_STREAMS caps open streams.
 """
 from __future__ import annotations
 
@@ -309,6 +314,13 @@ class PublicDemoSettings(_Strict):
     max_image_mb: float = 3
     max_audio_mb: float = 5
     max_audio_seconds: float = 60
+    # Final Prompt 3: the public-safe API
+    public_api: bool = False                                 # NEUROROUTE_PUBLIC_API (implies enabled)
+    trust_proxy: bool = False                                # NEUROROUTE_TRUST_PROXY
+    client_per_minute: int = Field(default=4, ge=1)          # DEMO_CLIENT_PER_MINUTE
+    client_per_day: int = Field(default=40, ge=1)            # DEMO_CLIENT_PER_DAY
+    max_streams: int = Field(default=4, ge=1)                # DEMO_MAX_STREAMS (open /route/stream connections)
+    access_code: SecretStr | None = None                     # DEMO_ACCESS_CODE (lifts per-client limits only)
 
 
 # ---------------------------------------------------------------- top-level
@@ -504,9 +516,17 @@ def load_settings(env: Mapping[str, str] | None = None, *,
         if not mf or not (ROOT / mf).is_file():
             raise ConfigError(f"NEUROROUTE_POLICY=learned needs the router model file (config/settings.yaml "
                               f"router.model_file = {mf!r} not found); build it with scripts/train_router.py")
-    public = PublicDemoSettings(enabled=_truthy(get("NEUROROUTE_PUBLIC_DEMO")),
+    public_api = _truthy(get("NEUROROUTE_PUBLIC_API"))
+    code = get("DEMO_ACCESS_CODE")
+    register_secret(code)
+    public = PublicDemoSettings(enabled=_truthy(get("NEUROROUTE_PUBLIC_DEMO")) or public_api,
                                 max_requests_per_minute=_int_env(get, "DEMO_MAX_REQUESTS_PER_MINUTE", 6),
-                                max_requests_per_day=_int_env(get, "DEMO_MAX_REQUESTS_PER_DAY", 300))
+                                max_requests_per_day=_int_env(get, "DEMO_MAX_REQUESTS_PER_DAY", 300),
+                                public_api=public_api, trust_proxy=_truthy(get("NEUROROUTE_TRUST_PROXY")),
+                                client_per_minute=_int_env(get, "DEMO_CLIENT_PER_MINUTE", 4),
+                                client_per_day=_int_env(get, "DEMO_CLIENT_PER_DAY", 40),
+                                max_streams=_int_env(get, "DEMO_MAX_STREAMS", 4),
+                                access_code=SecretStr(code) if code else None)
     return Settings(mock=_truthy(get("NEUROROUTE_MOCK")), roles=roles, providers=providers, app=app,
                     default_budget_preset=preset, pricing_path=pricing_path,
                     fallback_enabled=True if fallback_raw is None else _truthy(fallback_raw),

@@ -78,6 +78,27 @@ def validate_plan(data: dict | ExecutionPlan) -> ExecutionPlan:
         raise PlanValidationError(problems) from None
 
 
+def effective_allocation(base: BudgetAllocation, max_cost_usd: float | None = None,
+                         deadline_ms: int | None = None) -> BudgetAllocation:
+    """Final Prompt 3 knobs: the effective budget is the SMALLER of the preset and the knob, so a knob can only
+    tighten a budget, never loosen it. No knob -> the preset unchanged (routing unchanged)."""
+    update: dict = {}
+    if max_cost_usd is not None and max_cost_usd < base.max_cost_usd:
+        update["max_cost_usd"] = float(max_cost_usd)
+    if deadline_ms is not None and deadline_ms < base.latency_deadline_ms:
+        update["latency_deadline_ms"] = int(deadline_ms)
+    return base.model_copy(update=update) if update else base
+
+
+def knob_overrides(max_cost_usd: float | None, deadline_ms: int | None) -> dict[str, float]:
+    out: dict[str, float] = {}
+    if max_cost_usd is not None:
+        out["max_cost_usd"] = float(max_cost_usd)
+    if deadline_ms is not None:
+        out["deadline_ms"] = float(deadline_ms)
+    return out
+
+
 class _Builder:
     def __init__(self, analysis: InputAnalysis | None = None) -> None:
         """With an audio analysis, the builder starts with n0 (transcribe) and every node added without
@@ -303,18 +324,21 @@ class Planner:
     def plan(self, analysis: InputAnalysis, est: ComplexityEstimate, *, request_id: str | None = None,
              budget_preset: str | None = None, confidence_threshold: float | None = None,
              memory: "RoutingMemory | None" = None, use_memory_override: bool | None = None,
-             cost_penalty: float | None = None) -> ExecutionPlan:
+             cost_penalty: float | None = None, max_cost_usd: float | None = None,
+             deadline_ms: int | None = None) -> ExecutionPlan:
         """memory=None: routing memory is neither read nor written for this plan (plan.memory stays None).
         cost_penalty: lambda for policy "learned" (None = the budget preset's lambda); ignored under v1."""
         budgets = self.settings.app.budgets
         preset = budget_preset or self.settings.default_budget_preset
         if preset not in budgets:
             raise ConfigError(f"unknown budget preset {preset!r}; use one of {sorted(budgets)}")
-        budget = BudgetAllocation(preset=preset, **budgets[preset].model_dump())
+        budget = effective_allocation(BudgetAllocation(preset=preset, **budgets[preset].model_dump()),
+                                      max_cost_usd, deadline_ms)
 
         overrides: dict[str, str | float] = {}
         if budget_preset is not None and budget_preset != self.settings.default_budget_preset:
             overrides["budget_preset"] = budget_preset
+        overrides.update(knob_overrides(max_cost_usd, deadline_ms))
         threshold = self.settings.app.confidence.threshold_for(est.category.value)
         if confidence_threshold is not None:
             if not 0.0 <= confidence_threshold <= 1.0:
@@ -529,7 +553,8 @@ def dry_run(text: str, image_b64: str | None = None, *, settings: Settings, pric
             probe: RetrievalProbe | None = None, budget_preset: str | None = None,
             confidence_threshold: float | None = None, request_id: str | None = None,
             memory: "RoutingMemory | None" = None, use_memory_override: bool | None = None,
-            cost_penalty: float | None = None) -> DryRunResult:
+            cost_penalty: float | None = None, max_cost_usd: float | None = None,
+            deadline_ms: int | None = None) -> DryRunResult:
     """Analyze -> estimate -> plan, without calling any model. With `memory`, routing memory is READ (never
     written) so the dry run shows what memory would change."""
     prices = prices or PriceTable.load(settings.pricing_path)
@@ -537,5 +562,6 @@ def dry_run(text: str, image_b64: str | None = None, *, settings: Settings, pric
     est = estimate(analysis, settings.app.estimator, probe)
     plan = Planner(settings, prices).plan(analysis, est, request_id=request_id, budget_preset=budget_preset,
                                           confidence_threshold=confidence_threshold, memory=memory,
-                                          use_memory_override=use_memory_override, cost_penalty=cost_penalty)
+                                          use_memory_override=use_memory_override, cost_penalty=cost_penalty,
+                                          max_cost_usd=max_cost_usd, deadline_ms=deadline_ms)
     return DryRunResult(analysis=analysis, estimate=est, plan=plan)

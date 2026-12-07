@@ -8,7 +8,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 
 class Strict(BaseModel):
@@ -264,6 +264,9 @@ class FeatureHit(Strict):
     name: str
     weight: float
     evidence: str
+    # Final Prompt 3: character [start, end) of the words that fired this feature (filled by /plan/live only;
+    # default [] so old traces still load).
+    spans: list[tuple[int, int]] = Field(default_factory=list)
 
 
 class ComplexityEstimate(Strict):
@@ -583,7 +586,12 @@ class RouteRequest(Strict):
     no_cache: bool = False           # reliability session: skip the API's answer cache ("Run fresh")
     # Final Prompt 2: lambda for policy "learned" (per USD; low = pay more for accuracy). Range checked against
     # config router.cost_penalty_min/max; ignored under policy v1 (recorded in overrides).
-    cost_penalty: float | None = Field(default=None, ge=0.0, le=1e6)
+    # Final Prompt 3: "lambda" is accepted as another name for cost_penalty.
+    cost_penalty: float | None = Field(default=None, ge=0.0, le=1e6,
+                                       validation_alias=AliasChoices("cost_penalty", "lambda"))
+    # Final Prompt 3 knobs: the effective budget is the SMALLER of the preset and the knob (a knob only tightens).
+    max_cost_usd: float | None = Field(default=None, ge=0.0001, le=0.01)
+    deadline_ms: int | None = Field(default=None, ge=1000, le=60000)
 
     @model_validator(mode="after")
     def _not_empty(self) -> "RouteRequest":
@@ -654,6 +662,28 @@ class EscalationRecord(Strict):
     fixes: list[str] = Field(default_factory=list)
     estimate: PlanEstimate | None = None         # pre-run estimate of the amended plan
     budget_problems: list[str] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------- stop ledger (Final Prompt 3)
+
+class StopRule(StrEnum):
+    confident_enough = "confident_enough"
+    verified = "verified"
+    max_escalations_reached = "max_escalations_reached"
+    budget_exhausted = "budget_exhausted"
+    deadline_reached = "deadline_reached"
+    no_better_option = "no_better_option"
+    error = "error"
+    fixed_pipeline = "fixed_pipeline"       # baselines: one fixed plan, no confidence check (approved addition)
+
+
+class StopDecision(Strict):
+    """Why the run stopped, in one plain sentence plus the numbers behind it. Computed from the existing
+    termination logic after the fact; it never changes a decision."""
+    rule: StopRule
+    termination_reason: str
+    sentence: str
+    numbers: dict[str, float | int | str | None] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------- confidence (P4)
@@ -743,6 +773,9 @@ class Trace(Strict):
     cached: bool = False                    # this request was answered from the API's answer cache (0 calls, $0)
     cached_from_request_id: str | None = None
     cached_age_s: float | None = None
+    # Final Prompt 3.
+    stop_decision: StopDecision | None = None
+    view_token_sha256: str | None = None    # hash of the response's view_token (the token itself is never stored)
 
 
 InputAnalysis.model_rebuild()

@@ -59,6 +59,8 @@ def cache_key(req: RouteRequest, mode: str, settings: Settings, *, use_memory: b
         "use_memory": use_memory,
         "policy": settings.policy,                 # Final Prompt 2: a different router = a different answer
         "cost_penalty": req.cost_penalty,
+        "max_cost_usd": req.max_cost_usd,          # Final Prompt 3 knobs: a tighter budget may give another answer
+        "deadline_ms": req.deadline_ms,
         "mock": settings.mock,
         "roles": roles,
     }

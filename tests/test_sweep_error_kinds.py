@@ -88,6 +88,26 @@ def _demo_kinds(settings, tracer) -> dict[str, str]:
     return {"demo_busy": busy, "demo_daily_limit": daily, "demo_admin_off": admin}
 
 
+def _public_api_kinds(settings, tracer) -> dict[str, str]:
+    """Final Prompt 3: per-visitor limits (1 per minute, 2 per day) and the /plan/live rate limit."""
+    from neuroroute.api.demo_limits import DemoLimiter
+    from neuroroute.api.public import ClientLimiter
+    from neuroroute.core.config import PublicDemoSettings
+    clock = [1_000_000.0]
+    s = settings.model_copy(update={"public_demo": PublicDemoSettings(enabled=True, public_api=True)})
+    c = TestClient(create_app(s, trace_logger=tracer, use_cache=False, limiter=DemoLimiter(100, 100),
+                              client_limiter=ClientLimiter(1, 2, clock=lambda: clock[0])),
+                   raise_server_exceptions=False)
+    c.post("/route", json={"text": "what is 2+2?", "use_memory": False})
+    busy = c.post("/route", json={"text": "what is 3+3?", "use_memory": False}).json()["type"]
+    clock[0] += 61
+    c.post("/route", json={"text": "what is 4+4?", "use_memory": False})
+    clock[0] += 61
+    daily = c.post("/route", json={"text": "what is 5+5?", "use_memory": False}).json()["type"]
+    fast = [c.post("/plan/live", json={"text": "hi"}) for _ in range(20)][-1].json()["type"]
+    return {"client_busy": busy, "client_daily_limit": daily, "too_fast": fast}
+
+
 def _missing_key_kind(tracer, monkeypatch) -> str:
     for var in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_COMPATIBLE_API_KEY"):
         monkeypatch.delenv(var, raising=False)
@@ -133,6 +153,8 @@ def produced(settings, tracer, monkeypatch) -> dict[str, str]:
     out[failure_info([], TerminationReason.deadline_exceeded, None, "x").type] = "router: deadline stop"
     for kind in _demo_kinds(settings, tracer).values():
         out[kind] = "API public demo limits"
+    for kind in _public_api_kinds(settings, tracer).values():
+        out[kind] = "API public-API per-visitor limits / preview rate"
     # dashboard: the per-visitor soft cap (Session 3)
     out[vm.session_limit_view([0.0] * 15, now=1.0, limit=15)["kind"]] = "dashboard per-visitor cap"
     # dashboard: the API is not running

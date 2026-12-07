@@ -28,13 +28,30 @@ Session 3, public demo (only when NEUROROUTE_PUBLIC_DEMO=true; locally nothing c
 - /memory/reset -> 403 demo_admin_off; /traces lists only the request ids the dashboard asks for (?ids=a,b).
 /health also reports worst_case_request_s (the dashboard's HTTP timeout is set above it).
 
+Final Prompt 3, live engine + public-safe API:
+  POST /route/stream?mode=adaptive|baseline_strong   Server-Sent Events while the request runs (run_started,
+      analysis, estimate, plan, node_started/finished/skipped, confidence, escalation_decision, stop) and then
+      ONE `final` event whose data is exactly the /route JSON (or one `error` event). Same body, validation, demo
+      limits, cache and refunds as /route (shared code). Heartbeat every 10 s, timeout 120 s; if the browser leaves,
+      sending stops but the run finishes and its trace is written. A race page opens 2 streams (counts 2).
+  POST /plan/live    $0 preview (api/live_plan.py): no model call ever; 15 per second per client.
+  GET  /ops/live     since-restart totals (api/ops.py): never prompt text, images, audio or answers.
+  Knobs on every request: max_cost_usd, deadline_ms (they can only tighten the preset), lambda (= cost_penalty).
+  Every /route-style response carries a random view_token (only its SHA-256 is stored in the trace).
+  NEUROROUTE_PUBLIC_API=true (api/public.py): everything NEUROROUTE_PUBLIC_DEMO does + per-client limits,
+  /traces list -> 404, /traces/{id} needs ?token=, /memory/reset -> 404, /memory/stats counts only, no /docs or
+  /openapi.json. Security headers on every response (always); no CORS.
+
 Start (PowerShell, repo root):
   .\\.venv\\Scripts\\python.exe -m uvicorn neuroroute.api.main:app --port 8000
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import queue
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -42,12 +59,17 @@ from typing import Any
 
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from neuroroute.adapters.factory import provider_status
 from neuroroute.analysis.analyzer import InputError
 from neuroroute.api.cache import AnswerCache, cache_key, cacheable, cached_trace
 from neuroroute.api.demo_limits import DemoLimiter, apply_public_caps
+from neuroroute.api.live_plan import PlanLiveRequest, live_plan, load_latency_priors, try_router_model,     always_strong_nodes
+from neuroroute.api.ops import OpsStats
+from neuroroute.api.public import (SECURITY_HEADERS, ClientLimiter, RateWindow, StreamGate, client_id, code_ok,
+                                   new_view_token, token_hash, token_ok)
+from neuroroute.core.events import EventType, RunEvent
 from neuroroute.core.config import ConfigError, Settings, load_settings, worst_case_request_s
 from neuroroute.core.errors import ErrorType, NoteType, age_text, error_info, note
 from neuroroute.core.redact import install_log_redaction, redact, redact_obj
@@ -121,6 +143,7 @@ def route_response(trace: Trace) -> dict[str, Any]:
         "cached": t.get("cached", False),
         "cache": None,
         "original_metrics": None,
+        "stop_decision": t.get("stop_decision"),         # Final Prompt 3: why it stopped, in one sentence
     }
 
 
@@ -131,24 +154,102 @@ def zero_metrics(latency_ms: float) -> dict[str, Any]:
             "billed_cost_usd": 0.0, "cost_note": COST_NOTE + "; answered from the cache: no model call"}
 
 
+STREAM_HEARTBEAT_S = 10.0
+STREAM_TIMEOUT_S = 120.0
+LIVE_PLAN_PER_SECOND = 15
+STREAM_MODES = (Mode.adaptive, Mode.baseline_strong)
+
+
+class SecurityHeaders:
+    """Pure ASGI middleware (safe with streaming): adds SECURITY_HEADERS to every HTTP response."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+        self.headers = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in SECURITY_HEADERS.items()]
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                names = {k for k, _ in self.headers}
+                message["headers"] = [h for h in message.get("headers", []) if h[0].lower() not in names] \
+                    + self.headers
+            await send(message)
+        return await self.app(scope, receive, send_with_headers)
+
+
+def sse(seq: int, kind: str, data: Any) -> str:
+    """One Server-Sent Event. The data is key-redacted JSON on one line."""
+    body = json.dumps(redact_obj(data), ensure_ascii=False, separators=(",", ":"))
+    return f"id: {seq}\nevent: {kind}\ndata: {body}\n\n"
+
+
 def create_app(settings: Settings | None = None, *, router: NeuroRouter | None = None,
                trace_logger: TraceLogger | None = None, cache: AnswerCache | None = None,
-               use_cache: bool = True, limiter: DemoLimiter | None = None) -> FastAPI:
+               use_cache: bool = True, limiter: DemoLimiter | None = None,
+               client_limiter: ClientLimiter | None = None) -> FastAPI:
     install_log_redaction()
     settings = settings or load_settings()
-    public = settings.public_demo.enabled
+    pd = settings.public_demo
+    public = pd.enabled                # PUBLIC_DEMO or PUBLIC_API
+    public_api = pd.public_api         # Final Prompt 3: the API itself faces the internet
     if public:                   # Session 3: smaller input caps on the public link (before the router is built)
         settings = apply_public_caps(settings)
     tracer = trace_logger or TraceLogger()
     router = router or NeuroRouter(settings, trace_logger=tracer)
     answer_cache = (cache or AnswerCache()) if use_cache else None
-    demo = (limiter or DemoLimiter(settings.public_demo.max_requests_per_minute,
-                                   settings.public_demo.max_requests_per_day)) if public else None
-    app = FastAPI(title="NeuroRoute", version="0.4.0",
-                  description="Adaptive inference router: per-request model/tool graphs with budgets and traces.")
+    demo = (limiter or DemoLimiter(pd.max_requests_per_minute, pd.max_requests_per_day)) if public else None
+    clients = (client_limiter or ClientLimiter(pd.client_per_minute, pd.client_per_day)) if public_api else None
+    live_rate = RateWindow(LIVE_PLAN_PER_SECOND, 1.0)
+    streams = StreamGate(pd.max_streams if public else None)
+    ops = OpsStats()
+    priors = load_latency_priors()
+    docs = {} if not public_api else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    app = FastAPI(title="NeuroRoute", version="0.5.0",
+                  description="Adaptive inference router: per-request model/tool graphs with budgets and traces.",
+                  **docs)
+    app.add_middleware(SecurityHeaders)
     app.state.cache = answer_cache
     app.state.demo_limiter = demo
+    app.state.client_limiter = clients
+    app.state.streams = streams
+    app.state.ops = ops
+    app.state.stream_heartbeat_s = STREAM_HEARTBEAT_S
+    app.state.stream_timeout_s = STREAM_TIMEOUT_S
     max_chars = settings.app.analyzer.max_text_chars
+
+    # Pre-run estimates of the fixed strong pipeline, for /ops/live's comparison (text and image shapes).
+    from neuroroute.core.schemas import InputAnalysis, Modality
+    _text = InputAnalysis(text="x", modalities=[Modality.text], word_count=1, sub_question_count=1)
+    always_strong_usd = {
+        False: router.planner.estimate_nodes(always_strong_nodes(_text, settings)).cost_usd,
+        True: router.planner.estimate_nodes(always_strong_nodes(_text.model_copy(update={"has_image": True}),
+                                                                 settings)).cost_usd,
+    }
+
+    def record_ops(trace: Trace) -> None:
+        try:
+            ops.record(trace, always_strong_usd=always_strong_usd[bool(trace.has_image)])
+        except Exception:  # noqa: BLE001 - statistics must never break an answer
+            log.exception("ops stats: could not record %s", trace.request_id)
+
+    # ------------------------------------------------------------ errors (shared by handlers and the stream)
+    def error_body(exc: Exception) -> tuple[dict[str, Any], int]:
+        if isinstance(exc, InputError):
+            reason = str(exc)
+            # audio_not_configured is a server setup problem (like a missing key), not the caller's mistake
+            status = 503 if exc.kind == ErrorType.audio_not_configured.value else 400
+            return error_payload("bad_input", exc.kind, reason, limit=exc.limit or max_chars, length=exc.length,
+                                 reason=(reason[:1].upper() + reason[1:]).rstrip(".") + ".",
+                                 limit_mb=round(settings.app.analyzer.max_image_bytes / 1_000_000, 1)), status
+        if isinstance(exc, ConfigError):
+            return error_payload("configuration", config_error_type(str(exc)), str(exc)), 503
+        if isinstance(exc, ValueError):
+            return error_payload("bad_request", ErrorType.invalid_request, str(exc)), 400
+        log.error("unexpected error: %s", redact(f"{type(exc).__name__}: {exc}"))
+        return error_payload("internal", ErrorType.unknown, f"{type(exc).__name__}: {exc}"[:500]), 500
 
     @app.exception_handler(RequestValidationError)
     async def _invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -159,7 +260,8 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
         # Empty input / too long: a clear 400 with the limit (no model is called).
         if raw and all(e.get("type") == "string_too_long" and tuple(e.get("loc", ()))[-1:] == ("text",) for e in raw):
             length = len(raw[0].get("input") or "") or None
-            return _json({**error_payload("bad_input", ErrorType.input_too_long, detail, limit=max_chars,
+            limit = (raw[0].get("ctx") or {}).get("max_length") or max_chars
+            return _json({**error_payload("bad_input", ErrorType.input_too_long, detail, limit=limit,
                                           length=length), "errors": errors}, 400)
         if raw and all(EMPTY_REQUEST_MESSAGE in str(e.get("msg", "")) for e in raw):
             return _json({**error_payload("bad_input", ErrorType.input_empty, detail), "errors": errors}, 400)
@@ -169,20 +271,34 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
 
     @app.exception_handler(InputError)
     async def _bad_input(_: Request, exc: InputError) -> JSONResponse:
-        reason = str(exc)
-        # audio_not_configured is a server setup problem (like a missing key), not the caller's mistake
-        status = 503 if exc.kind == ErrorType.audio_not_configured.value else 400
-        return _json(error_payload("bad_input", exc.kind, reason, limit=exc.limit or max_chars, length=exc.length,
-                                   reason=(reason[:1].upper() + reason[1:]).rstrip(".") + ".",
-                                   limit_mb=round(settings.app.analyzer.max_image_bytes / 1_000_000, 1)), status)
+        body, status = error_body(exc)
+        return _json(body, status)
 
     @app.exception_handler(ConfigError)
     async def _config(_: Request, exc: ConfigError) -> JSONResponse:
-        return _json(error_payload("configuration", config_error_type(str(exc)), str(exc)), 503)
+        body, status = error_body(exc)
+        return _json(body, status)
 
     @app.exception_handler(ValueError)
     async def _value(_: Request, exc: ValueError) -> JSONResponse:
-        return _json(error_payload("bad_request", ErrorType.invalid_request, str(exc)), 400)
+        body, status = error_body(exc)
+        return _json(body, status)
+
+    @app.exception_handler(Exception)
+    async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
+        # Never a raw stack trace to the client: a plain card + the redacted one-line error.
+        log.exception("unexpected error")
+        return _json(error_payload("internal", ErrorType.unknown, f"{type(exc).__name__}: {exc}"[:500]), 500)
+
+    def lambda_refused(preset: str | None, lam: float | None) -> str | None:
+        """Final Prompt 2/3: the public link may only ask for CHEAPER routing (lambda at or above the preset's)."""
+        if lam is None or not (public and settings.policy == "learned"):
+            return None
+        floor = router.planner.cost_penalty(preset or settings.default_budget_preset, None)[0]
+        if lam < floor:
+            return (f"on the public demo cost_penalty (lambda) may not be below the preset's {floor:g} "
+                    "(it can only make routing cheaper)")
+        return None
 
     def rejected(req: RouteRequest) -> JSONResponse | None:
         """A request the API can refuse before any work: an unknown budget preset is the caller's mistake (400),
@@ -196,73 +312,108 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
                 detail = (f"cost_penalty must be between {rc.cost_penalty_min:g} and {rc.cost_penalty_max:g} "
                           "(per US dollar)")
                 return _json(error_payload("bad_request", ErrorType.invalid_request, detail), 400)
-            if public and settings.policy == "learned":
-                floor = router.planner.cost_penalty(req.budget_preset or settings.default_budget_preset, None)[0]
-                if req.cost_penalty < floor:          # the public link may only ask for CHEAPER routing
-                    detail = (f"on the public demo cost_penalty may not be below the preset's {floor:g} "
-                              "(it can only make routing cheaper)")
-                    return _json(error_payload("bad_request", ErrorType.invalid_request, detail), 400)
+            if (why := lambda_refused(req.budget_preset, req.cost_penalty)) is not None:
+                return _json(error_payload("bad_request", ErrorType.invalid_request, why), 400)
         if public and len(req.text) > max_chars:      # public cap (2000): refused before any work or count
             return _json(error_payload("bad_input", ErrorType.input_too_long,
                                        f"text is {len(req.text)} characters; the public demo limit is {max_chars}",
                                        limit=max_chars, length=len(req.text)), 400)
         return None
 
-    @app.exception_handler(Exception)
-    async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
-        # Never a raw stack trace to the client: a plain card + the redacted one-line error.
-        log.exception("unexpected error")
-        return _json(error_payload("internal", ErrorType.unknown, f"{type(exc).__name__}: {exc}"[:500]), 500)
-
-    def answer(req: RouteRequest, mode: Mode, run) -> JSONResponse:
-        """Run (or serve from the cache) one /route or /baseline request."""
-        started = time.perf_counter()
-        key = None
-        if answer_cache is not None:
-            use_memory = mode == Mode.adaptive and router.memory_for(req) is not None
-            key = cache_key(req, mode.value, settings, use_memory=use_memory)
-            hit = None if req.no_cache else answer_cache.get(key)
-            if hit is not None:
-                original, age = hit
-                trace = cached_trace(original, age, req.request_id or f"req_{uuid.uuid4().hex[:10]}",
-                                     datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-                                     (time.perf_counter() - started) * 1000)
-                trace.notes = [note(NoteType.cached, f"from {original.request_id}", age=age_text(age)),
-                               *[n for n in original.notes if n.type != NoteType.cached.value]]
-                try:
-                    tracer.write(trace)
-                except OSError as exc:
-                    log.warning("trace log: could not write cached trace %s: %s", trace.request_id, exc)
-                    trace.notes.append(note(NoteType.trace_write_failed, f"{type(exc).__name__}: {exc}"))
-                body = route_response(original)   # the original plan / nodes, for display (labelled as original)
-                body.update({
-                    "request_id": trace.request_id, "trace_id": trace.request_id, "cached": True,
-                    "cache": {"original_request_id": original.request_id, "original_timestamp": original.timestamp,
-                              "age_s": round(age, 1), "age_text": age_text(age)},
-                    "original_metrics": body["metrics"],
-                    "metrics": zero_metrics((time.perf_counter() - started) * 1000),
-                    "notes": [n.model_dump() for n in trace.notes],
-                })
-                return _json(body)
-        if demo is not None:      # public demo: one global count; a cache hit (above) never gets here
-            refused = demo.try_acquire()
-            if refused is not None:
-                kind, wait = refused
-                detail = (f"demo limit: {settings.public_demo.max_requests_per_minute} model-calling requests per "
-                          "minute" if kind == ErrorType.demo_busy else
-                          f"demo limit: {settings.public_demo.max_requests_per_day} requests per day")
-                return _json(error_payload("demo_limit", kind, detail, retry_after_s=wait,
-                                           limit=settings.public_demo.max_requests_per_day), 429)
+    # ------------------------------------------------------------ shared by /route, /baseline, /route/stream
+    def from_cache(req: RouteRequest, mode: Mode, token: str, started: float) -> tuple[str | None, dict | None]:
+        """(cache key, the cache-hit response body or None). A hit is free: no limit is counted."""
+        if answer_cache is None:
+            return None, None
+        use_memory = mode == Mode.adaptive and router.memory_for(req) is not None
+        key = cache_key(req, mode.value, settings, use_memory=use_memory)
+        hit = None if req.no_cache else answer_cache.get(key)
+        if hit is None:
+            return key, None
+        original, age = hit
+        trace = cached_trace(original, age, req.request_id or f"req_{uuid.uuid4().hex[:10]}",
+                             datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                             (time.perf_counter() - started) * 1000)
+        trace.view_token_sha256 = token_hash(token)
+        trace.notes = [note(NoteType.cached, f"from {original.request_id}", age=age_text(age)),
+                       *[n for n in original.notes if n.type != NoteType.cached.value]]
         try:
-            trace = run()
-        except (InputError, ConfigError, ValueError):
-            if demo is not None:
-                demo.refund()     # refused before any model call: it does not count
-            raise
-        if key is not None and cacheable(trace, settings):
-            answer_cache.put(key, trace)
-        return _json(route_response(trace))
+            tracer.write(trace)
+        except OSError as exc:
+            log.warning("trace log: could not write cached trace %s: %s", trace.request_id, exc)
+            trace.notes.append(note(NoteType.trace_write_failed, f"{type(exc).__name__}: {exc}"))
+        record_ops(trace)
+        body = route_response(original)   # the original plan / nodes, for display (labelled as original)
+        body.update({
+            "request_id": trace.request_id, "trace_id": trace.request_id, "cached": True,
+            "cache": {"original_request_id": original.request_id, "original_timestamp": original.timestamp,
+                      "age_s": round(age, 1), "age_text": age_text(age)},
+            "original_metrics": body["metrics"],
+            "metrics": zero_metrics((time.perf_counter() - started) * 1000),
+            "notes": [n.model_dump() for n in trace.notes],
+            "view_token": token,
+        })
+        return key, body
 
+    def refusal(kind: ErrorType, detail: str, wait: float | None, limit: int) -> JSONResponse:
+        return _json(error_payload("demo_limit", kind, detail, retry_after_s=wait, limit=limit), 429)
+
+    def admit(request: Request) -> tuple[JSONResponse | None, Any]:
+        """Count one model-calling request against the per-client limits (public API, unless X-Demo-Code is right)
+        and the global demo limits. Returns (refusal or None, a refund function)."""
+        client = client_id(request, pd.trust_proxy)
+        counted_client = False
+        if clients is not None and not code_ok(request, settings):
+            r = clients.try_acquire(client)
+            if r is not None:
+                kind, wait, limit = r
+                detail = (f"per-visitor limit: {limit} model-calling requests per minute" if wait is not None
+                          else f"per-visitor limit: {limit} requests per day")
+                return refusal(kind, detail, wait, limit), lambda: None
+            counted_client = True
+        if demo is not None:      # public demo: one global count; a cache hit never gets here
+            r = demo.try_acquire()
+            if r is not None:
+                if counted_client:
+                    clients.refund(client)
+                kind, wait = r
+                detail = (f"demo limit: {pd.max_requests_per_minute} model-calling requests per minute"
+                          if kind == ErrorType.demo_busy else f"demo limit: {pd.max_requests_per_day} requests per day")
+                return refusal(kind, detail, wait, pd.max_requests_per_day), lambda: None
+
+        def refund() -> None:     # refused before any model call: it does not count
+            if demo is not None:
+                demo.refund()
+            if counted_client:
+                clients.refund(client)
+        return None, refund
+
+    def finish(trace: Trace, key: str | None, token: str) -> dict[str, Any]:
+        if key is not None and answer_cache is not None and cacheable(trace, settings):
+            answer_cache.put(key, trace)
+        record_ops(trace)
+        body = route_response(trace)
+        body["view_token"] = token
+        return body
+
+    def answer(request: Request, req: RouteRequest, mode: Mode, run) -> JSONResponse:
+        """Run (or serve from the cache) one /route or /baseline request. run(view_token_sha256) -> Trace."""
+        started = time.perf_counter()
+        token = new_view_token()
+        key, hit = from_cache(req, mode, token, started)
+        if hit is not None:
+            return _json(hit)
+        refused, refund = admit(request)
+        if refused is not None:
+            return refused
+        try:
+            trace = run(token_hash(token))
+        except (InputError, ConfigError, ValueError):
+            refund()
+            raise
+        return _json(finish(trace, key, token))
+
+    # ------------------------------------------------------------ endpoints
     @app.get("/health")
     def health() -> JSONResponse:
         busy = provider_status()      # per provider: last 429 (seconds ago), blocked for, queue - never a key
@@ -296,6 +447,10 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
             # Session 3: the longest one request can take (the dashboard's HTTP timeout is set above it)
             "worst_case_request_s": worst_case_request_s(settings),
             "public_demo": {"enabled": public, "max_text_chars": max_chars,
+                            **({"public_api": public_api, "max_streams": streams.limit,
+                                "open_streams": streams.open} if public else {}),
+                            **({"client_per_minute": pd.client_per_minute, "client_per_day": pd.client_per_day}
+                               if public_api else {}),
                             **(demo.stats() if demo is not None else {})},
             "escalation_enabled": settings.app.escalation.enabled,
             "memory_enabled": settings.app.memory.enabled,
@@ -306,6 +461,8 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
             "default_budget_preset": settings.default_budget_preset,
             # heuristic confidence thresholds from config/confidence.yaml (dashboard settings slider default)
             "confidence_thresholds": dict(settings.app.confidence.threshold),
+            "knobs": {"max_cost_usd": [0.0001, 0.01], "deadline_ms": [1000, 60000],
+                      "lambda": [settings.app.router.cost_penalty_min, settings.app.router.cost_penalty_max]},
         })
 
     @app.post("/plan")
@@ -319,27 +476,141 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
         result = dry_run(req.text, req.image_b64, settings=settings, prices=router.prices, probe=router.probe,
                          budget_preset=req.budget_preset, confidence_threshold=req.confidence_threshold,
                          request_id=req.request_id, memory=router.memory_for(req),
-                         use_memory_override=req.use_memory, cost_penalty=req.cost_penalty)
+                         use_memory_override=req.use_memory, cost_penalty=req.cost_penalty,
+                         max_cost_usd=req.max_cost_usd, deadline_ms=req.deadline_ms)
         return _json(result)
 
+    @app.post("/plan/live")
+    def plan_live(request: Request, req: PlanLiveRequest) -> JSONResponse:
+        """$0 preview: never calls a model. Its own limit: 15 per second per client."""
+        if not live_rate.allow(client_id(request, pd.trust_proxy)):
+            return _json(error_payload("rate_limit", ErrorType.too_fast,
+                                       f"/plan/live: at most {LIVE_PLAN_PER_SECOND} previews per second",
+                                       retry_after_s=1.0, limit=LIVE_PLAN_PER_SECOND), 429)
+        if req.budget_preset is not None and req.budget_preset not in settings.app.budgets:
+            detail = f"unknown budget_preset {req.budget_preset!r}; use one of {sorted(settings.app.budgets)}"
+            return _json(error_payload("bad_request", ErrorType.invalid_request, detail), 422)
+        if (why := lambda_refused(req.budget_preset, req.lambda_)) is not None:
+            return _json(error_payload("bad_request", ErrorType.invalid_request, why), 422)
+        # Routing memory is NOT read here: with 5,000 records the lookup alone pushed p95 to ~108 ms (target 30 ms).
+        return _json(live_plan(req, settings=settings, prices=router.prices, probe=router.probe,
+                               planner=router.planner, memory=None, priors=priors,
+                               router_model=try_router_model(router.planner)))
+
     @app.post("/route")
-    def route(req: RouteRequest) -> JSONResponse:
+    def route(request: Request, req: RouteRequest) -> JSONResponse:
         if (bad := rejected(req)) is not None:
             return bad
-        return answer(req, Mode.adaptive, lambda: router.route(req))
+        return answer(request, req, Mode.adaptive, lambda h: router.route(req, view_token_sha256=h))
 
     @app.post("/baseline")
-    def baseline(req: RouteRequest, mode: Mode = Query(Mode.baseline_strong)) -> JSONResponse:
+    def baseline(request: Request, req: RouteRequest, mode: Mode = Query(Mode.baseline_strong)) -> JSONResponse:
         if mode in (Mode.adaptive, Mode.adaptive_memory):
             return _json(error_payload("bad_request", ErrorType.invalid_request,
                                        "mode must be baseline_strong, baseline_medium or baseline_small"), 400)
         if (bad := rejected(req)) is not None:
             return bad
-        return answer(req, mode, lambda: router.baseline(req, mode))
+        return answer(request, req, mode, lambda h: router.baseline(req, mode, view_token_sha256=h))
+
+    @app.post("/route/stream")
+    async def route_stream(request: Request, req: RouteRequest, mode: str = Query("adaptive")) -> Response:
+        """Server-Sent Events for one run (adaptive, or baseline_strong for the race page)."""
+        if mode not in {m.value for m in STREAM_MODES}:
+            return _json(error_payload("bad_request", ErrorType.invalid_request,
+                                       "mode must be adaptive or baseline_strong"), 400)
+        if (bad := rejected(req)) is not None:
+            return bad
+        m = Mode(mode)
+        if req.request_id is None:
+            req = req.model_copy(update={"request_id": f"req_{uuid.uuid4().hex[:10]}"})
+        if not streams.try_open():
+            return refusal(ErrorType.demo_busy, f"demo limit: {streams.limit} live streams open at once; "
+                                                "please try again in a moment", 5.0, pd.max_requests_per_day)
+        handed_over = False
+        try:
+            started = time.perf_counter()
+            token = new_view_token()
+            key, hit = from_cache(req, m, token, started)
+            if hit is not None:
+                return StreamingResponse(_cached_events(req, m, hit), media_type="text/event-stream",
+                                         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+            refused, refund = admit(request)
+            if refused is not None:
+                return refused
+            q: queue.Queue = queue.Queue()
+
+            def work() -> None:
+                try:
+                    h = token_hash(token)
+                    trace = (router.route(req, on_event=q.put, view_token_sha256=h) if m == Mode.adaptive
+                             else router.baseline(req, m, on_event=q.put, view_token_sha256=h))
+                    q.put(("final", finish(trace, key, token)))    # cache + ops even if the browser left
+                except (InputError, ConfigError, ValueError) as exc:
+                    refund()
+                    q.put(("error", exc))
+                except Exception as exc:  # noqa: BLE001 - becomes one error event, never a stack trace
+                    log.exception("stream worker failed")
+                    q.put(("error", exc))
+                finally:
+                    streams.close()
+
+            threading.Thread(target=work, name=f"stream-{req.request_id}", daemon=True).start()
+            handed_over = True
+            return StreamingResponse(_live_events(request, q), media_type="text/event-stream",
+                                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+        finally:
+            if not handed_over:
+                streams.close()
+
+    async def _cached_events(req: RouteRequest, mode: Mode, body: dict):
+        yield sse(0, EventType.run_started.value, {"mode": mode.value, "request_id": body["request_id"],
+                                                   "mock": settings.mock, "cached": True})
+        yield sse(1, EventType.final.value, body)
+
+    async def _live_events(request: Request, q: queue.Queue):
+        t0 = last = time.monotonic()
+        seq = -1
+        while True:
+            if await request.is_disconnected():
+                return                    # the browser left: stop sending (the worker still writes the trace)
+            if time.monotonic() - t0 > app.state.stream_timeout_s:
+                body = error_payload("timeout", ErrorType.timeout,
+                                     f"the live stream closed after {app.state.stream_timeout_s:g} s; the run "
+                                     "may still finish and its trace will be saved")
+                yield sse(seq + 1, EventType.error.value, {"status_code": 504, **body})
+                return
+            try:
+                item = await asyncio.to_thread(q.get, True, 0.25)
+            except queue.Empty:
+                if time.monotonic() - last >= app.state.stream_heartbeat_s:
+                    last = time.monotonic()
+                    yield ": heartbeat\n\n"
+                continue
+            last = time.monotonic()
+            if isinstance(item, RunEvent):
+                seq = item.seq
+                yield sse(item.seq, item.type.value, item.data)
+                continue
+            kind, payload = item
+            if kind == "final":
+                yield sse(seq + 1, EventType.final.value, payload)
+            else:
+                body, status = error_body(payload)
+                yield sse(seq + 1, EventType.error.value, {"status_code": status, **body})
+            return
+
+    @app.get("/ops/live")
+    def ops_live() -> JSONResponse:
+        """Since-restart totals only: never prompt text, images, audio or answers."""
+        return _json({**ops.snapshot(provider_status()), "mock": settings.mock, "policy": settings.policy})
 
     @app.get("/traces")
     def traces(limit: int = Query(20, ge=1, le=200), ids: str | None = Query(None, max_length=8000)) -> JSONResponse:
-        """ids=a,b: only those requests. Public demo: ONLY the ids asked for (a visitor sees their own requests)."""
+        """ids=a,b: only those requests. Public demo: ONLY the ids asked for (a visitor sees their own requests).
+        Public API: the list is off (404); open one trace with its view token."""
+        if public_api:
+            return _json(error_payload("not_found", ErrorType.not_found, "the trace list is off on the public API"),
+                         404)
         wanted = {i for i in (ids or "").split(",") if i.strip()} if ids is not None else None
         if public and wanted is None:
             wanted = set()
@@ -351,21 +622,30 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
         return _json({"traces": found[:limit]})
 
     @app.get("/traces/{request_id}")
-    def trace(request_id: str) -> JSONResponse:
+    def trace(request_id: str, token: str | None = Query(None, max_length=64)) -> JSONResponse:
         rec = tracer.find(request_id)
+        if rec is not None and public_api and not token_ok(token, rec.get("view_token_sha256")):
+            rec = None                    # same answer as "no such trace": nothing to probe
         if rec is None:
             return _json(error_payload("not_found", ErrorType.not_found, f"no trace with request_id {request_id!r}"),
                          404)
+        rec = {k: v for k, v in rec.items() if k != "view_token_sha256"}
         return _json({"trace": rec})
 
     @app.get("/memory/stats")
     def memory_stats() -> JSONResponse:
-        return _json({"enabled": settings.app.memory.enabled, **router.memory.stats(),
+        stats = router.memory.stats()
+        if public_api:                    # counts only (no file path, no ignored-line details)
+            stats = {k: stats[k] for k in ("records", "per_task_type", "per_first_tier", "escalated",
+                                           "skip_aheads_applied", "step_downs_applied") if k in stats}
+        return _json({"enabled": settings.app.memory.enabled, **stats,
                       "note": "learned only from NeuroRoute's own runtime signals (confidence, acceptance, "
                               "escalation, cost, latency); never from benchmark labels"})
 
     @app.post("/memory/reset")
     def memory_reset(confirm: bool = Query(False)) -> JSONResponse:
+        if public_api:    # an admin action: not even visible on the public API
+            return _json(error_payload("not_found", ErrorType.not_found, "not found"), 404)
         if public:        # an admin action: never from the public link
             return _json(error_payload("forbidden", ErrorType.demo_admin_off,
                                        "/memory/reset is turned off when NEUROROUTE_PUBLIC_DEMO=true"), 403)

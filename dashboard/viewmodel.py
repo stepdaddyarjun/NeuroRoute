@@ -287,6 +287,21 @@ ERROR_TEXT: dict[str, dict[str, str]] = {
         "explain": "It would change the demo for every visitor.",
         "try": "Run NeuroRoute on your own computer to use it.",
         "short": "turned off in the demo"},
+    "client_busy": {            # Final Prompt 3: per-visitor limit of the public API
+        "title": "You're asking questions quickly.",
+        "explain": "To keep the free demo fair, each visitor can ask only a few questions per minute.",
+        "try": "Try again in {n} s.",
+        "short": "per-visitor limit"},
+    "client_daily_limit": {
+        "title": "You've reached today's limit for this demo.",
+        "explain": "To keep the free demo fair, each visitor has a daily question limit.",
+        "try": "Come back tomorrow, or run NeuroRoute on your own computer.",
+        "short": "per-visitor daily limit"},
+    "too_fast": {
+        "title": "The live preview is being asked too often.",
+        "explain": "The preview allows a limited number of updates per second per visitor.",
+        "try": "Slow down a little; the preview catches up on the next keystroke.",
+        "short": "preview too fast"},
     "session_limit": {          # dashboard only: the per-visitor soft cap (DEMO_SESSION_LIMIT)
         "title": "You've reached this visitor's question limit for now.",
         "explain": "To keep this free demo fair for everyone, each visitor gets {limit} questions per 10 minutes.",

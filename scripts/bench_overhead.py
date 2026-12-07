@@ -10,6 +10,11 @@ heldout.jsonl, images included) it times, `--repeats` times each:
   planner         Planner.plan() without memory
   memory lookup   RoutingMemory.lookup() with 0, 1,000 and 5,000 SYNTHETIC records (temp store)
   full decision   analyze + estimate + plan WITH memory (the planner does its own lookup) per store size
+  plan_live       Final Prompt 3: the $0 /plan/live preview (live_plan(): analyzer + estimator + planner +
+                  learned-router panel + spans + latency priors) on 2000-character inputs (each eval input repeated
+                  to 2000 characters), with 0 and 5,000 synthetic memory records. Target: p95 < 30 ms. The API's
+                  preview runs WITHOUT memory (the 0-records row); the 5,000 row shows why (memory lookup is slow).
+  .\\.venv\\Scripts\\python.exe scripts\\bench_overhead.py --only-live  # just plan_live -> results/overhead_live.json
 It prints p50 / p95 ms per stage and decisions per second on one core (one Python process, one thread:
 1000 / mean full-decision ms), and writes results/overhead.json.
 The synthetic memory records are generated text (a fixed random seed), not real requests: they measure lookup
@@ -76,11 +81,45 @@ def synthetic_records(n: int, inputs: list[str], seed: int = 0) -> list:
     return out
 
 
+def bench_plan_live(settings, planner, probe, texts: list[str], tmp: str, repeats: int, make_records) -> dict:
+    """Final Prompt 3: time the $0 preview on 2000-character inputs (target p95 < 30 ms)."""
+    from neuroroute.api.live_plan import PlanLiveRequest, live_plan, load_latency_priors, try_router_model
+    from neuroroute.learning.memory import RoutingMemory
+    priors, model = load_latency_priors(), try_router_model(planner)
+    reqs = [PlanLiveRequest(text=((t + " ") * (2000 // max(1, len(t) + 1) + 1))[:2000]) for t in texts if t.strip()]
+    out = {"chars": 2000, "inputs": len(reqs), "target_p95_ms": 30, "learned_panel": model is not None}
+    for n in (0, 5000):
+        mem = None
+        if n:
+            mem = RoutingMemory(Path(tmp) / f"live_{n}.jsonl", mock=True, cfg=settings.app.memory, label=f"syn {n}")
+            mem.path.write_text("".join(r.model_dump_json() + "\n" for r in make_records(n, texts)),
+                                encoding="utf-8")
+            mem.records()
+        for r in reqs[:3]:                                          # warm-up
+            live_plan(r, settings=settings, prices=planner.prices, probe=probe, planner=planner, memory=mem,
+                      priors=priors, router_model=model)
+        ms = []
+        for _ in range(max(1, repeats // 10)):
+            for r in reqs:
+                t = time.perf_counter()
+                live_plan(r, settings=settings, prices=planner.prices, probe=probe, planner=planner, memory=mem,
+                          priors=priors, router_model=model)
+                ms.append((time.perf_counter() - t) * 1000)
+        s = stats(ms)
+        out[f"memory_{n}"] = s
+        print(f"plan_live 2000 chars, {n:>5} memory records: p50 {s['p50_ms']:.2f} ms  p95 {s['p95_ms']:.2f} ms  "
+              f"({'OK' if s['p95_ms'] < 30 else 'OVER'} the 30 ms target)")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--repeats", type=int, default=200)
-    ap.add_argument("--out", type=Path, default=ROOT / "results" / "overhead.json")
+    ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--only-live", action="store_true", help="only the /plan/live preview stage")
     args = ap.parse_args(argv)
+    if args.out is None:
+        args.out = ROOT / "results" / ("overhead_live.json" if args.only_live else "overhead.json")
 
     tmp = tempfile.TemporaryDirectory(prefix="nr_overhead_")
     os.environ["NEUROROUTE_MOCK"] = "true"
@@ -112,6 +151,19 @@ def main(argv: list[str] | None = None) -> int:
     for text, img in inputs:
         a = analyze(text, img, settings=a_cfg)
         planner.plan(a, estimate(a, e_cfg, probe))
+
+    live = bench_plan_live(settings, planner, probe, [t for t, _ in inputs], tmp.name, args.repeats,
+                           synthetic_records)
+    if args.only_live:
+        result = {"created": datetime.now(timezone.utc).isoformat(timespec="seconds"), "mock": True,
+                  "network": "blocked", "repeats": args.repeats, "plan_live": live,
+                  "machine": {"python": platform.python_version(), "machine": platform.machine(),
+                              "processor": platform.processor(), "system": platform.system()}}
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        print(f"wrote {args.out}")
+        tmp.cleanup()
+        return 0
 
     print(f"router overhead: {len(inputs)} eval inputs x {args.repeats} repeats, mock mode, network blocked, "
           f"one core ({platform.python_implementation()} {platform.python_version()}, {platform.machine()})")
@@ -180,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
                  "records measure lookup speed, not routing quality",
         "startup_doc_index_ms": startup_ms, "stages": stages,
         "memory": {str(n): v for n, v in by_size.items()},
+        "plan_live": live,
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(result, indent=2), encoding="utf-8")
