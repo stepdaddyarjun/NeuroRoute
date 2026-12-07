@@ -1,5 +1,6 @@
 // PROOF chapters on the Benchmark page (Final Prompt 3 data, drawn in the dashboard's design): read only, from
-// GET /proof (results/final-1 + results/router-1). Nothing is re-run; numbers come from the files.
+// GET /proof (results/final-1 + a router run: router-2 by default, router-1 on request). Nothing is re-run;
+// numbers come from the files.
 // The lambda slider steps through the OFFICIAL sweep in frontier.json (the real router evaluated at each lambda).
 // Per-question choices are stored only at the chosen lambda, so the "flipped" list is exact there and says so.
 
@@ -79,6 +80,7 @@ export function caveats(F1, R) {
       out.push(`The learned router was not promoted: accuracy ${fmt.pct(L.accuracy)} vs v1 ${fmt.pct(V.accuracy)} at ` +
         `${fmt.usd(L.cost)} vs ${fmt.usd(V.cost)} per question, so the live site routes with the v1 rules.`);
     }
+    if (R.metrics.test_reuse_note) out.push(R.metrics.test_reuse_note);
   }
   return out;
 }
@@ -178,7 +180,7 @@ function frontierPart(R) {
   });
   return [
     section(7, "Learned router", { lead: "Learned router vs ", emph: "fixed pipelines",
-      tail: ` · test split, ${M.n_questions} questions` }),
+      tail: ` · ${R.name || "router"} · test split, ${M.n_questions} questions` }),
     h("div", { class: "nr-chartcard wide" },
       h("h3", { class: "nr-h3" }, "Cost against accuracy, ", h("em", {}, "every pipeline")),
       svg,
@@ -262,26 +264,42 @@ function final1Part(F1) {
   ];
 }
 
-// draws the Proof chapters into `box`; resolves true when they are drawn
-export async function renderProof(box) {
+// the router-2 / router-1 switch (only when both runs are on the server)
+function routerSwitch(box, data) {
+  const names = data.routers_available || [];
+  if (names.length < 2) return null;
+  const seg = h("div", { class: "nr-seg", role: "group", "aria-label": "Which learned-router run to show" });
+  for (const n of names) {
+    const b = h("button", { type: "button", "aria-pressed": String(n === data.router_name) },
+      n === names[0] ? `${n} (latest)` : n);
+    b.addEventListener("click", () => { if (n !== data.router_name) renderProof(box, n); });
+    seg.append(b);
+  }
+  return h("div", { class: "nr-field" }, h("span", { class: "nr-flabel" }, "LEARNED-ROUTER RUN"), seg);
+}
+
+// draws the Proof chapters into `box`; resolves true when they are drawn. `router` = a run name or null (latest).
+export async function renderProof(box, router = null) {
   box.replaceChildren(routingLine("Loading the saved proof files"));
   let data;
   try {
-    data = await getJSON("/proof");
+    data = await getJSON(router ? `/proof?router=${encodeURIComponent(router)}` : "/proof");
   } catch (e) {
     box.replaceChildren(section(6, "Proof", { lead: "The proof files ", emph: "did not load" }), failCard(e && e.card, { compact: true }));
     return false;
   }
-  const F1 = data.final_1, R = data.router_1;
+  const F1 = data.final_1, R = data.router;
+  const sw = routerSwitch(box, data);
   const out = [section(6, "Read this first", { lead: "Where it ", emph: "did not help", tail: "" }),
     h("div", { class: "nr-caveats", role: "note" }, h("h3", {}, "HONEST CAVEATS"),
       h("ul", {}, ...caveats(F1, R).map((t) => h("li", {}, t))))];
+  if (sw) out.splice(1, 0, sw);
   if (R) {
     out.push(...frontierPart(R),
       section(8, "Learning", { lead: "Does it learn, and ", emph: "can its odds be trusted?", tail: "" }),
       h("div", { class: "nr-chartgrid" }, learningCurve(R.metrics), reliability(R.metrics)));
   } else {
-    out.push(h("p", { class: "nr-hint" }, "The learned-router results (results/router-1) are not on this server."));
+    out.push(h("p", { class: "nr-hint" }, "The learned-router results (results/router-2, results/router-1) are not on this server."));
   }
   if (F1) out.push(...final1Part(F1));
   else out.push(h("p", { class: "nr-hint" }, "The final benchmark summary (results/final-1) is not on this server."));

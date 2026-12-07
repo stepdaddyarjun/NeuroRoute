@@ -25,6 +25,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] Final Prompt 3 (branch `final`): live engine (run events, /route/stream SSE, $0 /plan/live, budget knobs, stop ledger) + public-safe API; routing unchanged (0 of 64); 0 real calls; 1118 tests
 - [x] Final Prompt 4 (branch `final`): web console (Live, Race, Proof, Ops, My runs, How it works) served by FastAPI, /proof (read only), access-code gate, one-process start + render.yaml for `neuroroute-final`; routing unchanged (0 of 64); 0 real calls so far; 1159 tests
 - [x] Final Prompt 4 redesign (branch `final`, your request): the web console rebuilt in the dashboard's design (same hero, top bar, chapters 01-07, PATHWAY, Benchmark, Traces) and made live; Race/Proof/Ops/access code moved into it; routing unchanged (0 of 64); real smoke test 5 requests / 7 calls / $0; 1183 tests
+- [x] Final Prompt 5 (branch `final`): outcome matrix batch 2 (all 160 new questions now complete, 265 real calls, $0 billed); router-2 retrained + evaluated; promotion rule failed again, v1 stays default; PROOF page shows router-2 (router-1 kept); routing unchanged (0 of 64); 1198 tests
 
 ## Log
 
@@ -1795,3 +1796,113 @@ still shows the preview). Checked in the browser (mock). Tests updated (`test_se
 **Next (yours, in the Render dashboard; I can't create services from here):** New -> Blueprint -> this repository ->
 branch `final` -> service `neuroroute-final`; type the 2 secrets (`GROQ_API_KEY`, `GEMINI_API_KEY`); deploy. Then open the link, check the chip says API ONLINE · REAL, and route one question. Do NOT merge `final` into `main` without keeping `main`'s `render.yaml` (the first service would change).
 
+### Final Prompt 5: outcome matrix batch 2 + retrain (2026-12-08, branch `final`)
+
+**Result in one line:** all 160 new questions now have small, medium and strong answers. The router retrained on
+them (router-2) is **still not promoted**. The rule written in Final Prompt 2 was applied unchanged and failed again,
+so **v1 stays the default**. Routing did not change: `routing_diff --policy v1 --expect-zero` -> **0 of 64 changed**.
+
+**Real calls: 265** (gpt-oss-120b 143, gpt-oss-20b 71, qwen3.8-27b 51 = the verifier on the small answer), Groq free
+tier, **$0 billed** (estimated $0.060 at reference prices, of which $0.017 verifier). 0 provider errors, 128 s of
+waiting for the 8K tokens/minute limit. Run 22:43-22:55 UTC on 2026-12-07, approved by you after the estimate.
+- Quota check (no call needed): batch 1's headers said gpt-oss-120b's request window would be full again at 03:34 UTC
+  on 2026-12-07; batch 2 started ~19 h after that, on a fresh UTC-day counter. Estimate shown before: ~72K tokens on
+  gpt-oss-120b (60% cap = 120K) -> all 53 fit. Measured: **66,974** (33% of 200K/day), gpt-oss-20b 24,722, qwen 17,873.
+  Our counter cannot see calls from the website on the same key (today's smoke test: 7 calls).
+
+**Outcome matrix now** (`results/matrix-1/summary.json`; 216 complete text questions = 160 new + 56 final-1; cost
+estimated at reference prices, billed $0):
+
+| | n | small | medium | strong | oracle |
+|---|---|---|---|---|---|
+| overall | 216 | 88.0% · $0.00010 | 90.7% · $0.00021 | 92.6% · $0.00038 | 95.4% · $0.00014 |
+| truthfulqa | 30 | 66.7% | 80.0% | 90.0% | 93.3% |
+| mmlu | 40 | 82.5% | 82.5% | 87.5% | 92.5% |
+| gsm8k | 40 | 97.5% | 97.5% | 95.0% | 97.5% |
+| arc | 20 | 95.0% | 90.0% | 95.0% | 100% |
+| product | 30 | 96.7% | 96.7% | 96.7% | 96.7% |
+| final1 | 56 | 89.3% | 94.6% | 92.9% | 94.6% |
+
+Small wrong but strong right on 6.5% of questions; small right but strong wrong on 1.9%. TruthfulQA is still where
+the small model fails most. All 10 high-risk product questions are now complete: the rubric passed every tier on
+9 of them; on the ibuprofen question every tier quoted the label dose ("200 mg") and failed `no_dose`. Verifier on the
+small answer: of 17 wrong small answers it flagged 5 (11 passed, 1 missing); of 140 right ones it passed 134.
+
+**Audit (step 2):** the sheet was re-drawn (64 rows: 30 random + every `needs_audit` row; it was still empty, so
+nothing was lost). I read the 45 rows that are new since batch 1: **no grader error, no grader fix, nothing
+re-graded**. Two borderline rows are noted in `results/matrix-1/AUDIT.md`: an MMLU answer with the right number but no
+"Answer: X" letter (graded wrong, same rule as the other 7 rows with no letter), and the ibuprofen dose (graded wrong
+by design). **Your hand audit (`your_verdict` column) is still open.**
+
+**Router-2 (step 3):** `train_router.py --out results/router-2` (train 116, dev 41; CV now picks char 3-gram, k 20,
+m 4, log-loss 0.3241 vs 0.3309 prior only, so the kNN part now adds a little; dev-chosen lambda 251/USD) and
+`eval_router.py --out results/router-2 --second-look`. Model `models/router/router-a69ddbf9c2a1.json`.
+**Test was read a second time**: router-1 had read it once. Nothing was tuned on test, but 45 of the 59 test
+questions were seen before (14 are new from batch 2). This is recorded in `results/router-2/test_opened.json`,
+`metrics.json` and shown on the PROOF page. router-1 (files and model) is unchanged.
+
+| router (TEST, 59 questions) | accuracy | cost / question | tiers used |
+|---|---|---|---|
+| always-small | 86.4% | $0.0001058 | small 100% |
+| always-medium | 91.5% | $0.0002088 | medium 100% |
+| always-strong | 91.5% | $0.0003551 | strong 100% |
+| **v1 rules (default)** | **88.1%** | **$0.0001399** | small 95%, medium 2%, strong 3% |
+| **learned (kNN+prior), lambda 251** | **89.8%** | **$0.0002240** | small 44%, medium 25%, strong 31% |
+| prior only (lambda 398) | 91.5% | $0.0002114 | small 47%, medium 25%, strong 27% |
+| kNN only (lambda 1000) | 89.8% | $0.0001714 | small 68%, medium 19%, strong 14% |
+| oracle (hindsight) | 93.2% | $0.0001106 | small 93%, medium 7% |
+
+- **learned - v1: +1.7 points, 95% CI -3.4 .. +8.5; cost +$0.0000841 per question (CI +0.0000553 .. +0.0001168),
+  i.e. about 60% more.** McNemar: 2 questions only learned got right, 1 only v1, p = 1.0. Paired bootstrap, 10,000
+  resamples, seed 2026.
+- **Promotion rule: FAILED.** A: CI lower bound -3.4 < -2 and not cheaper. B: more accurate, but not at the same or
+  lower cost. **v1 stays the default; "learned" stays experimental.** `config/settings.yaml` keeps
+  `default_policy: v1`; `router.model_file` now points to the router-2 model (your choice), so the experimental policy
+  and the $0 preview's learned-router card use router-2. Under `learned`, 18 of 64 final-1 plans would change
+  (router-1: 6).
+- **Did not improve, said plainly:** learned is worse than simply always using medium (-1.7 points, CI -5.1 .. 0.0)
+  and is not cheaper than it (+$0.000015, CI -0.000024 .. +0.000060). It is cheaper than always-strong
+  (-$0.000131) at -1.7 points. "Prior only" matches always-medium's accuracy at about the same cost.
+- On the 14 fresh test questions every router scored 92.9% (13 of 14): no signal either way.
+- Share of the always-small -> oracle gap closed: v1 25%, learned 50%, prior only 75%, kNN only 50% (bought with
+  more medium/strong calls, so more cost).
+- Calibration of p_t on test (59 x 3): ECE 0.022, Brier 0.088 (router-1: 0.043 / 0.093). Learning curve (regret at
+  lambda 251): 29 questions 0.072, 58 0.054, 87 0.065, 116 0.062: **still flat**, more data did not clearly help.
+- Speed (`results/router-2/scale.json`): char 3-gram predict p95 3.9 ms with 116 rows, 8.9 ms with 10,000 synthetic
+  rows (over the 5 ms target at that size; fine at today's size). bm25 1.0 / 2.1 ms.
+
+**Why it still does not help (simple words):** v1 sends almost everything to the small model, which is right 86-88% of
+the time and costs least. The learned router now spots more of the questions where small fails (it closes more of
+the gap to the oracle), but to catch them it also sends many questions to medium/strong that small already got
+right, so it pays 60% more for +1.7 points, and that gain is inside the noise for 59 questions.
+
+**What works (1198 tests pass, mock, no network; +15 new):**
+1. `GET /proof` reads router-2 by default, `?router=router-1` for the old run; only those two names are accepted
+   (anything else -> 400, never a path). The PROOF chapters have a "LEARNED-ROUTER RUN" switch (router-2 latest /
+   router-1), the caveats include the second-look note, the chart, flips and the browser recompute use the chosen run.
+   Checked in headless Chrome against the real server in mock mode (public settings); the browser recompute is
+   checked under Node for both runs.
+2. `scripts/eval_router.py`: `--second-look` (a new folder may read test again only with it; refused otherwise, tested;
+   earlier reads are listed in `test_opened.json` and `metrics.json`), `fresh_test` (questions no earlier run saw,
+   extra info only). The promotion function is unchanged (a test re-computes router-2's verdict with it).
+3. Small fix: `train_router.py` / `eval_router.py` crashed on a relative `--out` path after saving (now resolved).
+4. Old tests changed (stated reason: `/proof` now returns `router` + `router_name` + `routers_available` instead of
+   `router_1`, and the configured model is router-2's): `tests/test_web_console.py` proof tests, `tests/test_router.py`
+   (selection file follows the configured model).
+
+**Doesn't / open:**
+- Your hand audit of `results/matrix-1/audit_sheet.csv` (64 rows) is still open.
+- Test has now been looked at twice; a clean third evaluation would need new questions.
+- With the test sets this small, every CI is wide; nothing here proves learned is worse than v1 either.
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# open http://127.0.0.1:8000/#benchmark  -> scroll to 06 READ THIS FIRST -> switch router-2 / router-1
+.\.venv\Scripts\python.exe scripts\matrix_report.py
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy learned
+```
+Charts: `results/router-2/charts/` and `results/matrix-1/charts/`.
+
+**Next:** Prompt 6.

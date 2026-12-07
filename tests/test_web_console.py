@@ -203,8 +203,10 @@ def test_proof_serves_the_saved_results_read_only(client):
     assert data["read_only"] is True
     assert data["final_1"]["metrics"]["adaptive"]["accuracy"] == summary["metrics"]["adaptive"]["accuracy"]
     assert data["final_1"]["total_cases"] == summary["total_cases"] and data["final_1"]["mock"] is False
-    assert data["router_1"]["frontier"]["routers"] == frontier["routers"]
-    assert len(data["router_1"]["frontier"]["questions"]) == len(frontier["questions"])
+    old = client.get("/proof?router=router-1").json()["router"]          # router-1 stays available (Prompt 5)
+    assert old["name"] == "router-1"
+    assert old["frontier"]["routers"] == frontier["routers"]
+    assert len(old["frontier"]["questions"]) == len(frontier["questions"])
     for method in ("post", "put", "delete"):
         assert getattr(client, method)("/proof").status_code == 405
     client.get("/proof")
@@ -213,15 +215,16 @@ def test_proof_serves_the_saved_results_read_only(client):
 
 def test_proof_has_no_question_text_and_missing_files_are_none(tmp_path):
     data = load_proof()
-    for q in data["router_1"]["frontier"]["questions"]:
-        assert set(q) == {"id", "source", "category", "v1_tier", "learned_tier", "oracle_tier", "tiers"}
+    for name in data["routers_available"]:
+        for q in load_proof(router=name)["router"]["frontier"]["questions"]:
+            assert set(q) == {"id", "source", "category", "v1_tier", "learned_tier", "oracle_tier", "tiers"}
     empty = load_proof(tmp_path)
-    assert empty["final_1"] is None and empty["router_1"] is None
+    assert empty["final_1"] is None and empty["router"] is None and empty["routers_available"] == []
 
 
 def test_proof_works_on_the_public_api(tracer):
     c = TestClient(create_app(load_settings(env(NEUROROUTE_PUBLIC_API="true")), trace_logger=tracer))
-    assert c.get("/proof").json()["router_1"] is not None
+    assert c.get("/proof").json()["router"] is not None
 
 
 # ---------------------------------------------------------------- access code (DEMO_REQUIRE_ACCESS, public API)
@@ -430,37 +433,83 @@ console.log(JSON.stringify(out));
 
 
 @pytest.mark.skipif(NODE is None, reason="Node.js is not installed: the browser-logic checks need it")
-def test_browser_logic_matches_python_and_the_files(tmp_path, settings, tracer):
+@pytest.mark.parametrize("run", ["router-1", "router-2"])
+def test_browser_logic_matches_python_and_the_files(tmp_path, settings, tracer, run):
+    frontier_path = ROOT / "results" / run / "frontier.json"
     from neuroroute.learning.router_model import choose_tier
     preview = TestClient(create_app(settings, trace_logger=tracer)).post(
         "/plan/live", json={"text": "How many vacation days do employees get per year?"}).json()["learned"]
     choose = [{"p": preview["p"], "c": preview["c"], "lam": lam} for lam in (0, 1, 10, 100, 500, 1000, 3000, 1e4, 1e5)]
     choose += [{"p": {"small": 0.5, "medium": 0.5, "strong": 0.5}, "c": {"small": 1e-4, "medium": 1e-4, "strong": 2e-4},
                 "lam": 0}]                                       # a tie: the cheaper, then lower tier wins
-    proof_data = load_proof()
-    metrics = proof_data["router_1"]["metrics"]
+    proof_data = load_proof(router=run)
+    metrics = proof_data["router"]["metrics"]
     final1 = proof_data["final_1"]
     cases = {"choose": choose, "final1": final1, "metrics": metrics}
     (tmp_path / "cases.json").write_text(json.dumps(cases), encoding="utf-8")
     script = tmp_path / "check.mjs"
     script.write_text(NODE_SCRIPT, encoding="utf-8")
-    run = subprocess.run([NODE, str(script), (WEB / "js").as_posix(), PROOF_FILES[2].as_posix(),
-                          (tmp_path / "cases.json").as_posix()], capture_output=True, text=True, encoding="utf-8", timeout=60)
-    assert run.returncode == 0, run.stderr
-    out = json.loads(run.stdout.strip().splitlines()[-1])
+    proc = subprocess.run([NODE, str(script), (WEB / "js").as_posix(), frontier_path.as_posix(),
+                           (tmp_path / "cases.json").as_posix()], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
 
     assert out["choose"] == [choose_tier(c["p"], c["c"], c["lam"]) for c in choose]
     assert out["choose"][-1] == "small"
-    routers = json.loads(PROOF_FILES[2].read_text(encoding="utf-8"))["routers"]
+    routers = json.loads(frontier_path.read_text(encoding="utf-8"))["routers"]
     for name, got in out["recompute"].items():
         assert got["accuracy"] == pytest.approx(routers[name]["accuracy"], abs=1e-12), name
         assert got["cost"] == pytest.approx(routers[name]["cost"], rel=1e-9), name
     assert out["flips"] == sum(q["learned_tier"] != q["v1_tier"]
-                               for q in json.loads(PROOF_FILES[2].read_text(encoding="utf-8"))["questions"])
+                               for q in json.loads(frontier_path.read_text(encoding="utf-8"))["questions"])
     cav = " ".join(out["caveats"])
     assert "No real saving against always-medium" in cav
     assert "Average time is slower although the median is faster" in cav
-    assert "Small test sets: final-1 has 64 cases" in cav and "45 questions" in cav
-    assert "was not promoted" in cav
+    assert "Small test sets: final-1 has 64 cases" in cav and f"{metrics['n_questions']} questions" in cav
+    assert ("was not promoted" in cav) == (not metrics["promotion"]["promote"])
+    assert (run == "router-1") or ("Second look at the test split" in cav)     # router-2 says test was read before
     assert out["lambdaEnds"] == [100000, 1]
     assert out["fmt"] == ["$0", "$0.000650", "$0.0123", "<1 ms", "512 ms", "2.97 s", "−$0.000887"]
+
+
+# ---------------------------------------------------------------- Final Prompt 5: router-2 by default, router-1 kept
+
+def test_proof_shows_router_2_by_default_and_router_1_on_request(client):
+    data = client.get("/proof").json()
+    assert data["routers_available"] == ["router-2", "router-1"]
+    assert data["router_name"] == "router-2" and data["router"]["source"] == "results/router-2"
+    r2 = json.loads((ROOT / "results/router-2/frontier.json").read_text(encoding="utf-8"))
+    assert data["router"]["frontier"]["routers"] == r2["routers"]
+    one = client.get("/proof?router=router-1").json()
+    assert one["router_name"] == "router-1" and one["router"]["metrics"]["n_questions"] == 45
+
+
+@pytest.mark.parametrize("bad", ["router-3", "../final-1", "results/router-1", "", "ROUTER-1"])
+def test_proof_refuses_unknown_router_names(client, bad):
+    r = client.get("/proof", params={"router": bad})
+    assert r.status_code == 400 and "router must be one of" in r.json()["detail"]
+    with pytest.raises(ValueError):
+        load_proof(router=bad)
+
+
+def test_proof_falls_back_to_router_1_when_router_2_is_missing(tmp_path):
+    (tmp_path / "results" / "router-1").mkdir(parents=True)
+    for f in ("metrics.json", "frontier.json"):
+        shutil.copy(ROOT / "results" / "router-1" / f, tmp_path / "results" / "router-1" / f)
+    data = load_proof(tmp_path)
+    assert data["router_name"] == "router-1" and data["routers_available"] == ["router-1"]
+    assert load_proof(tmp_path, router="router-2")["router"] is None      # asked for, not there: None, no guess
+
+
+def test_proof_router_files_stay_unchanged(client):
+    files = [ROOT / f"results/{r}/{f}" for r in ("router-1", "router-2") for f in ("metrics.json", "frontier.json")]
+    before = [hashlib.sha256(p.read_bytes()).hexdigest() for p in files]
+    client.get("/proof")
+    client.get("/proof?router=router-1")
+    assert [hashlib.sha256(p.read_bytes()).hexdigest() for p in files] == before
+
+
+def test_proof_page_has_the_router_switch():
+    js = (WEB / "js" / "proof.js").read_text(encoding="utf-8")
+    assert "routers_available" in js and "/proof?router=" in js and "encodeURIComponent(router)" in js
+    assert "data.router_1" not in js

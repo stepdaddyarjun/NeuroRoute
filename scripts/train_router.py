@@ -8,7 +8,7 @@ Steps (fixed in PROGRESS.md before training):
 2. Fit the prior + kNN on TRAIN with those settings.
 3. On DEV, sweep lambda; normal = largest lambda within 1 point of the best dev accuracy; tight/minimal = 3 points.
    The same rule picks a lambda for the prior-only and kNN-only ablations.
-4. Save models/router/router-<data hash>.json and results/router-1/selection.json (frozen before test is read).
+4. Save models/router/router-<data hash>.json and results/router-N/selection.json (--out; frozen before test is read).
 """
 from __future__ import annotations
 
@@ -78,6 +78,7 @@ def main() -> int:
     ap.add_argument("--scale-check", action="store_true", help="also time inference with 10K synthetic rows")
     ap.add_argument("--out", type=Path, default=OUT_DIR)
     args = ap.parse_args()
+    args.out = args.out.resolve()
 
     runs = matrix_run_dirs()
     roles = run_roles(runs)
@@ -99,7 +100,7 @@ def main() -> int:
     meta = {"trained": date.today().isoformat(), "matrix_runs": [r.name for r in runs], "n_train": len(train),
             "n_dev": len(dev), "roles": {t: roles[t] for t in ("small", "medium", "strong")},
             "trained_on": "train split only; similarity/k/m by 5-fold CV on train+dev; lambda on dev",
-            "note": "p_t is a model estimate; see results/router-1 for its calibration on test"}
+            "note": f"p_t is a model estimate; see results/{args.out.name} for its calibration on test"}
     model = RouterModel.fit(items, prices, similarity=best["similarity"], k=best["k"], m=best["m"],
                             data_hash=h, meta=meta)
 

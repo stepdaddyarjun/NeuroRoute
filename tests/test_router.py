@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import random
+import sys
 import time
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from neuroroute.core.pricing import PriceTable
 from neuroroute.core.schemas import NodeType, RouteRequest
 from neuroroute.learning import router_data as rd
 from neuroroute.learning.router_eval import (apgr, bootstrap_paired, calibration, cost_to_reach, mcnemar_exact,
-                                             pick_lambdas, regret)
+                                             pick_lambdas, promotion, regret)
 from neuroroute.learning.router_model import (FEATURE_COLUMNS, TIERS, BM25Index, Char3Index, RouterModel, TrainItem,
                                               choose_tier, fit_logistic, guarded_tier, sigmoid, weighted_median)
 from neuroroute.matrix import splits as splits_mod
@@ -336,7 +337,7 @@ def test_scale_check_with_10k_rows_uses_the_inverted_index():
 def test_training_data_has_no_test_question():
     test_ids = splits_mod.test_ids_for_guard()                         # ids only, via the guard itself
     assert not test_ids & {it.id for it in committed_model().items}
-    sel = json.loads((ROOT / "results" / "router-1" / "selection.json").read_text(encoding="utf-8"))
+    sel = json.loads((current_router_dir() / "selection.json").read_text(encoding="utf-8"))
     assert sel["data_hash"] == committed_model().data_hash
 
 
@@ -375,7 +376,7 @@ def test_eval_script_refuses_a_second_test_read(tmp_path):
     spec.loader.exec_module(mod)
     out = tmp_path / "router"
     out.mkdir()
-    (out / "selection.json").write_bytes((ROOT / "results" / "router-1" / "selection.json").read_bytes())
+    (out / "selection.json").write_bytes((current_router_dir() / "selection.json").read_bytes())
     (out / "test_opened.json").write_text("{}", encoding="utf-8")
     before = rd.test_reads()
     import sys
@@ -387,6 +388,70 @@ def test_eval_script_refuses_a_second_test_read(tmp_path):
     finally:
         sys.argv = argv
     assert rd.test_reads() == before
+
+
+def current_router_dir() -> Path:
+    """The results/router-N folder whose selection.json belongs to the model in config/settings.yaml."""
+    h = committed_model().data_hash
+    for d in sorted((ROOT / "results").glob("router-*"), reverse=True):
+        s = d / "selection.json"
+        if s.is_file() and json.loads(s.read_text(encoding="utf-8"))["data_hash"] == h:
+            return d
+    raise AssertionError("no results/router-* folder matches the configured model")
+
+
+def _eval_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("eval_router_script_p5", ROOT / "scripts" / "eval_router.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_configured_model_is_router_2_and_router_1_files_are_kept():
+    """Final Prompt 5: the learned policy uses the router-2 model; router-1's model and results stay on disk."""
+    assert current_router_dir().name == "router-2"
+    r1 = json.loads((ROOT / "results/router-1/selection.json").read_text(encoding="utf-8"))
+    assert (ROOT / r1["model_file"]).is_file()
+    for f in ("metrics.json", "frontier.json", "test_opened.json", "selection.json"):
+        assert (ROOT / "results/router-1" / f).is_file()
+
+
+def test_eval_lists_earlier_test_reads_with_their_question_ids():
+    mod = _eval_module()
+    found = mod.earlier_test_reads(ROOT / "results" / "router-2")
+    assert [e["run"] for e in found] == ["router-1"]
+    assert found[0]["n_questions"] == 45 == len(found[0]["question_ids"])
+    assert all(e["run"] != "router-2" for e in found)           # its own folder is never "earlier"
+
+
+def test_eval_refuses_a_new_folder_without_second_look(tmp_path, monkeypatch):
+    mod = _eval_module()
+    out = tmp_path / "router-x"
+    out.mkdir()
+    (out / "selection.json").write_bytes((current_router_dir() / "selection.json").read_bytes())
+    before = rd.test_reads()
+    monkeypatch.setattr(sys, "argv", ["eval_router.py", "--out", str(out)])
+    with pytest.raises(SystemExit, match="second-look"):
+        mod.main()
+    assert rd.test_reads() == before and not (out / "test_opened.json").exists()
+
+
+def test_router_2_records_the_second_look_and_keeps_the_rule():
+    m = json.loads((ROOT / "results/router-2/metrics.json").read_text(encoding="utf-8"))
+    marker = json.loads((ROOT / "results/router-2/test_opened.json").read_text(encoding="utf-8"))
+    assert [e["run"] for e in marker["earlier_test_reads"]] == ["router-1"]
+    assert [e["run"] for e in m["test_reads"]] == ["router-1"]
+    assert m["test_reuse_note"].startswith("Second look at the test split")
+    assert m["fresh_test"]["n_questions"] >= 0 and "promotion rule uses the whole test split" in m["fresh_test"]["note"]
+    b = m["paired_bootstrap"]["learned vs v1 rules"]
+    L, V = m["routers"]["kNN+prior (learned)"], m["routers"]["v1 rules"]
+    assert m["promotion"] == promotion(b, L["accuracy"], V["accuracy"], L["cost"], V["cost"])  # same rule as router-1
+
+
+def test_default_policy_follows_the_router_2_promotion_result():
+    m = json.loads((ROOT / "results/router-2/metrics.json").read_text(encoding="utf-8"))
+    assert load_app_settings().router.default_policy == ("learned" if m["promotion"]["promote"] else "v1")
 
 
 # ---------------------------------------------------------------- selection and metrics

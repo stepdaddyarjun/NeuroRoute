@@ -1,0 +1,17 @@
+{
+ "note": "p95 of one predict() call (prior + kNN + cost), ms, this machine; analyzer/estimator not included",
+ "bm25": {
+  "real_rows": 116,
+  "p95_ms_real": 1.044,
+  "synthetic_rows": 10000,
+  "index_build_s": 1.07,
+  "p95_ms_10k": 2.092
+ },
+ "char3": {
+  "real_rows": 116,
+  "p95_ms_real": 3.918,
+  "synthetic_rows": 10000,
+  "index_build_s": 5.28,
+  "p95_ms_10k": 8.914
+ }
+}

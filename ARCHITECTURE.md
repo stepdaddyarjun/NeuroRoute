@@ -497,9 +497,15 @@ p_t - lambda * c_t. lambda is the penalty per dollar (low = willing to pay more)
   policy. Rules win: images and bare arithmetic unchanged, high_risk -> strong + verify, code floor, tools by rules.
 - **Data:** `scripts/train_router.py` (train + dev of `results/matrix-*`, never test, never live traffic) ->
   `models/router/router-<data hash>.json` (JSON, never pickle). `scripts/eval_router.py` reads the frozen test split
-  once -> `results/router-1/`.
-- **Result (test, 45 questions):** same accuracy as v1 (86.7%) at a higher estimated cost, so the pre-registered
-  promotion rule failed; v1 stays the default. Details in PROGRESS.md.
+  once per output folder -> `results/router-1/` (Final Prompt 2) and `results/router-2/` (Final Prompt 5, after
+  matrix batch 2; a second look at test needs `--second-look` and is recorded in `test_opened.json` and
+  `metrics.json`, with the batch-2-only test questions scored apart as extra information).
+- **Result router-1 (test, 45 questions):** same accuracy as v1 (86.7%) at a higher estimated cost, so the
+  pre-registered promotion rule failed.
+- **Result router-2 (test, 59 questions; 216 complete questions in the matrix):** learned 89.8% vs v1 88.1%
+  (+1.7 points, 95% CI -3.4 .. +8.5) at $0.000224 vs $0.000140 per question (estimated). The same rule failed again
+  (CI lower bound below -2 and not cheaper); v1 stays the default. `config/settings.yaml` `router.model_file` now
+  points to the router-2 model (`router-a69ddbf9c2a1.json`) for the experimental policy; router-1's file is kept.
 
 ---
 
@@ -583,7 +589,8 @@ green / amber / red; the amended plan comes from the `escalation_decision` event
 **Compare (the race).** Two streams at once (`adaptive`, `baseline_strong`) with live clocks; then the dashboard's
 chapter 06 from the two final results. No grading.
 
-**Proof.** `GET /proof` (`api/proof.py`, read only, loaded once per process): final-1's headline metrics + router-1's
+**Proof.** `GET /proof` (`api/proof.py`, read only, loaded once per process): final-1's headline metrics + a router run's (router-2 by default, `?router=router-1` for the
+older one; only those names are accepted; a switch on the page)
 `metrics.json` and `frontier.json`. The lambda slider steps through the OFFICIAL sweep in `frontier.json`; the file
 stores per-question tier choices only at the chosen lambda (not the router's predicted costs), so the "flipped"
 list is exact at that lambda and says so elsewhere. The browser recomputes every fixed pipeline, v1, learned and

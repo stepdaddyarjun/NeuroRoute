@@ -1,4 +1,4 @@
-"""Final evaluation of the learned router on the frozen TEST split -> results/router-1/. $0, no model calls.
+"""Final evaluation of the learned router on the frozen TEST split -> results/router-N/. $0, no model calls.
 
   .\\.venv\\Scripts\\python.exe scripts\\eval_router.py                          # THE final evaluation (reads test ONCE)
   .\\.venv\\Scripts\\python.exe scripts\\eval_router.py --rehearse-on-dev DIR    # same code on DEV, to debug; no test
@@ -6,6 +6,11 @@
 Test is read exactly once: results/router-1/test_opened.json is written BEFORE the read, and a second run refuses
 (delete that file only if you deliberately accept a second look at test, and say so in PROGRESS.md). In-process,
 read_test_questions_once() raises on a second call.
+
+Final Prompt 5 (router-2, after matrix batch 2): a NEW output folder may read test again, but only with
+--second-look, and the read is recorded: every earlier results/router-*/test_opened.json is listed in the new marker
+and in metrics.json ("test_reads", "test_reuse_note"). The questions that earlier runs did NOT see (new in batch 2)
+are also scored on their own ("fresh_test"), as extra information; the promotion rule uses the whole test split.
 
 Everything the routers choose comes from train/dev (model, k, m, similarity, lambda: results/router-1/selection.json,
 written by scripts/train_router.py). The outcomes are the real matrix rows; costs are estimated at reference prices
@@ -160,6 +165,24 @@ def chart_calibration(path: Path, label: str, cal: dict) -> None:
     plt.close(fig)
 
 
+def earlier_test_reads(out: Path) -> list[dict]:
+    """Every OTHER results/router-*/ folder whose test split was already read: run name, when, and the question
+    ids it scored (from its frontier.json; empty if that file is missing)."""
+    found = []
+    for d in sorted((ROOT / "results").glob("router-*")):
+        m = d / "test_opened.json"
+        if not m.is_file() or d.resolve() == Path(out).resolve():
+            continue
+        info = json.loads(m.read_text(encoding="utf-8"))
+        ids: set[str] = set()
+        fr = d / "frontier.json"
+        if fr.is_file():
+            ids = {q["id"] for q in json.loads(fr.read_text(encoding="utf-8")).get("questions", [])}
+        found.append({"run": d.name, "opened_utc": info.get("opened_utc"), "model_file": info.get("model_file"),
+                      "n_questions": len(ids), "question_ids": ids})
+    return found
+
+
 # ---------------------------------------------------------------- main
 
 def main() -> int:
@@ -167,7 +190,10 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=OUT_DIR)
     ap.add_argument("--rehearse-on-dev", type=Path, default=None, metavar="DIR",
                     help="run the same evaluation on DEV into DIR (debugging; test is not read)")
+    ap.add_argument("--second-look", action="store_true",
+                    help="allow this NEW folder to read test although an earlier router run already did (recorded)")
     args = ap.parse_args()
+    args.out = args.out.resolve()
 
     sel_path = args.out / "selection.json"
     selection = json.loads(sel_path.read_text(encoding="utf-8"))
@@ -183,21 +209,30 @@ def main() -> int:
     train = [q for q in trdev if q.split == "train"]
     dev = [q for q in trdev if q.split == "dev"]
 
+    earlier = earlier_test_reads(args.out)
+    seen_before: set[str] = set()
     if args.rehearse_on_dev:
         out, label, qs, left_out = args.rehearse_on_dev, "DEV REHEARSAL (not test)", dev, {}
         out.mkdir(parents=True, exist_ok=True)
+        earlier = []
     else:
         out, label = args.out, "TEST"
         marker = out / "test_opened.json"
         if marker.exists():
             raise SystemExit(f"{marker} exists: the test split was already read once. "
                              "Refusing a second read.")
+        if earlier and not args.second_look:
+            raise SystemExit(f"an earlier router run already read test ({', '.join(e['run'] for e in earlier)}); "
+                             "pass --second-look to read it again in this new folder (it is recorded)")
+        for e in earlier:
+            seen_before |= e["question_ids"]
         marker.write_text(json.dumps({
             "opened_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "model_file": model_file.relative_to(ROOT).as_posix(),
             "selection_sha256": hashlib.sha256(sel_path.read_bytes()).hexdigest(),
-            "note": "written BEFORE the test split was read; the test split is read exactly once"}, indent=1) + "\n",
-            encoding="utf-8", newline="\n")
+            "earlier_test_reads": [{k: v for k, v in e.items() if k != "question_ids"} for e in earlier],
+            "note": "written BEFORE the test split was read; this folder reads the test split exactly once"},
+            indent=1) + "\n", encoding="utf-8", newline="\n")
         qs, left_out = rd.read_test_questions_once(runs)
         assert rd.test_reads() == 1, "the test split must be read exactly once"
     n = len(qs)
@@ -267,8 +302,28 @@ def main() -> int:
                        "tiers": {tt: {"correct": bool(q.outcomes[tt]["correct"]), "cost": q.outcomes[tt]["cost"],
                                       "p": round(preds[q.id].p[tt], 4)} for tt in TIERS}}
                       for q, t, o in zip(qs, choices[VARIANTS["blend"]], choices["oracle"])]}
+    fresh_idx = [i for i, q in enumerate(qs) if q.id not in seen_before] if earlier else []
+    fresh = None
+    if earlier:
+        fresh = {"n_questions": len(fresh_idx),
+                 "note": "test questions that no earlier router run had seen (new in matrix batch 2); extra "
+                         "information only, the promotion rule uses the whole test split; very small sample",
+                 "routers": {}}
+        for k in ("always-small", "always-medium", "always-strong", "v1 rules", VARIANTS["blend"], "oracle"):
+            sc = scored[k]
+            m_ = len(fresh_idx) or 1
+            fresh["routers"][k] = {"accuracy": sum(sc["correct"][i] for i in fresh_idx) / m_,
+                                   "cost": sum(sc["costs"][i] for i in fresh_idx) / m_}
+    test_reads = [{k: v for k, v in e.items() if k != "question_ids"} for e in earlier]
+    reuse_note = None
+    if earlier:
+        reuse_note = (f"Second look at the test split: {', '.join(e['run'] for e in earlier)} already read it. "
+                      f"Nothing was tuned on test (k, m and similarity by cross-validation on train+dev, lambda on "
+                      f"dev), but {n - len(fresh_idx)} of these {n} test questions were seen before; "
+                      f"{len(fresh_idx)} are new since then.")
     metrics = {
-        "label": label, "n_questions": n, "left_out": left_out, "lambda_chosen": lam, "lambdas": lams,
+        "label": label, "n_questions": n, "test_reads": test_reads, "test_reuse_note": reuse_note,
+        "fresh_test": fresh, "left_out": left_out, "lambda_chosen": lam, "lambdas": lams,
         "selection": sel, "best_fixed_tier": best, "cheapest_fixed_tier": cheap, "routers": points,
         "frontier": frontier_metrics, "oracle_gap_closed": gap_closed, "paired_bootstrap": comparisons,
         "mcnemar_learned_vs_v1": mcn, "calibration": cal, "learning_curve": curve, "promotion": promo,
@@ -296,6 +351,9 @@ def main() -> int:
     print(f"learned vs v1: accuracy {c['acc_diff_points']:+.1f} pts (95% CI {c['acc_ci95'][0]:+.1f} .. "
           f"{c['acc_ci95'][1]:+.1f}), cost {c['cost_diff_usd']:+.7f} USD/question; McNemar p={mcn['p_value']:.3f}")
     print(f"ECE {cal['ece']:.3f}; frontier: {json.dumps(frontier_metrics)}")
+    if fresh:
+        print(f"fresh test questions (not seen by {', '.join(e['run'] for e in earlier)}): {fresh['n_questions']}: "
+              + "; ".join(f"{k} {v['accuracy']:.1%} ${v['cost']:.7f}" for k, v in fresh["routers"].items()))
     print(f"PROMOTION: {'PROMOTE learned' if promo['promote'] else 'v1 stays default; learned = experimental'} "
           f"({json.dumps(promo)})")
     return 0

@@ -124,7 +124,7 @@ memory:            # P10 routing memory (learns from its OWN traces; never from 
 
 router:            # Final Prompt 2: learned routing layer (trained on results/matrix-*; live traffic never trains it)
   default_policy: v1            # NEUROROUTE_POLICY=learned switches it on; v1 = the rules, unchanged
-  model_file: models/router/router-7636d394939f.json   # named by the hash of its training data (JSON, no pickle)
+  model_file: models/router/router-a69ddbf9c2a1.json   # router-2 (Final Prompt 5; router-1 was router-7636d394939f.json); named by its training-data hash
   cost_penalty_min: 0           # a request may pass cost_penalty (lambda, per US dollar) in this range;
   cost_penalty_max: 100000      # presets normal/tight/minimal map to lambdas chosen on dev (in the model file)
 

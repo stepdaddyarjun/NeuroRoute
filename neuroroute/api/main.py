@@ -45,7 +45,7 @@ Final Prompt 3, live engine + public-safe API:
 Final Prompt 4, the web console:
   GET  /             the single-page web console (neuroroute/web: plain HTML + CSS + ES modules, no build step),
                      mounted LAST so no file can shadow an API route; /fonts = dashboard/assets/fonts.
-  GET  /proof        read-only data for the PROOF page (api/proof.py: results/final-1 + results/router-1).
+  GET  /proof        read-only data for the PROOF page (api/proof.py: results/final-1 + results/router-2, ?router=router-1).
   DEMO_REQUIRE_ACCESS=true (public API only): /route, /baseline and /route/stream need the right X-Demo-Code
   (403 access_code_required; a wrong code uses one per-visitor slot). /plan/live, /proof and /ops/live stay open.
 
@@ -77,7 +77,7 @@ from neuroroute.api.cache import AnswerCache, cache_key, cacheable, cached_trace
 from neuroroute.api.demo_limits import DemoLimiter, apply_public_caps
 from neuroroute.api.live_plan import PlanLiveRequest, live_plan, load_latency_priors, try_router_model,     always_strong_nodes
 from neuroroute.api.ops import OpsStats
-from neuroroute.api.proof import ProofCache
+from neuroroute.api.proof import ROUTER_RUNS, ProofCache
 from neuroroute.api.webui import register_ui
 from neuroroute.api.public import (SECURITY_HEADERS, ClientLimiter, RateWindow, StreamGate, client_id, code_ok,
                                    new_view_token, token_hash, token_ok)
@@ -684,9 +684,13 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
     proof_cache = ProofCache()
 
     @app.get("/proof")
-    def proof() -> JSONResponse:
-        """Final Prompt 4: the PROOF page's data, read only from results/final-1 and results/router-1."""
-        return _json(proof_cache.get())
+    def proof(router: str | None = None) -> JSONResponse:
+        """The PROOF page's data, read only from results/final-1 and a router run (default: the newest of
+        router-2 / router-1; ?router=router-1 for the older one). Only those names are accepted."""
+        if router is not None and router not in ROUTER_RUNS:
+            return _json(error_payload("bad_request", ErrorType.invalid_request,
+                                       f"router must be one of: {', '.join(ROUTER_RUNS)}"), 400)
+        return _json(proof_cache.get(router))
 
     @app.get("/ops/live")
     def ops_live() -> JSONResponse:
