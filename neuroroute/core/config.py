@@ -321,6 +321,9 @@ class PublicDemoSettings(_Strict):
     client_per_day: int = Field(default=40, ge=1)            # DEMO_CLIENT_PER_DAY
     max_streams: int = Field(default=4, ge=1)                # DEMO_MAX_STREAMS (open /route/stream connections)
     access_code: SecretStr | None = None                     # DEMO_ACCESS_CODE (lifts per-client limits only)
+    # Final Prompt 4: DEMO_REQUIRE_ACCESS (public API only): model-calling requests need the right X-Demo-Code. With no
+    # code configured, every model-calling request is refused (fails closed).
+    require_code: bool = False
 
 
 # ---------------------------------------------------------------- top-level
@@ -526,7 +529,8 @@ def load_settings(env: Mapping[str, str] | None = None, *,
                                 client_per_minute=_int_env(get, "DEMO_CLIENT_PER_MINUTE", 4),
                                 client_per_day=_int_env(get, "DEMO_CLIENT_PER_DAY", 40),
                                 max_streams=_int_env(get, "DEMO_MAX_STREAMS", 4),
-                                access_code=SecretStr(code) if code else None)
+                                access_code=SecretStr(code) if code else None,
+                                require_code=public_api and _truthy(get("DEMO_REQUIRE_ACCESS")))
     return Settings(mock=_truthy(get("NEUROROUTE_MOCK")), roles=roles, providers=providers, app=app,
                     default_budget_preset=preset, pricing_path=pricing_path,
                     fallback_enabled=True if fallback_raw is None else _truthy(fallback_raw),

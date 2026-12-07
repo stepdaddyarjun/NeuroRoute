@@ -23,6 +23,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] Final Prompt 1 (branch `final`): outcome matrix batch 1: routing_diff (0 of 64 changed), 224 questions + frozen test split, collector with quota guard, report; 107 of 160 new questions collected for real (543 calls, $0 billed); 1020 tests
 - [x] Final Prompt 2 (branch `final`): learned router + frontier evaluation; promotion rule failed, v1 stays default, `learned` experimental; 1058 tests
 - [x] Final Prompt 3 (branch `final`): live engine (run events, /route/stream SSE, $0 /plan/live, budget knobs, stop ledger) + public-safe API; routing unchanged (0 of 64); 0 real calls; 1118 tests
+- [x] Final Prompt 4 (branch `final`): web console (Live, Race, Proof, Ops, My runs, How it works) served by FastAPI, /proof (read only), access-code gate, one-process start + render.yaml for `neuroroute-final`; routing unchanged (0 of 64); 0 real calls so far; 1159 tests
 
 ## Log
 
@@ -1615,3 +1616,95 @@ curl.exe http://127.0.0.1:8000/ops/live
 Public mode locally: also set `$env:NEUROROUTE_PUBLIC_API="true"` (then `/docs` is off and traces need `?token=`).
 
 **Next:** Prompt 4 (the live website on top of these endpoints).
+
+### Final Prompt 4: the live website + second Render service (2026-12-07, branch `final`)
+
+**Goal:** a real single-page website instead of Streamlit's redraw-per-click, served by FastAPI, built on Prompt 3's
+`/plan/live`, `/route/stream` and `/ops/live`. **Routing did not change:** `routing_diff --policy v1 --expect-zero`
+-> **0 of 64 plans changed**. **Real calls: 0, spend $0** (everything in mock mode; the real smoke test waits for
+your yes).
+
+**Your two decisions this session:**
+1. PROOF slider = the **official sweep only**: `frontier.json` stores each test question's p_t and REAL cost, not
+   the router's PREDICTED cost c_t, and recomputing with real costs matched only 29 of 45 of the router's real
+   choices. So the slider steps through the 52 lambda values the real router was evaluated at (exact), and the
+   "flipped" list is exact at the chosen lambda (1,000) and says so at other lambdas. The test split was not re-read.
+2. **Access code required** on the new site (as on the first service): `DEMO_REQUIRE_ACCESS=true` (public API only;
+   default false, so nothing changes elsewhere). Enforced by the API, not just the page.
+
+**What works (1159 tests pass, mock, no network; +41 in `tests/test_web_console.py`, plus 1 case in the error-kind
+sweep):**
+1. **`neuroroute/web/`**: `index.html`, `app.css`, `brand.css` (generated), `favicon.svg`, `samples/bar_chart.png`
+   (copy of `data/images/bar_chart.png`), and ES modules in `js/` (app, api, dom, store, graph, charts, live,
+   race, proof, ops, runs). No npm, build step, framework or CDN. No inline script/style (the CSP is self-only);
+   everything from the server or the user goes in as text (tested: no `innerHTML`, no `eval`, no external URLs).
+2. **Live**: 2000-character box, image upload (type + size checked first), voice (MediaRecorder, max 60 s and the
+   server's MB cap; off when the server has no AUDIO role), 5 sample chips, knobs (preset, max $, deadline, lambda
+   slider "How much is accuracy worth to you?"). Every keystroke -> `/plan/live` (120 ms debounce, stale request
+   aborted): SVG layered pathway (nodes fade/slide 200 ms), trigger words underlined in their node's colour (hover
+   names the feature), "$0 · no model called". Decision card: gauge, category, top 4 reasons in plain words,
+   estimated $ and time vs always-strong, the learned router's P(correct) and $ per tier with the chosen tier
+   highlighted (the slider moves it at once; same argmax + tie rule as Python, tested under Node), similar past
+   questions with REAL ticks/crosses, amber line when the budget can't cover the plan. RUN / Ctrl+Enter ->
+   `/route/stream`: nodes pulse with a live timer, then green/amber/red with model, tokens (incl. reasoning), $;
+   budget bar drains by the estimated $; answer when its step finishes (first 200 characters, full at the end);
+   confidence meter with the real reason when not accepted; escalation card + the amended plan's graph; stop
+   sentence; "Open the full trace".
+3. **Race**: two streams at once; live clocks, $ counters, finish order; verdict from the two final results only
+   ("Always-strong was cheaper/faster this time" when true; never grades the answers). Mock check: always-strong
+   WAS faster and cheaper on "what is 18% of 2,450?" and the page said so.
+4. **Proof** (`GET /proof`, `neuroroute/api/proof.py`, read only, file hashes tested unchanged): caveats first in
+   the same text size (no real saving vs always-medium in v1; average time slower although the median is faster;
+   small test sets; learned not promoted), the cost-vs-accuracy frontier (every fixed pipeline, v1, learned,
+   oracle, the sweep), the official-sweep slider with the tier mix, the 13 questions that flip tier at lambda 1,000
+   (1 became right, 1 became wrong), a browser recomputation that matches the file for all 6 pipelines, the
+   learning curve and the reliability diagram.
+5. **Ops**: polls `/ops/live` every 5 s while open and visible; "No requests yet since the last restart" when
+   empty. **My runs**: this browser's runs (ids + view tokens only in localStorage, all in try/catch); a trace shows
+   question, answer, stop ledger, both plan graphs with node states, a step table and what happened in order.
+   **How it works**: the stages in plain words + README and repo links.
+6. Theme auto/light/dark (brand colours from `brand.py`; `scripts/build_web_brand.py` + a drift test),
+   `prefers-reduced-motion` (no animation; timers still count), keyboard (skip link, focus rings, Ctrl+Enter,
+   native controls), `aria-live` for run updates, one column under 760 px. Permanent MOCK banner; every number is
+   tagged real / estimated / mock. Errors = the API's plain-English cards + what to do next.
+7. **API changes** (stated reasons): static mounts added LAST (API routes keep priority); static files sent with
+   `Cache-Control: no-cache` (found in testing: a browser mixed a cached old module with a new one); `/health`'s
+   `public_demo` gains `max_image_mb` and `access_code_required` ONLY in public mode (an old test pins the local
+   block); new error card `access_code_required` (also in the dashboard's texts).
+8. **Hosting**: `scripts/start_hosted.py` with `NEUROROUTE_UI=console` starts ONE process (uvicorn on
+   `0.0.0.0:$PORT`); unset = the old two processes (tested both). `render.yaml` on `final` = service
+   `neuroroute-final`, branch `final`, health `/health`, plus `NEUROROUTE_UI=console`, `NEUROROUTE_PUBLIC_API=true`,
+   `NEUROROUTE_TRUST_PROXY=true`, `DEMO_REQUIRE_ACCESS=true`; secrets have no values.
+9. **Checked in a real browser, in mock mode on this laptop** (headless Chrome, screenshots looked at, 0 console
+   or CSP errors after fixes): every page, light and dark, 390 px phone width (no sideways scroll), reduced motion,
+   the access-code dialog (wrong code -> clear card; right code -> run). Bugs found and fixed that way: hidden
+   elements showing, "null" text, the escalated plan not drawn (it comes in the escalation event), cached modules,
+   overlapping chart labels, dialog timing.
+
+**Old tests changed (stated reason: this prompt changes `render.yaml` on `final`):** `tests/test_session4.py` now
+expects `name neuroroute-final`, `branch final`, `healthCheckPath /health`, and 4 more allowed render values;
+`tests/test_sweep_error_kinds.py` produces the new `access_code_required` kind. Nothing else in old tests changed.
+
+**Doesn't / open:**
+- No real call yet: the smoke test ("hi", the handbook question, the high-risk question, one race: 5 requests,
+  about 10 calls, $0 on the free tier) waits for your yes.
+- Not yet checked on your screen: please run the 15-item checklist and send screenshots.
+- The PROOF slider can't list flipped questions at other lambdas (the file has no per-question choices there).
+- The preview ignores routing memory (Prompt 3); with memory on, the run can start one tier away from the preview.
+- **Careful:** if `final` is ever merged into `main`, `main`'s `render.yaml` becomes this one and the FIRST service
+  (`neuroroute`) would change. Keep `main`'s copy when merging.
+- Voice needs https or localhost (browser rule); on Render it is https.
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# then open http://127.0.0.1:8000/   (Streamlit still works: .\.venv\Scripts\python.exe -m streamlit run dashboard\app.py)
+# the public setup with the access code (mock):
+$env:NEUROROUTE_PUBLIC_API="true"; $env:DEMO_REQUIRE_ACCESS="true"; $env:DEMO_ACCESS_CODE="pick-one"; $env:NEUROROUTE_UI="console"; $env:PORT="8601"; .\.venv\Scripts\python.exe scripts\start_hosted.py
+.\.venv\Scripts\python.exe scripts\build_web_brand.py --check
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+```
+
+**Next:** your checklist + screenshots -> fixes; then (with your yes) the real smoke test; then the Render
+Blueprint for `neuroroute-final`.
+

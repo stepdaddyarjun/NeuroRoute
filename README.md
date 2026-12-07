@@ -371,6 +371,23 @@ answer after a failed call and never switches to mock on its own.
 - Optional `DEMO_ACCESS_CODE`: visitors type it once before routing; the Benchmark page stays open.
 - All these counts live in memory: a server restart forgets them.
 
+### The web console (branch `final`)
+
+A second front end: a single-page app served by the API itself (plain HTML, CSS and JavaScript in
+`neuroroute/web/`, no build step). Start the API as above and open <http://127.0.0.1:8000/>:
+
+- **Live**: the plan appears as you type, for $0 (no model is called): the pathway graph, the words that
+  triggered each rule, the decision card (score, reasons, estimated cost and time vs always-strong, the learned
+  router's view). **Run** (or Ctrl+Enter) streams the real run: each step lights up, then the answer, the
+  confidence, the stop sentence and a link to the full trace.
+- **Race**: NeuroRoute vs always-strong on the same question, side by side, with a verdict from the two results.
+- **Proof**: the saved results (`results/final-1`, `results/router-1`) as charts, caveats first. Nothing is re-run.
+- **Ops**: this server's totals since its last restart. **My runs**: this browser's runs. **How it works**.
+
+Every number says whether it is real, estimated or mock. The Streamlit dashboard still works as before.
+Colours come from `dashboard/components/brand.py`: after changing them, run
+`.\.venv\Scripts\python.exe scripts\build_web_brand.py`.
+
 ### Deploy (Render free tier)
 
 The public demo runs as **one** free Render web service. `scripts/start_hosted.py` starts the API on
@@ -411,6 +428,13 @@ Good to know:
   $env:NEUROROUTE_MOCK = "true"; $env:PORT = "8601"; .\.venv\Scripts\python.exe scripts\start_hosted.py
   ```
   then open <http://localhost:8601>; Ctrl+C stops both processes.
+
+**Second service (branch `final`): `neuroroute-final`.** On branch `final`, `render.yaml` describes a second
+service that runs ONE process (`NEUROROUTE_UI=console`: uvicorn on the public port, API + web console, no
+Streamlit), with the public-safe API on (`NEUROROUTE_PUBLIC_API=true`, `NEUROROUTE_TRUST_PROXY=true`) and
+`DEMO_REQUIRE_ACCESS=true` (running a question needs the access code; the preview, Proof and Ops pages stay
+open). Create it with **New → Blueprint → this repository → branch `final`**. The first service keeps using
+`main`'s `render.yaml` and is not affected.
 
 Other tools: `scripts\plan_demo.py` (plans for 8 sample requests, no model call),
 `scripts\make_test_images.py` (regenerates `data/images/`).

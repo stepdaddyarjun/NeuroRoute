@@ -45,6 +45,7 @@ Spec sources: `docs/MASTER_PROMPT.md` (sections 4, 6, 7, 8 and 10) and the fixed
 | 27 | Run events (Final Prompt 3) | `neuroroute/core/events.py` | Optional `on_event` callback on the router, LangGraph loop and executor: `RunEvent {seq, t_ms, type, data}`. Counts, plans, node results and redacted 200-char output summaries only. None = nothing changes. |
 | 28 | Live stream + $0 preview (Final Prompt 3) | `neuroroute/api/main.py` (`/route/stream`), `neuroroute/api/live_plan.py` (`/plan/live`) | SSE while a request runs; instant plan preview with feature spans, layers, estimated cost/latency vs always-strong, budget feasibility and the learned router's view. No model call in the preview. |
 | 29 | Public-safe API (Final Prompt 3) | `neuroroute/api/public.py`, `neuroroute/api/ops.py` | `NEUROROUTE_PUBLIC_API=true`: per-client limits, view tokens for traces, admin endpoints and docs off, security headers, stream cap; `/ops/live` totals without prompt text. |
+| 30 | Web console (Final Prompt 4) | `neuroroute/web/` (+ `neuroroute/api/proof.py`, `scripts/build_web_brand.py`) | Single-page app served by FastAPI at `/` (plain HTML/CSS/ES modules, no build step, self-only CSP): Live, Race, Proof, Ops, My runs, How it works. See section 12. |
 
 The benchmark always runs with the cache and the backup models **off** (`run.json`: `cache: false, fallback: false`).
 
@@ -546,3 +547,42 @@ the trace) and `GET /traces/{id}` needs `?token=` (else 404); the trace list, `/
 `GET /ops/live`: since-restart totals (by category, tier, mode; cache hits; p50/p95 latency; estimated $ spent vs the
 planner's pre-run estimate of always-strong for the same non-cached requests; provider status; the last 20 decisions).
 Never prompt text, images, audio or answers.
+
+## 12. Web console (Final Prompt 4)
+
+Routing did not change (`routing_diff --policy v1 --expect-zero`: 0 of 64). The console only calls the API.
+
+**Serving.** `create_app` mounts `neuroroute/web` at `/` and `dashboard/assets/fonts` at `/fonts`, LAST, so every API
+route keeps priority. Static files go out with `Cache-Control: no-cache` (the browser revalidates; a 304 when
+unchanged) so a redeploy never mixes old and new modules, and with the same security headers as the API (the CSP
+is self-only: no inline script or style, no CDN). `.js` is registered as `text/javascript` (Windows can map it to
+`text/plain`, which browsers refuse for modules).
+
+**Modules** (`neuroroute/web/js`): `app.js` (pages by `#hash`, theme auto/light/dark, `/health`, mock banner, the
+access-code dialog), `api.js` (fetch + POST Server-Sent Events, plain-English error cards), `graph.js` (layered SVG
+pathway keyed by node id: move, fade in/out 200 ms), `live.js`, `race.js`, `proof.js` + `charts.js`, `ops.js`,
+`runs.js`, `store.js` (localStorage: ONLY run ids, view tokens and the theme, all in try/catch), `dom.js` (builds
+elements with `textContent`, never HTML strings).
+
+**Live.** Every keystroke (debounce 120 ms, the stale request aborted) -> `POST /plan/live` ($0). The trigger words
+are underlined from the feature spans (code points, as in Python) in the colour of the node they caused. The
+lambda slider recomputes the learned router's choice in the browser with the same argmax and tie rule as
+`router_model.choose_tier` (tested against it). RUN -> `POST /route/stream`: nodes pulse with a timer, then turn
+green / amber / red; the amended plan comes from the `escalation_decision` event's `amended_plan`.
+
+**Race.** Two streams at once (`adaptive`, `baseline_strong`); the verdict uses only the two final results and says
+so when always-strong was faster or cheaper. No grading.
+
+**Proof.** `GET /proof` (`api/proof.py`, read only, loaded once per process): final-1's headline metrics + router-1's
+`metrics.json` and `frontier.json`. The lambda slider steps through the OFFICIAL sweep in `frontier.json`; the file
+stores per-question tier choices only at the chosen lambda (not the router's predicted costs), so the "flipped"
+list is exact at that lambda and says so elsewhere. The browser recomputes every fixed pipeline, v1, learned and
+oracle from the per-question rows and shows that they match the file.
+
+**Access code.** `DEMO_REQUIRE_ACCESS=true` (public API only): `/route`, `/baseline`, `/route/stream` need the right
+`X-Demo-Code` (403 `access_code_required`), checked before the cache; a wrong code uses one per-visitor slot; no
+code configured = every question refused. The code lives only in the page's memory.
+
+**Hosting.** `NEUROROUTE_UI=console` -> `scripts/start_hosted.py` starts ONE process: uvicorn on `0.0.0.0:$PORT`.
+Unset = the old two processes. `render.yaml` on branch `final` = the second service `neuroroute-final`.
+

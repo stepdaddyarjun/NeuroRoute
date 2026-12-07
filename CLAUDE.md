@@ -33,6 +33,11 @@ important decisions in simple words.
 11. Escalation: signals → fix → budget check → amended plan (keep the original). Can't afford → `low_confidence`, `termination_reason="budget_exhausted"`.
 12. Traces: `data/traces/YYYY-MM-DD.jsonl`, one line per request.
 13–17. Baselines strong/small, FastAPI, Streamlit over HTTP, pytest in mock mode with no network, minimal dependencies (**ask before adding any package**).
+   - final amendment (approved by the user, 2026-12-07): a second UI, the web console (`neuroroute/web`: plain
+     HTML + CSS + ES modules, no npm / build step / CDN), is served by FastAPI itself at `/` and talks to the same API.
+     The Streamlit dashboard stays (local use and the first Render service); the console runs as the second Render
+     service `neuroroute-final` (`NEUROROUTE_UI=console`: one process). Optional `DEMO_REQUIRE_ACCESS=true` (public
+     API only): running a question needs `DEMO_ACCESS_CODE`, as on the first service.
 
 ## Security
 - **Never commit `.env`.** Never read or print `.env` values. Never log keys. Redact key-like strings in logs, traces and API responses.

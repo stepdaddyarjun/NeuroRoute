@@ -51,6 +51,7 @@ class ErrorType(StrEnum):
     client_busy = "client_busy"            # Final Prompt 3: this visitor's per-minute limit (public API)
     client_daily_limit = "client_daily_limit"  # Final Prompt 3: this visitor's per-day limit (public API)
     too_fast = "too_fast"                  # Final Prompt 3: /plan/live called more than 15 times a second
+    access_code_required = "access_code_required"  # Final Prompt 4: DEMO_REQUIRE_ACCESS and no / a wrong X-Demo-Code
     unknown = "unknown"
 
 
@@ -189,6 +190,10 @@ CATALOGUE: dict[ErrorType, tuple[str, str, str]] = {
         "The live preview is being asked too often.",
         "The preview allows a limited number of updates per second per visitor.",
         "Slow down a little; the preview catches up on the next keystroke."),
+    ErrorType.access_code_required: (
+        "This demo needs an access code to run questions.",
+        "Running a question calls real AI models, so the public link asks for the code the team shared.",
+        "Type the access code under Settings. The live preview, Proof and Ops pages work without it."),
     ErrorType.unknown: (
         "Something unexpected went wrong.",
         "The details are below.",

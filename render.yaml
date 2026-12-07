@@ -1,17 +1,20 @@
-# Render Blueprint (Session 4): ONE free web service that runs both the API (127.0.0.1:8000, private) and the
-# dashboard (0.0.0.0:$PORT, public). See README -> "Deploy (Render free tier)".
-# Values match .env.example, except STRONG_LLM_REASONING_EFFORT=high (as in the final-1 benchmark).
+# Render Blueprint on branch `final` (Final Prompt 4): the SECOND service, neuroroute-final. It runs ONE process:
+# uvicorn on 0.0.0.0:$PORT serving the API and the web console (NEUROROUTE_UI=console; no Streamlit).
+# The first service ("neuroroute", from branch main) uses main's copy of this file and is not affected by this one.
+# Values match .env.example, except STRONG_LLM_REASONING_EFFORT=high (as in the final-1 benchmark), the Gemini
+# *_FALLBACK_* backups, and the public-API settings below (NEUROROUTE_UI, NEUROROUTE_PUBLIC_API, NEUROROUTE_TRUST_PROXY,
+# DEMO_REQUIRE_ACCESS).
 # Secrets have `sync: false` and NO value: Render asks for them when you first apply the Blueprint.
-# Values match .env.example also EXCEPT the *_FALLBACK_* backups: set here to Gemini (empty in .env.example).
 # Empty settings from .env.example (OPENAI_COMPATIBLE_*) are left out: unset and empty mean the same thing.
 services:
   - type: web
-    name: neuroroute
+    name: neuroroute-final
     runtime: python
     plan: free
+    branch: final
     buildCommand: pip install -r requirements.txt
     startCommand: python scripts/start_hosted.py
-    healthCheckPath: /_stcore/health
+    healthCheckPath: /health
     envVars:
       # --- Python (Render's default is 3.14.x; this is the version the project was built and tested on)
       - key: PYTHON_VERSION
@@ -27,6 +30,17 @@ services:
       - key: NEUROROUTE_MOCK
         value: "false"
       - key: NEUROROUTE_PUBLIC_DEMO
+        value: "true"
+      # --- Final Prompt 4: one process (API + web console), the API faces the internet directly
+      - key: NEUROROUTE_UI
+        value: console
+      - key: NEUROROUTE_PUBLIC_API
+        value: "true"
+      # Render's proxy is ours to trust: the visitor is the first X-Forwarded-For value
+      - key: NEUROROUTE_TRUST_PROXY
+        value: "true"
+      # Running a question needs DEMO_ACCESS_CODE (as on the first service); preview, Proof and Ops stay open
+      - key: DEMO_REQUIRE_ACCESS
         value: "true"
       # --- Client-side throttle (requests per minute, per provider)
       - key: GROQ_RPM

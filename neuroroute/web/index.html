@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeuroRoute · live console</title>
+  <meta name="description" content="NeuroRoute decides per question how much computation to spend: watch the plan form as you type.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/brand.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <div id="mock-banner" class="mock-banner" role="note" hidden>
+    <strong>MOCK MODE</strong> · answers are fake (they start with [MOCK]) and every run number on this page is
+    mock, not real. Estimates are still labelled “estimated”.
+  </div>
+  <div id="offline-banner" class="offline-banner" role="alert" hidden></div>
+
+  <header class="top">
+    <a class="brand" href="#live" aria-label="NeuroRoute, live page">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <circle cx="8" cy="22" r="5" class="bm-small"/><circle cx="16" cy="10" r="5" class="bm-medium"/>
+        <circle cx="25" cy="21" r="5" class="bm-strong"/>
+        <path d="M8 22 L16 10 L25 21" class="bm-line"/>
+      </svg>
+      <span class="brand-name">NeuroRoute</span>
+    </a>
+    <nav class="nav" aria-label="Pages">
+      <a href="#live" data-page="live">Live</a>
+      <a href="#race" data-page="race">Race</a>
+      <a href="#proof" data-page="proof">Proof</a>
+      <a href="#ops" data-page="ops">Ops</a>
+      <a href="#runs" data-page="runs">My runs</a>
+      <a href="#how" data-page="how">How it works</a>
+    </nav>
+    <div class="top-tools">
+      <span id="mode-chip" class="chip mode-chip" title="Is this server calling real models?">…</span>
+      <button id="settings-btn" class="btn ghost" type="button" aria-haspopup="dialog">Settings</button>
+      <button id="theme-btn" class="btn ghost" type="button" aria-label="Theme: follows your computer">Theme: auto</button>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+
+    <!-- ============================================================== LIVE -->
+    <section id="page-live" class="page" aria-labelledby="live-h" hidden>
+      <h1 id="live-h" class="visually-hidden">Live: plan a question as you type, then run it</h1>
+      <div class="live-grid">
+
+        <!-- left: input + knobs -->
+        <div class="panel col-input">
+          <h2 class="label">Your question</h2>
+          <label for="q" class="visually-hidden">Question (up to 2000 characters)</label>
+          <textarea id="q" rows="6" maxlength="2000" spellcheck="true"
+                    placeholder="Ask anything. The plan appears as you type. Ctrl+Enter runs it."></textarea>
+          <div class="row between small">
+            <span id="q-count" aria-live="off">0 / 2000</span>
+            <span class="muted">Ctrl+Enter = Run</span>
+          </div>
+
+          <div class="attach">
+            <label class="btn ghost file-btn" for="img-input">Add image</label>
+            <input id="img-input" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+            <button id="mic-btn" class="btn ghost" type="button" aria-pressed="false">Record voice</button>
+          </div>
+          <div id="img-preview" class="attach-preview" hidden>
+            <img id="img-thumb" alt="The image you added">
+            <span id="img-meta" class="small"></span>
+            <button id="img-remove" class="btn link" type="button">Remove image</button>
+          </div>
+          <div id="audio-preview" class="attach-preview" hidden>
+            <audio id="audio-player" controls></audio>
+            <span id="audio-meta" class="small"></span>
+            <button id="audio-remove" class="btn link" type="button">Remove recording</button>
+          </div>
+          <p id="attach-msg" class="small warn-text" role="status"></p>
+
+          <h2 class="label">Try one</h2>
+          <div class="chips" id="samples">
+            <button type="button" class="chip-btn" data-sample="hi">hi</button>
+            <button type="button" class="chip-btn" data-sample="math">what is 18% of 2,450?</button>
+            <button type="button" class="chip-btn" data-sample="handbook">a handbook question</button>
+            <button type="button" class="chip-btn" data-sample="risk">a high-risk question</button>
+            <button type="button" class="chip-btn" data-sample="image">an image question</button>
+          </div>
+
+          <h2 class="label">Knobs</h2>
+          <div class="knobs">
+            <label for="k-preset">Budget preset</label>
+            <select id="k-preset"></select>
+            <label for="k-cost">Max $ per question <span class="muted">(optional)</span></label>
+            <input id="k-cost" type="number" inputmode="decimal" min="0.0001" max="0.01" step="0.0001" placeholder="preset">
+            <label for="k-deadline">Deadline, seconds <span class="muted">(optional)</span></label>
+            <input id="k-deadline" type="number" inputmode="numeric" min="1" max="60" step="1" placeholder="preset">
+            <label for="k-lambda">How much is accuracy worth to you?</label>
+            <div class="lambda">
+              <input id="k-lambda" type="range" min="0" max="100" step="1" value="40"
+                     aria-describedby="k-lambda-val">
+              <div class="row between small"><span>save money</span><span>accuracy first</span></div>
+              <span id="k-lambda-val" class="small"></span>
+              <button id="k-lambda-reset" class="btn link" type="button" hidden>back to the preset</button>
+            </div>
+            <label class="check"><input id="k-nocache" type="checkbox"> Skip the answer cache</label>
+          </div>
+          <p id="knob-msg" class="small warn-text" role="status"></p>
+
+          <button id="run-btn" class="btn primary big" type="button">Run <span class="kbd">Ctrl+Enter</span></button>
+          <p id="run-msg" class="small" role="status"></p>
+        </div>
+
+        <!-- middle: x-ray + run -->
+        <div class="panel col-xray">
+          <div class="row between">
+            <h2 class="label">Live X-ray</h2>
+            <span id="free-tag" class="tag tag-free" hidden>$0 · no model called</span>
+          </div>
+          <p id="xray-empty" class="muted">Type a question (or pick one on the left). NeuroRoute plans it on every
+            keystroke without calling any model.</p>
+          <div id="xray-error"></div>
+          <div id="graph-main" class="graph" role="img" aria-label="The plan, as a graph"></div>
+          <div id="graph-legend" class="legend small" aria-hidden="true"></div>
+          <div id="echo-wrap" hidden>
+            <h3 class="label small-label">What the estimator noticed</h3>
+            <p id="echo" class="echo"></p>
+          </div>
+
+          <div id="run-area" hidden>
+            <div class="row between">
+              <h2 class="label">Run</h2>
+              <span id="run-state" class="small"></span>
+            </div>
+            <div class="budget">
+              <div class="row between small"><span>Budget left</span><span id="budget-text"></span></div>
+              <div class="bar"><div id="budget-bar" class="bar-fill"></div></div>
+            </div>
+            <div id="answer-box" class="answer" hidden>
+              <h3 class="label small-label">Answer</h3>
+              <p id="answer-note" class="small muted"></p>
+              <div id="answer" class="answer-text"></div>
+            </div>
+            <div id="conf-box" hidden>
+              <h3 class="label small-label">Confidence</h3>
+              <div class="meter"><div id="conf-fill" class="meter-fill"></div><div id="conf-mark" class="meter-mark"></div></div>
+              <p id="conf-text" class="small"></p>
+            </div>
+            <div id="esc-card" class="card esc" hidden></div>
+            <div id="graph-amended-wrap" hidden>
+              <h3 class="label small-label">Amended plan (after escalation)</h3>
+              <div id="graph-amended" class="graph" role="img" aria-label="The amended plan after escalation"></div>
+            </div>
+            <h3 class="label small-label">Step log</h3>
+            <ol id="step-log" class="step-log small"></ol>
+            <p id="stop-line" class="stop-line" hidden></p>
+            <div id="run-metrics" class="small"></div>
+            <div id="run-error"></div>
+            <p><a id="trace-link" href="#runs" hidden>Open the full trace →</a></p>
+          </div>
+        </div>
+
+        <!-- right: decision card -->
+        <aside class="panel col-card" aria-labelledby="card-h">
+          <h2 id="card-h" class="label">Decision</h2>
+          <div id="card-empty" class="muted">The decision appears here.</div>
+          <div id="card" hidden>
+            <div class="gauge-row">
+              <svg id="gauge" class="gauge" viewBox="0 0 120 70" aria-hidden="true"></svg>
+              <div>
+                <div id="cat" class="cat"></div>
+                <div id="task" class="small muted"></div>
+              </div>
+            </div>
+            <ol id="reasons" class="reasons"></ol>
+            <div id="estimate" class="estimate"></div>
+            <p id="budget-line" class="small"></p>
+            <div id="learned" class="learned" hidden></div>
+            <p id="notes-line" class="small muted"></p>
+          </div>
+        </aside>
+      </div>
+      <div id="announcer" class="visually-hidden" aria-live="polite"></div>
+    </section>
+
+    <!-- ============================================================== RACE -->
+    <section id="page-race" class="page" aria-labelledby="race-h" hidden>
+      <h1 id="race-h" class="page-title">Race: NeuroRoute vs always-strong</h1>
+      <p class="lead">One question, two pipelines at the same time: NeuroRoute plans per question; always-strong sends
+        everything to the strongest model. Both answers are real (or mock in mock mode) and neither is graded here:
+        read them yourself.</p>
+      <div class="panel race-input">
+        <label for="race-q" class="label">Question</label>
+        <textarea id="race-q" rows="3" maxlength="2000" placeholder="Type a question, then start the race."></textarea>
+        <div class="row wrap">
+          <button id="race-btn" class="btn primary" type="button">Start race</button>
+          <label class="check"><input id="race-nocache" type="checkbox" checked> Skip the answer cache (fair race)</label>
+          <span class="small muted">A race sends 2 requests.</span>
+        </div>
+        <p id="race-msg" class="small" role="status"></p>
+      </div>
+      <div class="lanes">
+        <div class="panel lane" id="lane-adaptive"></div>
+        <div class="panel lane" id="lane-strong"></div>
+      </div>
+      <div id="race-verdict" class="panel verdict" aria-live="polite" hidden></div>
+    </section>
+
+    <!-- ============================================================== PROOF -->
+    <section id="page-proof" class="page" aria-labelledby="proof-h" hidden>
+      <h1 id="proof-h" class="page-title">Proof: what the saved results say</h1>
+      <p class="lead">Everything on this page is read from result files already in the repository
+        (<code>results/final-1</code> and <code>results/router-1</code>). Nothing is re-run. Accuracy = real graded
+        answers; cost = estimated cost at reference prices (real spend $0 on the free tier).</p>
+      <div id="proof-body"><p class="muted">Loading the saved results…</p></div>
+    </section>
+
+    <!-- ============================================================== OPS -->
+    <section id="page-ops" class="page" aria-labelledby="ops-h" hidden>
+      <h1 id="ops-h" class="page-title">Ops: this server since its last restart</h1>
+      <p class="lead">Totals only: no question text, images, audio or answers are kept. Updates every 5 seconds.</p>
+      <p id="ops-updated" class="small muted" aria-live="polite"></p>
+      <div id="ops-body"></div>
+    </section>
+
+    <!-- ============================================================== MY RUNS -->
+    <section id="page-runs" class="page" aria-labelledby="runs-h" hidden>
+      <h1 id="runs-h" class="page-title">My runs</h1>
+      <p class="lead">Runs from this browser only. Each needs its private view token, which only this browser keeps.
+        The free server forgets traces when it restarts.</p>
+      <div id="runs-body"></div>
+    </section>
+
+    <!-- ============================================================== HOW -->
+    <section id="page-how" class="page" aria-labelledby="how-h" hidden>
+      <h1 id="how-h" class="page-title">How it works</h1>
+      <p class="lead">A normal AI app sends every question to the same model. NeuroRoute decides, per question,
+        how much computation to spend, and shows its work.</p>
+      <ol class="stages">
+        <li><strong>Analyze.</strong> Is it text, an image or a voice recording? A voice recording is first turned
+          into text by a speech model.</li>
+        <li><strong>Estimate.</strong> Simple rules, no AI, give a difficulty score from 0 to 1 and a category
+          (trivial, simple, moderate, complex, high-risk), with the words that triggered each rule.</li>
+        <li><strong>Plan.</strong> The category picks a small graph of steps: search the handbook, use the
+          calculator, a small, medium or strong model, the vision model for images, and a second model that checks
+          high-risk answers. The budget (calls, tokens, dollars, time) must fit.</li>
+        <li><strong>Execute.</strong> The steps run in order. A step can be skipped by its condition, for example
+          “only if the handbook had nothing relevant”.</li>
+        <li><strong>Check.</strong> A heuristic confidence score (not a calibrated probability) decides whether the
+          answer is good enough.</li>
+        <li><strong>Escalate or stop.</strong> If not, it tries once more one tier up, but only if the budget allows.
+          The stop ledger says in one sentence why it stopped.</li>
+      </ol>
+      <p>The Live page shows the first three stages for free on every keystroke (no model is called). The Race page
+        compares against always using the strongest model. The Proof page shows the saved benchmark results,
+        including where NeuroRoute did <em>not</em> help.</p>
+      <p class="row wrap">
+        <a class="btn ghost" href="https://github.com/stepdaddyarjun/NeuroRoute#readme" rel="noopener">README</a>
+        <a class="btn ghost" href="https://github.com/stepdaddyarjun/NeuroRoute" rel="noopener">Source code</a>
+      </p>
+    </section>
+  </main>
+
+  <dialog id="settings" aria-labelledby="settings-h">
+    <form method="dialog" id="settings-form">
+      <h2 id="settings-h">Settings</h2>
+      <p id="settings-why" class="small"></p>
+      <label for="access-code">Access code</label>
+      <input id="access-code" type="password" autocomplete="off" spellcheck="false" maxlength="200">
+      <p class="small muted">Kept only in this tab’s memory (never saved, never shown). It is sent with each run.</p>
+      <div class="row">
+        <button class="btn primary" value="save" type="submit">Save</button>
+        <button class="btn ghost" value="forget" type="submit" id="access-forget">Forget code</button>
+        <button class="btn ghost" value="cancel" type="submit">Close</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

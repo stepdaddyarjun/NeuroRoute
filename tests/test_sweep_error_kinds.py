@@ -105,7 +105,12 @@ def _public_api_kinds(settings, tracer) -> dict[str, str]:
     clock[0] += 61
     daily = c.post("/route", json={"text": "what is 5+5?", "use_memory": False}).json()["type"]
     fast = [c.post("/plan/live", json={"text": "hi"}) for _ in range(20)][-1].json()["type"]
-    return {"client_busy": busy, "client_daily_limit": daily, "too_fast": fast}
+    # Final Prompt 4: DEMO_REQUIRE_ACCESS without the X-Demo-Code header
+    gated = settings.model_copy(update={"public_demo": PublicDemoSettings(enabled=True, public_api=True,
+                                                                          require_code=True)})
+    g = TestClient(create_app(gated, trace_logger=tracer, use_cache=False), raise_server_exceptions=False)
+    code = g.post("/route", json={"text": "what is 6+6?", "use_memory": False}).json()["type"]
+    return {"client_busy": busy, "client_daily_limit": daily, "too_fast": fast, "access_code_required": code}
 
 
 def _missing_key_kind(tracer, monkeypatch) -> str:

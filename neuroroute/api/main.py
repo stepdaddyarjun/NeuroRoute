@@ -42,6 +42,13 @@ Final Prompt 3, live engine + public-safe API:
   /traces list -> 404, /traces/{id} needs ?token=, /memory/reset -> 404, /memory/stats counts only, no /docs or
   /openapi.json. Security headers on every response (always); no CORS.
 
+Final Prompt 4, the web console:
+  GET  /             the single-page web console (neuroroute/web: plain HTML + CSS + ES modules, no build step),
+                     mounted LAST so no file can shadow an API route; /fonts = dashboard/assets/fonts.
+  GET  /proof        read-only data for the PROOF page (api/proof.py: results/final-1 + results/router-1).
+  DEMO_REQUIRE_ACCESS=true (public API only): /route, /baseline and /route/stream need the right X-Demo-Code
+  (403 access_code_required; a wrong code uses one per-visitor slot). /plan/live, /proof and /ops/live stay open.
+
 Start (PowerShell, repo root):
   .\\.venv\\Scripts\\python.exe -m uvicorn neuroroute.api.main:app --port 8000
 """
@@ -50,16 +57,19 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import mimetypes
 import queue
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from neuroroute.adapters.factory import provider_status
 from neuroroute.analysis.analyzer import InputError
@@ -67,6 +77,7 @@ from neuroroute.api.cache import AnswerCache, cache_key, cacheable, cached_trace
 from neuroroute.api.demo_limits import DemoLimiter, apply_public_caps
 from neuroroute.api.live_plan import PlanLiveRequest, live_plan, load_latency_priors, try_router_model,     always_strong_nodes
 from neuroroute.api.ops import OpsStats
+from neuroroute.api.proof import ProofCache
 from neuroroute.api.public import (SECURITY_HEADERS, ClientLimiter, RateWindow, StreamGate, client_id, code_ok,
                                    new_view_token, token_hash, token_ok)
 from neuroroute.core.events import EventType, RunEvent
@@ -78,6 +89,25 @@ from neuroroute.core.schemas import CONFIDENCE_LABEL, EMPTY_REQUEST_MESSAGE, Mod
 from neuroroute.execution.graph import NeuroRouter
 from neuroroute.observability.tracing import TraceLogger
 from neuroroute.planning.planner import dry_run
+
+# Final Prompt 4: the web console (plain HTML/CSS/JS, no build step) and the dashboard's font files.
+WEB_DIR = Path(__file__).resolve().parents[1] / "web"
+FONTS_DIR = Path(__file__).resolve().parents[2] / "dashboard" / "assets" / "fonts"
+# Windows can map .js to text/plain in its registry; browsers refuse ES modules served like that.
+for _ext, _type in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".css", "text/css"),
+                    (".woff2", "font/woff2"), (".svg", "image/svg+xml"), (".png", "image/png"),
+                    (".html", "text/html")):
+    mimetypes.add_type(_type, _ext)
+
+class RevalidatedStaticFiles(StaticFiles):
+    """StaticFiles + Cache-Control: no-cache. The browser keeps its copy but asks every time whether it changed
+    (a cheap 304 when not), so after a redeploy it never mixes old and new ES modules."""
+
+    async def get_response(self, path: str, scope) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
 
 COST_NOTE = "estimated cost at reference prices (config/pricing.yaml); free-tier calls are billed $0"
 log = logging.getLogger(__name__)
@@ -358,6 +388,20 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
     def refusal(kind: ErrorType, detail: str, wait: float | None, limit: int) -> JSONResponse:
         return _json(error_payload("demo_limit", kind, detail, retry_after_s=wait, limit=limit), 429)
 
+    def code_gate(request: Request) -> JSONResponse | None:
+        """Final Prompt 4 (DEMO_REQUIRE_ACCESS, public API only): no model-calling request (not even a cache hit)
+        without the right X-Demo-Code. A WRONG code uses up one of the visitor's per-minute slots, so the code
+        can't be guessed quickly. No code configured = every model-calling request is refused (fails closed)."""
+        if not pd.require_code or code_ok(request, settings):
+            return None
+        if request.headers.get("x-demo-code") and clients is not None:
+            r = clients.try_acquire(client_id(request, pd.trust_proxy))
+            if r is not None:
+                kind, wait, limit = r
+                return refusal(kind, "per-visitor limit (wrong access codes count too)", wait, limit)
+        return _json(error_payload("forbidden", ErrorType.access_code_required,
+                                   "a correct X-Demo-Code header is required to run questions on this demo"), 403)
+
     def admit(request: Request) -> tuple[JSONResponse | None, Any]:
         """Count one model-calling request against the per-client limits (public API, unless X-Demo-Code is right)
         and the global demo limits. Returns (refusal or None, a refund function)."""
@@ -448,6 +492,9 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
             "worst_case_request_s": worst_case_request_s(settings),
             "public_demo": {"enabled": public, "max_text_chars": max_chars,
                             **({"public_api": public_api, "max_streams": streams.limit,
+                                # Final Prompt 4: for the web console (public only; locally the block is unchanged)
+                                "max_image_mb": round(settings.app.analyzer.max_image_bytes / 1_000_000, 1),
+                                "access_code_required": pd.require_code,
                                 "open_streams": streams.open} if public else {}),
                             **({"client_per_minute": pd.client_per_minute, "client_per_day": pd.client_per_day}
                                if public_api else {}),
@@ -501,6 +548,8 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
     def route(request: Request, req: RouteRequest) -> JSONResponse:
         if (bad := rejected(req)) is not None:
             return bad
+        if (gate := code_gate(request)) is not None:
+            return gate
         return answer(request, req, Mode.adaptive, lambda h: router.route(req, view_token_sha256=h))
 
     @app.post("/baseline")
@@ -510,6 +559,8 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
                                        "mode must be baseline_strong, baseline_medium or baseline_small"), 400)
         if (bad := rejected(req)) is not None:
             return bad
+        if (gate := code_gate(request)) is not None:
+            return gate
         return answer(request, req, mode, lambda h: router.baseline(req, mode, view_token_sha256=h))
 
     @app.post("/route/stream")
@@ -520,6 +571,8 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
                                        "mode must be adaptive or baseline_strong"), 400)
         if (bad := rejected(req)) is not None:
             return bad
+        if (gate := code_gate(request)) is not None:
+            return gate
         m = Mode(mode)
         if req.request_id is None:
             req = req.model_copy(update={"request_id": f"req_{uuid.uuid4().hex[:10]}"})
@@ -599,6 +652,13 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
                 yield sse(seq + 1, EventType.error.value, {"status_code": status, **body})
             return
 
+    proof_cache = ProofCache()
+
+    @app.get("/proof")
+    def proof() -> JSONResponse:
+        """Final Prompt 4: the PROOF page's data, read only from results/final-1 and results/router-1."""
+        return _json(proof_cache.get())
+
     @app.get("/ops/live")
     def ops_live() -> JSONResponse:
         """Since-restart totals only: never prompt text, images, audio or answers."""
@@ -654,6 +714,11 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
                           "detail": "this deletes every routing-memory record; call again with ?confirm=true"}, 400)
         return _json({"deleted_records": router.memory.reset(), "store": router.memory.label})
 
+    # Final Prompt 4: the web console. Mounted LAST, so every API route above keeps priority over a file name.
+    if FONTS_DIR.is_dir():
+        app.mount("/fonts", RevalidatedStaticFiles(directory=FONTS_DIR), name="fonts")
+    if WEB_DIR.is_dir():
+        app.mount("/", RevalidatedStaticFiles(directory=WEB_DIR, html=True), name="web")
     return app
 
 
