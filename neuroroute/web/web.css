@@ -160,6 +160,14 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; background: v
 .nr-md pre code { background: transparent; color: inherit; font-size: 13px; padding: 0; }
 .nr-md h2, .nr-md h3, .nr-md h4, .nr-md h5 { font-family: var(--serif-display); font-weight: 400; color: var(--ink); margin: 10px 0 8px 0; }
 .nr-md h2 { font-size: 34px; } .nr-md h3 { font-size: 28px; } .nr-md h4, .nr-md h5 { font-size: 24px; }
+.nr-md .nr-mdtable { overflow-x: auto; margin: 4px 0 16px 0; border: 1.5px solid var(--line); background: var(--bg); }
+.nr-md table { border-collapse: collapse; width: 100%; font-family: var(--serif-body); font-size: 16px; line-height: 1.45; color: var(--ink); }
+.nr-md th { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+  text-align: left; padding: 9px 12px; border-bottom: 1.5px solid var(--line); background: var(--bg3); vertical-align: bottom; }
+.nr-md td { padding: 8px 12px; border-bottom: 1px solid var(--hair); vertical-align: top; min-width: 90px; }
+.nr-md tr:last-child td { border-bottom: none; }
+.nr-md hr { border: none; border-top: 1.5px dashed var(--hair); margin: 18px 0; }
+.nr-cmpans .nr-md table { font-size: 14px; }
 .nr-md .nr-url { font-family: var(--mono); font-size: 0.7em; color: var(--ink2); overflow-wrap: anywhere; }
 
 /* the two answers side by side (= st-key-nr_cmp_ans_*) */

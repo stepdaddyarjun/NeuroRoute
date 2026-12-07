@@ -141,6 +141,19 @@ _LINK = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)")
 _HEAD = re.compile(r"^(#{1,6})\s+(.*)$")
 _UL = re.compile(r"^\s*[-*+]\s+(.*)$")
 _OL = re.compile(r"^\s*(\d+)[.)]\s+(.*)$")
+_HR = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
+_TROW = re.compile(r"^\s*\|.*\|\s*$")
+_TSEP = re.compile(r"^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*(:?-{3,}:?\s*)?\|?\s*$")
+_BR = re.compile(r"&lt;br\s*/?&gt;", re.IGNORECASE)   # models put <br> in table cells: the ONLY tag allowed back
+
+
+def _cells(row: str) -> list[str]:
+    row = row.strip()
+    if row.startswith("|"):
+        row = row[1:]
+    if row.endswith("|"):
+        row = row[:-1]
+    return [c.strip() for c in row.split("|")]
 
 
 def _inline(text: str) -> str:
@@ -159,7 +172,7 @@ def _inline_plain(text: str) -> str:
     t = _LINK.sub(lambda m: f'{m.group(1)} <span class="nr-url">({m.group(2)})</span>', t)
     t = _BOLD.sub(lambda m: f"<strong>{m.group(1) or m.group(2)}</strong>", t)
     t = _ITAL.sub(lambda m: f"<em>{m.group(1) or m.group(2)}</em>", t)
-    return t
+    return _BR.sub("<br>", t)
 
 
 def md_html(text: str) -> str:
@@ -199,6 +212,28 @@ def md_html(text: str) -> str:
         if not ln.strip():
             flush_para()
             flush_list()
+            i += 1
+            continue
+        if _TROW.match(ln) and i + 1 < len(lines) and _TSEP.match(lines[i + 1]):
+            flush_para()
+            flush_list()
+            head = _cells(ln)
+            rows = []
+            i += 2
+            while i < len(lines) and _TROW.match(lines[i]):
+                rows.append(_cells(lines[i]))
+                i += 1
+            n = len(head)
+            body = "".join("<tr>" + "".join(f"<td>{_inline(c)}</td>" for c in (r + [""] * n)[:n]) + "</tr>"
+                           for r in rows)
+            out.append('<div class="nr-mdtable"><table><thead><tr>'
+                       + "".join(f"<th>{_inline(c)}</th>" for c in head)
+                       + f"</tr></thead><tbody>{body}</tbody></table></div>")
+            continue
+        if _HR.match(ln):
+            flush_para()
+            flush_list()
+            out.append("<hr>")
             i += 1
             continue
         if m := _HEAD.match(ln):

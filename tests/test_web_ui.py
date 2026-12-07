@@ -205,3 +205,14 @@ def test_mode_colours_match_the_dashboard_charts_and_brand_css():
     css = (WEB / "brand.css").read_text(encoding="utf-8")
     for mode, colour in charts.MODE_COLORS["light"].items():
         assert f"--m-{mode}: {colour};" in css
+
+
+def test_markdown_tables_rules_and_br_like_the_dashboard():
+    md = ("| Feature | Use |\n|---|:---:|\n| **TCP** | web <br> email |\n| <b>x</b> | short |\n\n---\n\nPick TCP.")
+    html = wr.md_html(md)
+    assert '<div class="nr-mdtable"><table><thead><tr><th>Feature</th><th>Use</th></tr></thead>' in html
+    assert "<td><strong>TCP</strong></td><td>web <br> email</td>" in html
+    assert "&lt;b&gt;x&lt;/b&gt;" in html and "<b>" not in html
+    assert "<hr>" in html and html.endswith("<p>Pick TCP.</p>")
+    assert wr.md_html("a | b") == "<p>a | b</p>"                # a lone pipe is not a table
+    assert "<br" not in wr.md_html("<br onclick=x>")             # only the bare tag comes back

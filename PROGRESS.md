@@ -24,7 +24,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] Final Prompt 2 (branch `final`): learned router + frontier evaluation; promotion rule failed, v1 stays default, `learned` experimental; 1058 tests
 - [x] Final Prompt 3 (branch `final`): live engine (run events, /route/stream SSE, $0 /plan/live, budget knobs, stop ledger) + public-safe API; routing unchanged (0 of 64); 0 real calls; 1118 tests
 - [x] Final Prompt 4 (branch `final`): web console (Live, Race, Proof, Ops, My runs, How it works) served by FastAPI, /proof (read only), access-code gate, one-process start + render.yaml for `neuroroute-final`; routing unchanged (0 of 64); 0 real calls so far; 1159 tests
-- [x] Final Prompt 4 redesign (branch `final`, your request): the web console rebuilt in the dashboard's design (same hero, top bar, chapters 01-07, PATHWAY, Benchmark, Traces) and made live; Race/Proof/Ops/access code moved into it; routing unchanged (0 of 64); 0 real calls; 1182 tests
+- [x] Final Prompt 4 redesign (branch `final`, your request): the web console rebuilt in the dashboard's design (same hero, top bar, chapters 01-07, PATHWAY, Benchmark, Traces) and made live; Race/Proof/Ops/access code moved into it; routing unchanged (0 of 64); real smoke test 5 requests / 7 calls / $0; 1183 tests
 
 ## Log
 
@@ -1754,7 +1754,6 @@ for the new files):**
    "$-0.0008" formatting, a tier colour, an axis title overlap.
 
 **Doesn't / open:**
-- Still no real call: the real smoke test waits for your yes (about 10 calls, $0 on the free tier).
 - Not yet checked on your screen. Please open it and send screenshots of anything that looks off.
 - On the public API, a benchmark case's recorded pathway can't open (traces are private there); the page says so.
 
@@ -1764,5 +1763,18 @@ $env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\py
 # open http://127.0.0.1:8000/   (the Streamlit dashboard still works as before)
 ```
 
-**Next:** your look at it -> fixes; then (with your yes) the real smoke test; then the Render service.
+**Real smoke test (2026-12-08, your yes; run through the website itself, server in REAL mode, all roles on Groq's
+free tier, policy v1): 5 requests, 7 model calls, $0 billed** (estimated $0.0037 at reference prices). Numbers from
+the traces (REAL):
+| question | path | calls | time | confidence | result |
+|---|---|---|---|---|---|
+| "hi" | trivial -> small | 1 | 4.3 s | 1.00 | "Hello! How can I help you today?" |
+| handbook (Scout payload + API limit) | simple -> retrieve -> small, escalated once -> medium | 2 | 2.9 s | 0.66 -> 1.00 | 150 kg, 600 requests per minute |
+| high-risk (stolen laptop) | high_risk -> retrieve -> strong + verifier | 2 | 2.7 s | 0.94 (bar 0.70) | accepted, policy steps listed |
+| Compare: TCP vs UDP | moderate -> medium vs fixed retrieve -> strong | 1 + 1 | 4.4 s vs 2.4 s | 1.00 | NeuroRoute 33% cheaper, 2.0 s slower |
+0 errors in the page. **Found and fixed by it:** real answers use markdown tables (and `<br>` in cells), which the
+console showed as raw `| ... |` text; `md_html` now draws tables, `---` rules and `<br>` like the dashboard does
+(still escaped first; test added). 1183 tests pass; routing still 0 of 64.
+
+**Next:** your look at it -> fixes; then the Render service `neuroroute-final`.
 
