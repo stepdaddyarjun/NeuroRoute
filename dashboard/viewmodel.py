@@ -305,7 +305,7 @@ ERROR_TEXT: dict[str, dict[str, str]] = {
     "access_code_required": {   # Final Prompt 4: DEMO_REQUIRE_ACCESS on the public API (the web console asks for it)
         "title": "This demo needs an access code to run questions.",
         "explain": "Running a question calls real AI models, so the public link asks for the code the team shared.",
-        "try": "Type the access code under Settings. The live preview, Proof and Ops pages work without it.",
+        "try": "Type the access code in the box above the question. The live preview, Benchmark, Traces and Ops pages work without it.",
         "short": "access code needed"},
     "session_limit": {          # dashboard only: the per-visitor soft cap (DEMO_SESSION_LIMIT)
         "title": "You've reached this visitor's question limit for now.",

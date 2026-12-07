@@ -1776,5 +1776,17 @@ the traces (REAL):
 console showed as raw `| ... |` text; `md_html` now draws tables, `---` rules and `<br>` like the dashboard does
 (still escaped first; test added). 1183 tests pass; routing still 0 of 64.
 
-**Next:** your look at it -> fixes; then the Render service `neuroroute-final`.
+**Rehearsal of the Render setup (2026-12-08, mock, $0):** `scripts/start_hosted.py` with exactly `render.yaml`'s
+public settings (`NEUROROUTE_UI=console`, `PUBLIC_API`, `TRUST_PROXY`, `DEMO_REQUIRE_ACCESS`, a test code) on this
+laptop. Checked: one process, `/docs` and the trace list 404, `/route` without the code 403; in the browser the code
+box shows at once with the visitor limits, Route without a code asks for it, a wrong code gives the plain card, the
+right code runs (all 7 chapters; the code never appears on the page), Traces lists only this browser's run (view
+token), and a benchmark case's pathway says traces are private here. Fixed: the access-code card still pointed to
+"Settings" and a "Proof" page from the replaced design; it now says "the box above the question" (API card,
+dashboard text, `.env.example`). 1183 tests; routing 0 of 64.
+
+**Next (yours, in the Render dashboard; I can't create services from here):** New -> Blueprint -> this repository ->
+branch `final` -> service `neuroroute-final`; type the 3 secrets (`GROQ_API_KEY`, `GEMINI_API_KEY`,
+`DEMO_ACCESS_CODE`); deploy. Then open the link, check the chip says API ONLINE · REAL, and route one question with
+the code. Do NOT merge `final` into `main` without keeping `main`'s `render.yaml` (the first service would change).
 

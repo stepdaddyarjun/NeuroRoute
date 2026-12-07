@@ -432,9 +432,13 @@ Good to know:
 **Second service (branch `final`): `neuroroute-final`.** On branch `final`, `render.yaml` describes a second
 service that runs ONE process (`NEUROROUTE_UI=console`: uvicorn on the public port, API + web console, no
 Streamlit), with the public-safe API on (`NEUROROUTE_PUBLIC_API=true`, `NEUROROUTE_TRUST_PROXY=true`) and
-`DEMO_REQUIRE_ACCESS=true` (running a question needs the access code; the preview, Proof and Ops pages stay
-open). Create it with **New → Blueprint → this repository → branch `final`**. The first service keeps using
-`main`'s `render.yaml` and is not affected.
+`DEMO_REQUIRE_ACCESS=true` (running a question needs the access code; the preview, Benchmark, Traces and Ops pages
+stay open). Create it with **New → Blueprint → this repository → branch `final`**; Render then asks for the three
+secrets: `GROQ_API_KEY`, `GEMINI_API_KEY` and `DEMO_ACCESS_CODE` (pick any code and share it only with the team).
+The first service keeps using `main`'s `render.yaml` and is not affected. To rehearse it on your laptop ($0, mock):
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; $env:NEUROROUTE_PUBLIC_DEMO="true"; $env:NEUROROUTE_UI="console"; $env:NEUROROUTE_PUBLIC_API="true"; $env:DEMO_REQUIRE_ACCESS="true"; $env:DEMO_ACCESS_CODE="pick-one"; $env:PORT="8601"; .\.venv\Scripts\python.exe scripts\start_hosted.py
+```
 
 Other tools: `scripts\plan_demo.py` (plans for 8 sample requests, no model call),
 `scripts\make_test_images.py` (regenerates `data/images/`).

@@ -193,7 +193,7 @@ CATALOGUE: dict[ErrorType, tuple[str, str, str]] = {
     ErrorType.access_code_required: (
         "This demo needs an access code to run questions.",
         "Running a question calls real AI models, so the public link asks for the code the team shared.",
-        "Type the access code under Settings. The live preview, Proof and Ops pages work without it."),
+        "Type the access code in the box above the question. The live preview, Benchmark, Traces and Ops pages work without it."),
     ErrorType.unknown: (
         "Something unexpected went wrong.",
         "The details are below.",
