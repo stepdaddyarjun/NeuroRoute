@@ -1764,7 +1764,7 @@ $env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\py
 ```
 
 **Real smoke test (2026-12-08, your yes; run through the website itself, server in REAL mode, all roles on Groq's
-free tier, policy v1): 5 requests, 7 model calls, $0 billed** (estimated $0.0037 at reference prices). Numbers from
+free tier, policy v1): 5 requests, 7 model calls, $0 billed** (estimated $0.0033 at reference prices; billed $0.00 in every trace). Numbers from
 the traces (REAL):
 | question | path | calls | time | confidence | result |
 |---|---|---|---|---|---|
