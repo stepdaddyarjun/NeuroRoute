@@ -423,7 +423,7 @@ const out = {
   choose: cases.choose.map((c) => live.chooseTier(c.p, c.c, c.lam)),
   recompute: proof.recompute(F),
   flips: proof.flips(F).length,
-  caveats: proof.caveats(cases.final1, { frontier: F, metrics: cases.metrics }),
+  caveats: proof.caveats(cases.final1, { frontier: F, metrics: cases.metrics }).map(proof.pointText),
   lambdaEnds: [live.lambdaFromSlider(0), live.lambdaFromSlider(100)],
   fmt: [dom.fmt.usd(0), dom.fmt.usd(0.00065), dom.fmt.usd(0.0123), dom.fmt.ms(0.4), dom.fmt.ms(512.3), dom.fmt.ms(2974.7),
         dom.fmt.usd(-0.000887)],
@@ -463,11 +463,12 @@ def test_browser_logic_matches_python_and_the_files(tmp_path, settings, tracer, 
     assert out["flips"] == sum(q["learned_tier"] != q["v1_tier"]
                                for q in json.loads(frontier_path.read_text(encoding="utf-8"))["questions"])
     cav = " ".join(out["caveats"])
-    assert "No real saving against always-medium" in cav
-    assert "Average time is slower although the median is faster" in cav
-    assert "Small test sets: final-1 has 64 cases" in cav and f"{metrics['n_questions']} questions" in cav
-    assert ("was not promoted" in cav) == (not metrics["promotion"]["promote"])
-    assert (run == "router-1") or ("Second look at the test split" in cav)     # router-2 says test was read before
+    # Point format changed (figure first, then the explanation) when "Where it helped" was added next to it.
+    assert "cheaper than always-medium: no real saving" in cav
+    assert "average time: slower than always-strong" in cav
+    assert f"64 / {metrics['n_questions']} test questions: too few to be sure" in cav
+    assert ("not promoted" in cav) == (not metrics["promotion"]["promote"])
+    assert (run == "router-1") or ("test questions already seen before" in cav)     # router-2 says test was read before
     assert out["lambdaEnds"] == [100000, 1]
     assert out["fmt"] == ["$0", "$0.000650", "$0.0123", "<1 ms", "512 ms", "2.97 s", "−$0.000887"]
 

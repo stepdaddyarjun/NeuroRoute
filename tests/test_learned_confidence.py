@@ -479,3 +479,37 @@ def test_cascade_selection_was_frozen_before_test_was_opened():
     import hashlib
     assert opened["selection_sha256"] == hashlib.sha256(sel.read_bytes()).hexdigest()
     assert [e["run"] for e in opened["earlier_test_reads"]] == ["router-1", "router-2"] and opened["look"] == 3
+
+
+WINS_SCRIPT = r"""
+import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+const [base, dataPath] = process.argv.slice(2);
+const proof = await import(pathToFileURL(base + "/proof.js").href);
+const d = JSON.parse(readFileSync(dataPath, "utf8"));
+console.log(JSON.stringify(proof.wins(d.final_1, d.cascade).map(proof.pointText)));
+"""
+
+
+@pytest.mark.skipif(__import__("shutil").which("node") is None, reason="Node.js is not installed")
+def test_where_it_helped_uses_only_numbers_from_the_files(tmp_path):
+    import shutil
+    import subprocess
+    from neuroroute.api.proof import load_proof
+    d = load_proof()
+    (tmp_path / "d.json").write_text(json.dumps(d), encoding="utf-8")
+    (tmp_path / "w.mjs").write_text(WINS_SCRIPT, encoding="utf-8")
+    proc = subprocess.run([shutil.which("node"), str(tmp_path / "w.mjs"), (ROOT / "neuroroute" / "web" / "js").as_posix(),
+                           (tmp_path / "d.json").as_posix()], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    wins = json.loads(proc.stdout.strip().splitlines()[-1])
+    m, c = d["final_1"]["metrics"], d["cascade"]
+    a, s, sm = m["adaptive"], m["baseline_strong"], m["baseline_small"]
+    assert wins[0].startswith(f"−{round((1 - a['avg_estimated_cost_usd'] / s['avg_estimated_cost_usd']) * 100)}% cheaper than always using the strong model")
+    assert f"accuracy ({a['accuracy'] * 100:.1f}% vs {s['accuracy'] * 100:.1f}%" in wins[0]
+    assert wins[2].startswith(f"+{(a['accuracy'] - sm['accuracy']) * 100:.1f} pts more accurate than always-small")
+    gain = (c["strategies"]["v1_fixed"]["accuracy"] - c["strategies"]["no_escalation"]["accuracy"]) * 100
+    assert wins[3].startswith(f"+{gain:.1f} pts gained by escalating only when unsure")
+    live, heur = c["confidence"]["variants"]["live"]["ece"], c["confidence"]["v1_heuristic"]["ece"]
+    assert wins[4].startswith(f"{heur / live:.1f}x more honest confidence scores") and f"{live:.3f} vs {heur:.3f}" in wins[4]
+    assert len(wins) == 5

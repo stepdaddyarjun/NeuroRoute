@@ -52,39 +52,97 @@ export function flips(F) {
   }));
 }
 
+// "Read this first": each point = { fig, head, detail }: the real figure first, then what it means. Every number is
+// computed from the same files (never typed in). "x" (not "×"): the display font has no × glyph.
+const pts = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)} pts`;
+const times = (a, b) => `${(a / b).toFixed(1)}x`;
+const accWord = (a, b) => (a > b ? "higher" : a === b ? "the same" : "lower");
+
+// "Where it helped": real wins only.
+export function wins(F1, C) {
+  const out = [];
+  const m = (F1 && F1.metrics) || {};
+  const A = m.adaptive, S = m.baseline_strong, Sm = m.baseline_small;
+  if (A && S && A.avg_estimated_cost_usd < S.avg_estimated_cost_usd && A.accuracy >= S.accuracy) {
+    out.push({ fig: `−${fmt.pct(1 - A.avg_estimated_cost_usd / S.avg_estimated_cost_usd, 0)}`,
+      head: "cheaper than always using the strong model",
+      detail: `${fmt.usd(A.avg_estimated_cost_usd)} vs ${fmt.usd(S.avg_estimated_cost_usd)} per question, with ` +
+        `${accWord(A.accuracy, S.accuracy)} accuracy (${fmt.pct(A.accuracy)} vs ${fmt.pct(S.accuracy)}) · final-1` });
+  }
+  if (A && S && A.p50_latency_ms < S.p50_latency_ms) {
+    out.push({ fig: fmt.ms(A.p50_latency_ms),
+      head: `${fmt.pct(1 - A.p50_latency_ms / S.p50_latency_ms, 0)} faster typical answer`,
+      detail: `median time, vs ${fmt.ms(S.p50_latency_ms)} for always using the strong model · final-1` });
+  }
+  if (A && Sm && A.accuracy > Sm.accuracy) {
+    out.push({ fig: pts(A.accuracy - Sm.accuracy), head: "more accurate than always-small",
+      detail: `${fmt.pct(A.accuracy)} vs ${fmt.pct(Sm.accuracy)} correct · final-1` });
+  }
+  const st = (C && C.strategies) || {};
+  const N = st.no_escalation, V = st.v1_fixed;
+  if (N && V && V.accuracy > N.accuracy) {
+    out.push({ fig: pts(V.accuracy - N.accuracy), head: "gained by escalating only when unsure",
+      detail: `${fmt.pct(N.accuracy)} → ${fmt.pct(V.accuracy)} by escalating just ${fmt.pct(V.escalation_rate, 0)} of questions, ` +
+        `for ${fmt.usd(V.cost - N.cost)} more each · cascade-1` });
+  }
+  const conf = (C && C.confidence) || {};
+  const h1 = conf.v1_heuristic, L = (conf.variants || {}).live;
+  if (h1 && L && L.ece < h1.ece) {
+    out.push({ fig: times(h1.ece, L.ece), head: "more honest confidence scores",
+      detail: `calibration error ${fmt.num(L.ece, 3)} vs ${fmt.num(h1.ece, 3)} for the old heuristic: its percentages ` +
+        "match how often it is really right · cascade-1" });
+  }
+  return out;
+}
+
+// "Where it did not": the honest caveats.
 export function caveats(F1, R) {
   const out = [];
   const m = (F1 && F1.metrics) || {};
   const A = m.adaptive, Md = m.baseline_medium, S = m.baseline_strong;
   if (A && Md) {
     const d = Md.avg_estimated_cost_usd ? 1 - A.avg_estimated_cost_usd / Md.avg_estimated_cost_usd : 0;
-    out.push(`No real saving against always-medium (v1, final-1): NeuroRoute ${fmt.usd(A.avg_estimated_cost_usd)} per ` +
-      `question vs always-medium ${fmt.usd(Md.avg_estimated_cost_usd)} (${fmt.pct(Math.abs(d))} ${d >= 0 ? "less" : "more"}), ` +
-      `accuracy ${fmt.pct(A.accuracy)} vs ${fmt.pct(Md.accuracy)}.` +
-      (S ? ` The saving is against always-strong (${fmt.usd(S.avg_estimated_cost_usd)}).` : ""));
+    out.push({ fig: fmt.pct(Math.abs(d)),
+      head: d >= 0 ? "cheaper than always-medium: no real saving" : "more expensive than always-medium",
+      detail: `${fmt.usd(A.avg_estimated_cost_usd)} vs ${fmt.usd(Md.avg_estimated_cost_usd)} per question, ` +
+        `${accWord(A.accuracy, Md.accuracy)} accuracy (${fmt.pct(A.accuracy)} vs ${fmt.pct(Md.accuracy)}); ` +
+        "the real saving is against always-strong · final-1" });
   }
-  if (A && S) {
-    out.push(`Average time is slower although the median is faster: NeuroRoute averages ${fmt.ms(A.avg_latency_ms)} vs ` +
-      `always-strong ${fmt.ms(S.avg_latency_ms)}${Md ? ` and always-medium ${fmt.ms(Md.avg_latency_ms)}` : ""}, but its median is ` +
-      `${fmt.ms(A.p50_latency_ms)} vs ${fmt.ms(S.p50_latency_ms)}. Its slowest questions are slower ` +
-      `(p95 ${fmt.ms(A.p95_latency_ms)} vs ${fmt.ms(S.p95_latency_ms)}).`);
+  if (A && S && A.avg_latency_ms > S.avg_latency_ms) {
+    out.push({ fig: fmt.ms(A.avg_latency_ms), head: "average time: slower than always-strong",
+      detail: `always-strong averages ${fmt.ms(S.avg_latency_ms)}; a few slow questions (p95 ${fmt.ms(A.p95_latency_ms)}) ` +
+        "pull the average up, though the median is faster · final-1" });
   }
   const ci = R && R.metrics.paired_bootstrap && R.metrics.paired_bootstrap["learned vs v1 rules"];
-  out.push(`Small test sets: final-1 has ${F1 ? F1.total_cases : "?"} cases` +
-    (R ? ` and the learned router's test split ${R.metrics.n_questions} questions` : "") +
-    (ci ? `; the 95% interval for "learned minus v1" accuracy is ${ci.acc_ci95[0].toFixed(1)} to +${ci.acc_ci95[1].toFixed(1)} points` : "") +
-    ". Differences of a few points can be noise.");
+  out.push({ fig: `${F1 ? F1.total_cases : "?"}${R ? ` / ${R.metrics.n_questions}` : ""}`,
+    head: "test questions: too few to be sure",
+    detail: (ci ? `learned − v1 accuracy interval ${ci.acc_ci95[0].toFixed(1)} to +${ci.acc_ci95[1].toFixed(1)} points: ` : "") +
+      "differences of a few points can be noise · final-1" + (R ? " / learned-router test" : "") });
   if (R) {
     const L = R.frontier.routers["kNN+prior (learned)"], V = R.frontier.routers["v1 rules"];
     if (L && V && R.metrics.promotion && !R.metrics.promotion.promote) {
-      out.push(`The learned router was not promoted: accuracy ${fmt.pct(L.accuracy)} vs v1 ${fmt.pct(V.accuracy)} at ` +
-        `${fmt.usd(L.cost)} vs ${fmt.usd(V.cost)} per question, so the live site routes with the v1 rules.`);
+      out.push({ fig: times(L.cost, V.cost), head: "the learned router's cost: not promoted",
+        detail: `${fmt.usd(L.cost)} vs ${fmt.usd(V.cost)} per question for ${fmt.pct(L.accuracy)} vs ${fmt.pct(V.accuracy)}; ` +
+          "the live site uses the v1 rules" });
     }
-    if (R.metrics.test_reuse_note) out.push(R.metrics.test_reuse_note);
+    if (R.metrics.test_reuse_note) {
+      const n = R.metrics.n_questions, fresh = R.metrics.fresh_test && R.metrics.fresh_test.n_questions;
+      out.push(fresh !== undefined && fresh !== null
+        ? { fig: `${n - fresh} / ${n}`, head: "test questions already seen before",
+          detail: "a second look at the test split (router-1 read it); nothing was tuned on test, but it is not fully fresh" }
+        : { fig: "2nd", head: "look at the test split", detail: R.metrics.test_reuse_note });
+    }
   }
   return out;
 }
 
+export const pointText = (p) => `${p.fig} ${p.head}: ${p.detail}`;
+
+function pointList(items) {
+  return h("ul", { class: "nr-pts" }, ...items.map((p) => h("li", {},
+    h("span", { class: "nr-pt-fig" }, p.fig),
+    h("span", { class: "nr-pt-body" }, h("b", { class: "nr-pt-head" }, p.head), h("span", { class: "nr-pt-detail" }, p.detail)))));
+}
 
 function table(cols, rows, numCols = []) {
   return h("div", { class: "nr-tablewrap" }, h("table", { class: "nr-table" },
@@ -378,9 +436,14 @@ export async function renderProof(box, router = null) {
   }
   const F1 = data.final_1, R = data.router;
   const sw = routerSwitch(box, data);
-  const out = [section(6, "Read this first", { lead: "Where it ", emph: "did not help", tail: "" }),
-    h("div", { class: "nr-caveats", role: "note" }, h("h3", {}, "HONEST CAVEATS"),
-      h("ul", {}, ...caveats(F1, R).map((t) => h("li", {}, t))))];
+  const good = wins(F1, data.cascade);
+  const head = section(6, "Read this first", { lead: "Where it ", emph: "helped", tail: ", and where it " });
+  head.querySelector("h2").append(h("em", {}, "did not"));          // both halves in the accent colour
+  const out = [head,
+    h("div", { class: "nr-honest" },
+      good.length ? h("div", { class: "nr-wins", role: "note" }, h("h3", {}, "WHERE IT HELPED"),
+        pointList(good)) : null,
+      h("div", { class: "nr-caveats", role: "note" }, h("h3", {}, "WHERE IT DID NOT"), pointList(caveats(F1, R))))];
   if (sw) out.splice(1, 0, sw);
   if (R) {
     out.push(...frontierPart(R),
