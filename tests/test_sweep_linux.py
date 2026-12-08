@@ -87,7 +87,9 @@ def test_text_files_are_always_opened_as_utf8():
 # Session 4: the hosted launcher's whole job is starting the API and the dashboard as two processes. It may import
 # subprocess (sys.executable + argument lists, never a shell: checked below). Everything else keeps the ban.
 # Final Prompt 7: the load test starts a LOCAL mock uvicorn server the same way (argument list, no shell).
-SUBPROCESS_ALLOWED = {Path("scripts") / "start_hosted.py", Path("scripts") / "load_test.py"}
+# Prompt 4b: the STORY facts builder counts the tests with `python -m pytest --collect-only` (argument list, no shell).
+SUBPROCESS_ALLOWED = {Path("scripts") / "start_hosted.py", Path("scripts") / "load_test.py",
+                      Path("scripts") / "build_story_facts.py"}
 
 
 def test_no_windows_only_calls_in_the_app():

@@ -658,3 +658,21 @@ calibrated on dev; `unknown` if none), `-Request-Id`, `-Mock`. Same cache, caps,
 trace and key redaction as `/route` (shared `answer()`). Public API mode: every `/v1` request needs the access code
 as `Authorization: Bearer <code>` (no code configured -> 401: fails closed); a wrong token uses one per-visitor slot.
 Errors are OpenAI-shaped `{"error": {message, type, param, code}}` with NeuroRoute's plain card under `neuroroute`.
+
+
+## 15. STORY page (Prompt 4b): a long read, every number from a file
+
+Routing did not change (`routing_diff --policy v1 --expect-zero`: 0 of 64). The page makes no model call.
+
+| part | file | what it does |
+|---|---|---|
+| text | `neuroroute/web/index.html` (`#page-story`) | the 10 chapters as plain HTML: readable with JavaScript off (`story/noscript.css` shows the section) |
+| facts | `scripts/build_story_facts.py` -> `neuroroute/web/story/facts.json` | reads `results/final-1` (summary + raw), `data/matrix/final1_plans.jsonl`, `results/router-2` (or router-1), `cascade-1`, `matrix-1`, `overhead.json`, `load-1`, `config/settings.yaml`, the registry and public-demo defaults, `pytest --collect-only`, and one `/plan/live` preview (mock, $0) for the lambda example. Each fact = value, unit, label, source, kind (real / estimated / mock). A missing file or field is left out (listed under `missing`), never guessed |
+| page logic | `story/story.js` | loads facts.json, fills every `.stat` (count-up, source marker with the file on hover, MOCK styling), hides the sentence or tile of a missing fact, chapter rail + `#story/<chapter>` deep links (history.replaceState while scrolling) |
+| exhibits | `story/exhibits.js` | hand-written SVG / CSS: three real final-1 plans with a travelling dot, 20 real final-1 questions sorted vs one big model (cost meters on one scale), the TEST frontier (router-2 frontier.json), the six stages, the lambda slider (real p_t / c_t, `chooseTier` from route.js), the learning curve, the architecture, the cost per 1,000 requests |
+| live X-ray | `story/xray.js` | types 3 samples and calls only `POST /plan/live` (one call per sample per page view, cached); "Try your own" fills ROUTE's box |
+
+Motion runs only when the figure scrolls into view (IntersectionObserver); `prefers-reduced-motion` shows final
+states (the hero shows the three plans side by side). The only external links are the 9 arXiv abstract pages and the
+GitHub repository. Rebuild the facts after a new results run:
+`.\.venv\Scripts\python.exe scripts\build_story_facts.py` (a test fails if facts.json no longer matches the files).

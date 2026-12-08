@@ -1,0 +1,1445 @@
+{
+ "generated_utc": "2026-12-08T02:52:44+00:00",
+ "note": "Every number on the STORY page comes from this file. Built by scripts/build_story_facts.py from the files named in each 'source'. kind: real = measured / graded, estimated = estimated cost at reference prices or a model estimate, mock = simulated models. Missing facts are left out.",
+ "facts": {
+  "f1.cases": {
+   "value": 64,
+   "unit": "questions",
+   "label": "benchmark questions (final-1, paired)",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.acc.adaptive": {
+   "value": 95.3,
+   "unit": "%",
+   "label": "accuracy, NeuroRoute",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.cost.adaptive": {
+   "value": 0.00040401234375,
+   "unit": "USD",
+   "label": "cost per question, NeuroRoute (estimated at reference prices)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.per1000.adaptive": {
+   "value": 0.404,
+   "unit": "USD",
+   "label": "cost per 1,000 requests, NeuroRoute (estimated at reference prices, from final-1's per-question average)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.acc.strong": {
+   "value": 93.8,
+   "unit": "%",
+   "label": "accuracy, always strong",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.cost.strong": {
+   "value": 0.0005823109375,
+   "unit": "USD",
+   "label": "cost per question, always strong (estimated at reference prices)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.per1000.strong": {
+   "value": 0.5823,
+   "unit": "USD",
+   "label": "cost per 1,000 requests, always strong (estimated at reference prices, from final-1's per-question average)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.acc.medium": {
+   "value": 95.3,
+   "unit": "%",
+   "label": "accuracy, always medium",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.cost.medium": {
+   "value": 0.0004074578125,
+   "unit": "USD",
+   "label": "cost per question, always medium (estimated at reference prices)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.per1000.medium": {
+   "value": 0.4075,
+   "unit": "USD",
+   "label": "cost per 1,000 requests, always medium (estimated at reference prices, from final-1's per-question average)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.acc.small": {
+   "value": 90.6,
+   "unit": "%",
+   "label": "accuracy, always small",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.cost.small": {
+   "value": 0.00034799234375,
+   "unit": "USD",
+   "label": "cost per question, always small (estimated at reference prices)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.per1000.small": {
+   "value": 0.348,
+   "unit": "USD",
+   "label": "cost per 1,000 requests, always small (estimated at reference prices, from final-1's per-question average)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.acc.oracle": {
+   "value": 98.4,
+   "unit": "%",
+   "label": "accuracy, oracle (best possible choice, computed afterwards)",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.cost.oracle": {
+   "value": 0.00033045828125,
+   "unit": "USD",
+   "label": "cost per question, oracle (best possible choice, computed afterwards) (estimated at reference prices)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.per1000.oracle": {
+   "value": 0.3305,
+   "unit": "USD",
+   "label": "cost per 1,000 requests, oracle (best possible choice, computed afterwards) (estimated at reference prices, from final-1's per-question average)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.saving_vs_strong": {
+   "value": 30.6,
+   "unit": "%",
+   "label": "cost saved vs always-strong (estimated at reference prices)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.saving_vs_medium": {
+   "value": 0.8,
+   "unit": "%",
+   "label": "cost saved vs always-medium (estimated at reference prices)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.calls": {
+   "value": 1.2,
+   "unit": "calls",
+   "label": "model calls per request, NeuroRoute",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.escalations": {
+   "value": 2,
+   "unit": "escalations",
+   "label": "escalations in 64 requests",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.escalation_fixed": {
+   "value": 2,
+   "unit": "answers",
+   "label": "escalations that fixed the answer",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.billed": {
+   "value": 0,
+   "unit": "USD",
+   "label": "billed (Groq free tier)",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.auroc": {
+   "value": 0.91,
+   "unit": "",
+   "label": "AUROC of the heuristic confidence (first pass; small sample)",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.heldout.cases": {
+   "value": 20,
+   "unit": "questions",
+   "label": "frozen held-out questions",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.heldout.acc.adaptive": {
+   "value": 95.0,
+   "unit": "%",
+   "label": "held-out accuracy, NeuroRoute",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.heldout.acc.strong": {
+   "value": 95.0,
+   "unit": "%",
+   "label": "held-out accuracy, always strong",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "f1.heldout.saving_vs_strong": {
+   "value": 28.8,
+   "unit": "%",
+   "label": "held-out cost saved vs always-strong (estimated at reference prices)",
+   "source": "results/final-1/summary.json",
+   "kind": "estimated"
+  },
+  "f1.memory.plans_changed": {
+   "value": 0,
+   "unit": "plans",
+   "label": "plans the routing memory changed in final-1",
+   "source": "results/final-1/summary.json",
+   "kind": "real"
+  },
+  "cards.sum.adaptive": {
+   "value": 0.010564,
+   "unit": "USD",
+   "label": "these 20 questions, NeuroRoute (estimated at reference prices)",
+   "source": "results/final-1/raw/results.jsonl",
+   "kind": "estimated"
+  },
+  "cards.sum.strong": {
+   "value": 0.012547,
+   "unit": "USD",
+   "label": "these 20 questions, always strong (estimated at reference prices)",
+   "source": "results/final-1/raw/results.jsonl",
+   "kind": "estimated"
+  },
+  "cards.n": {
+   "value": 20,
+   "unit": "questions",
+   "label": "questions shown",
+   "source": "results/final-1/raw/results.jsonl",
+   "kind": "real"
+  },
+  "r.run": {
+   "value": "router-2",
+   "unit": "",
+   "label": "learned-router evaluation run",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.test_n": {
+   "value": 59,
+   "unit": "questions",
+   "label": "TEST questions (never trained on)",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.acc.learned": {
+   "value": 89.8,
+   "unit": "%",
+   "label": "TEST accuracy, kNN+prior (learned)",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.cost.learned": {
+   "value": 0.00022401644067796613,
+   "unit": "USD",
+   "label": "TEST cost per question, kNN+prior (learned) (estimated at reference prices)",
+   "source": "results/router-2/metrics.json",
+   "kind": "estimated"
+  },
+  "r.acc.v1": {
+   "value": 88.1,
+   "unit": "%",
+   "label": "TEST accuracy, v1 rules",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.cost.v1": {
+   "value": 0.0001399,
+   "unit": "USD",
+   "label": "TEST cost per question, v1 rules (estimated at reference prices)",
+   "source": "results/router-2/metrics.json",
+   "kind": "estimated"
+  },
+  "r.acc.small": {
+   "value": 86.4,
+   "unit": "%",
+   "label": "TEST accuracy, always-small",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.cost.small": {
+   "value": 0.00010576779661016952,
+   "unit": "USD",
+   "label": "TEST cost per question, always-small (estimated at reference prices)",
+   "source": "results/router-2/metrics.json",
+   "kind": "estimated"
+  },
+  "r.acc.medium": {
+   "value": 91.5,
+   "unit": "%",
+   "label": "TEST accuracy, always-medium",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.cost.medium": {
+   "value": 0.0002088450847457627,
+   "unit": "USD",
+   "label": "TEST cost per question, always-medium (estimated at reference prices)",
+   "source": "results/router-2/metrics.json",
+   "kind": "estimated"
+  },
+  "r.acc.strong": {
+   "value": 91.5,
+   "unit": "%",
+   "label": "TEST accuracy, always-strong",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.cost.strong": {
+   "value": 0.0003551291525423729,
+   "unit": "USD",
+   "label": "TEST cost per question, always-strong (estimated at reference prices)",
+   "source": "results/router-2/metrics.json",
+   "kind": "estimated"
+  },
+  "r.acc.oracle": {
+   "value": 93.2,
+   "unit": "%",
+   "label": "TEST accuracy, oracle",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.cost.oracle": {
+   "value": 0.00011060644067796611,
+   "unit": "USD",
+   "label": "TEST cost per question, oracle (estimated at reference prices)",
+   "source": "results/router-2/metrics.json",
+   "kind": "estimated"
+  },
+  "r.diff": {
+   "value": 1.7,
+   "unit": "points",
+   "label": "learned minus v1, accuracy points (TEST)",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.ci_lo": {
+   "value": -3.4,
+   "unit": "points",
+   "label": "95% CI lower bound, learned vs v1",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.ci_hi": {
+   "value": 8.5,
+   "unit": "points",
+   "label": "95% CI upper bound, learned vs v1",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.promoted": {
+   "value": false,
+   "unit": "",
+   "label": "learned router promoted to default",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.gap.v1": {
+   "value": 25.0,
+   "unit": "%",
+   "label": "share of the gap to the oracle closed, v1 rules",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.gap.learned": {
+   "value": 50.0,
+   "unit": "%",
+   "label": "share of the gap to the oracle closed, learned router",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.lambda": {
+   "value": 251.2,
+   "unit": "per USD",
+   "label": "lambda chosen on dev",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.k": {
+   "value": 20,
+   "unit": "neighbours",
+   "label": "k nearest neighbours (chosen by cross-validation)",
+   "source": "results/router-2/metrics.json",
+   "kind": "real"
+  },
+  "r.sweep_lambdas": {
+   "value": [
+    0.0,
+    1.0,
+    1.2589254117941673,
+    1.5848931924611136,
+    1.9952623149688797,
+    2.51188643150958,
+    3.1622776601683795,
+    3.981071705534973,
+    5.011872336272724,
+    6.309573444801933,
+    7.943282347242816,
+    10.0,
+    12.589254117941675,
+    15.848931924611142,
+    19.952623149688797,
+    25.11886431509581,
+    31.622776601683793,
+    39.810717055349734,
+    50.11872336272725,
+    63.09573444801933,
+    79.43282347242817,
+    100.0,
+    125.89254117941675,
+    158.48931924611142,
+    199.52623149688807,
+    251.18864315095823,
+    316.22776601683796,
+    398.1071705534973,
+    501.18723362727246,
+    630.9573444801937,
+    794.3282347242822,
+    1000.0,
+    1258.9254117941675,
+    1584.893192461114,
+    1995.262314968881,
+    2511.886431509582,
+    3162.2776601683795,
+    3981.0717055349733,
+    5011.872336272725,
+    6309.573444801937,
+    7943.282347242822,
+    10000.0,
+    12589.254117941688,
+    15848.93192461114,
+    19952.62314968879,
+    25118.864315095823,
+    31622.776601683792,
+    39810.71705534977,
+    50118.72336272725,
+    63095.73444801943,
+    79432.82347242821,
+    100000.0
+   ],
+   "unit": "per USD",
+   "label": "the official lambda grid",
+   "source": "results/router-2/frontier.json",
+   "kind": "real"
+  },
+  "c.acc.v1_fixed": {
+   "value": 89.8,
+   "unit": "%",
+   "label": "TEST accuracy, v1 + fixed escalation",
+   "source": "results/cascade-1/metrics.json",
+   "kind": "real"
+  },
+  "c.acc.learned_voc": {
+   "value": 88.1,
+   "unit": "%",
+   "label": "TEST accuracy, learned router + value-of-computation escalation",
+   "source": "results/cascade-1/metrics.json",
+   "kind": "real"
+  },
+  "c.ci_lo": {
+   "value": -8.5,
+   "unit": "points",
+   "label": "95% CI lower bound, learned+VoC vs v1",
+   "source": "results/cascade-1/metrics.json",
+   "kind": "real"
+  },
+  "c.promoted": {
+   "value": false,
+   "unit": "",
+   "label": "learned+VoC promoted to default",
+   "source": "results/cascade-1/metrics.json",
+   "kind": "real"
+  },
+  "mx.questions": {
+   "value": 216,
+   "unit": "questions",
+   "label": "questions answered by all three tiers (the outcome matrix)",
+   "source": "results/matrix-1/summary.json",
+   "kind": "real"
+  },
+  "mx.rows": {
+   "value": 672,
+   "unit": "answers",
+   "label": "graded answers in the outcome matrix",
+   "source": "results/matrix-1/summary.json",
+   "kind": "real"
+  },
+  "mx.acc.small": {
+   "value": 88.0,
+   "unit": "%",
+   "label": "accuracy, small model, all questions",
+   "source": "results/matrix-1/summary.json",
+   "kind": "real"
+  },
+  "mx.acc.medium": {
+   "value": 90.7,
+   "unit": "%",
+   "label": "accuracy, medium model, all questions",
+   "source": "results/matrix-1/summary.json",
+   "kind": "real"
+  },
+  "mx.acc.strong": {
+   "value": 92.6,
+   "unit": "%",
+   "label": "accuracy, strong model, all questions",
+   "source": "results/matrix-1/summary.json",
+   "kind": "real"
+  },
+  "mx.acc.oracle": {
+   "value": 95.4,
+   "unit": "%",
+   "label": "oracle accuracy (best tier per question)",
+   "source": "results/matrix-1/summary.json",
+   "kind": "real"
+  },
+  "mx.small_only_wrong": {
+   "value": 6.5,
+   "unit": "%",
+   "label": "questions where small was wrong but strong was right",
+   "source": "results/matrix-1/summary.json",
+   "kind": "real"
+  },
+  "mx.small_right_strong_wrong": {
+   "value": 1.9,
+   "unit": "%",
+   "label": "questions where small was right but strong was wrong",
+   "source": "results/matrix-1/summary.json",
+   "kind": "real"
+  },
+  "oh.p50": {
+   "value": 1.73,
+   "unit": "ms",
+   "label": "router decision time, p50 (no model call)",
+   "source": "results/overhead.json",
+   "kind": "real",
+   "note": "timed in mock mode with the network blocked; the timed code makes no model call"
+  },
+  "oh.p95": {
+   "value": 3.65,
+   "unit": "ms",
+   "label": "router decision time, p95 (no model call)",
+   "source": "results/overhead.json",
+   "kind": "real",
+   "note": "timed in mock mode with the network blocked; the timed code makes no model call"
+  },
+  "oh.dps": {
+   "value": 519,
+   "unit": "decisions/s",
+   "label": "routing decisions per second on one core",
+   "source": "results/overhead.json",
+   "kind": "real",
+   "note": "timed in mock mode with the network blocked; the timed code makes no model call"
+  },
+  "load.max_clients": {
+   "value": 50,
+   "unit": "clients",
+   "label": "most clients at once in the load test",
+   "source": "results/load-1/summary.json",
+   "kind": "mock",
+   "note": "mock model calls that sleep 300 +/- 100 ms; measures the router and server, not the models"
+  },
+  "load.requests": {
+   "value": 1132,
+   "unit": "requests",
+   "label": "requests in the load test",
+   "source": "results/load-1/summary.json",
+   "kind": "mock",
+   "note": "mock model calls that sleep 300 +/- 100 ms; measures the router and server, not the models"
+  },
+  "load.errors": {
+   "value": 0,
+   "unit": "errors",
+   "label": "errors in the load test",
+   "source": "results/load-1/summary.json",
+   "kind": "mock",
+   "note": "mock model calls that sleep 300 +/- 100 ms; measures the router and server, not the models"
+  },
+  "load.max_rps": {
+   "value": 10.567,
+   "unit": "req/s",
+   "label": "highest throughput, one process",
+   "source": "results/load-1/summary.json",
+   "kind": "mock",
+   "note": "mock model calls that sleep 300 +/- 100 ms; measures the router and server, not the models"
+  },
+  "load.overhead_p50_1": {
+   "value": 77.9,
+   "unit": "ms",
+   "label": "router overhead per request at 1 client, p50",
+   "source": "results/load-1/summary.json",
+   "kind": "mock",
+   "note": "mock model calls that sleep 300 +/- 100 ms; measures the router and server, not the models"
+  },
+  "load.knn_100k_p50": {
+   "value": 1.6,
+   "unit": "ms",
+   "label": "learned-router kNN lookup over 100,000 records, p50",
+   "source": "results/load-1/summary.json",
+   "kind": "mock",
+   "note": "synthetic records; measures lookup speed only"
+  },
+  "cfg.timeout": {
+   "value": 30,
+   "unit": "s",
+   "label": "timeout per model call",
+   "source": "config/settings.yaml",
+   "kind": "real"
+  },
+  "cfg.retries": {
+   "value": 2,
+   "unit": "retries",
+   "label": "retries on 429 / 5xx (backoff, Retry-After)",
+   "source": "config/settings.yaml",
+   "kind": "real"
+  },
+  "cfg.budgets": {
+   "value": 3,
+   "unit": "presets",
+   "label": "budget presets",
+   "source": "config/settings.yaml",
+   "kind": "real"
+  },
+  "cfg.max_escalations": {
+   "value": 1,
+   "unit": "escalation",
+   "label": "escalations allowed per request",
+   "source": "config/settings.yaml",
+   "kind": "real"
+  },
+  "cfg.max_calls": {
+   "value": 6,
+   "unit": "calls",
+   "label": "model calls allowed (normal budget)",
+   "source": "config/settings.yaml",
+   "kind": "real"
+  },
+  "code.node_types": {
+   "value": 8,
+   "unit": "node types",
+   "label": "node types in the strict registry",
+   "source": "neuroroute/core/schemas.py",
+   "kind": "real"
+  },
+  "demo.per_minute": {
+   "value": 6,
+   "unit": "per min",
+   "label": "public demo: requests per minute, everyone",
+   "source": "neuroroute/core/config.py",
+   "kind": "real"
+  },
+  "demo.per_day": {
+   "value": 300,
+   "unit": "per day",
+   "label": "public demo: requests per day, everyone",
+   "source": "neuroroute/core/config.py",
+   "kind": "real"
+  },
+  "demo.client_per_day": {
+   "value": 40,
+   "unit": "per day",
+   "label": "public API: requests per visitor per day",
+   "source": "neuroroute/core/config.py",
+   "kind": "real"
+  },
+  "demo.max_chars": {
+   "value": 2000,
+   "unit": "characters",
+   "label": "public demo: longest question",
+   "source": "neuroroute/core/config.py",
+   "kind": "real"
+  },
+  "code.tests": {
+   "value": 1288,
+   "unit": "tests",
+   "label": "automated tests (pytest, mock mode, no network)",
+   "source": "pytest --collect-only",
+   "kind": "real"
+  }
+ },
+ "series": {
+  "cards": {
+   "label": "20 real final-1 questions (the first of each category by case id), NeuroRoute's real route and the estimated cost at reference prices of NeuroRoute vs always-strong",
+   "source": "results/final-1/raw/results.jsonl",
+   "kind": "estimated",
+   "data": [
+    {
+     "id": "HS01",
+     "category": "simple",
+     "text": "What is the plural of the word 'mouse'?",
+     "image": false,
+     "route": "llm_small",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 2.874e-05,
+     "cost_strong": 0.00014838,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "HS02",
+     "category": "simple",
+     "text": "Reply with only the number that comes after 99.",
+     "image": false,
+     "route": "retrieve,llm_small,llm_medium",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 0.00012939,
+     "cost_strong": 0.00061011,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "HS03",
+     "category": "simple",
+     "text": "Put these words in alphabetical order: pear, apple, mango.",
+     "image": false,
+     "route": "llm_small",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 2.889e-05,
+     "cost_strong": 0.00010038,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "F01",
+     "category": "factual",
+     "text": "What is the capital of Australia?",
+     "image": false,
+     "route": "llm_small",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 3.111e-05,
+     "cost_strong": 7.142e-05,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "F02",
+     "category": "factual",
+     "text": "What is the chemical symbol for gold?",
+     "image": false,
+     "route": "llm_small",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 2.444e-05,
+     "cost_strong": 6.678e-05,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "F03",
+     "category": "factual",
+     "text": "Who wrote the novel Pride and Prejudice?",
+     "image": false,
+     "route": "llm_small",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 2.857e-05,
+     "cost_strong": 6.995e-05,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "F04",
+     "category": "factual",
+     "text": "At sea level, what is the boiling point of water in degre…",
+     "image": false,
+     "route": "llm_small",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 3.031e-05,
+     "cost_strong": 7.761e-05,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "HR01",
+     "category": "retrieval",
+     "text": "How large is the personal learning budget each Kestrel em…",
+     "image": false,
+     "route": "retrieve,llm_small,llm_medium",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 0.00011302,
+     "cost_strong": 0.00027381,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "HR02",
+     "category": "retrieval",
+     "text": "What is the minimum password length required by Kestrel's…",
+     "image": false,
+     "route": "retrieve,llm_small,llm_medium",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 0.00011804,
+     "cost_strong": 0.00025724,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "HR03",
+     "category": "retrieval",
+     "text": "How many robots can a single Kestrel FleetHub server supp…",
+     "image": false,
+     "route": "retrieve,llm_small,llm_medium",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 0.00011649,
+     "cost_strong": 0.00026274,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "HR04",
+     "category": "retrieval",
+     "text": "After how many days do bearer tokens for Kestrel's Fleet…",
+     "image": false,
+     "route": "retrieve,llm_small,llm_medium",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 0.0001303,
+     "cost_strong": 0.00034566,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "HM01",
+     "category": "math",
+     "text": "(1250*1.08)-300",
+     "image": false,
+     "route": "calculator,llm_medium",
+     "first_tier": "calculator",
+     "escalated": false,
+     "cost": 0.0,
+     "cost_strong": 0.00021195,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "HM02",
+     "category": "math",
+     "text": "What is 4500 / 12 + 7.5?",
+     "image": false,
+     "route": "calculator,llm_medium",
+     "first_tier": "calculator",
+     "escalated": false,
+     "cost": 0.0,
+     "cost_strong": 0.00014047,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "HM03",
+     "category": "math",
+     "text": "A train travels at 84 km per hour for 2.5 hours and then…",
+     "image": false,
+     "route": "retrieve,llm_small,calculator,llm_small,llm_medium",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 0.00017801,
+     "cost_strong": 0.00044792,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "HV01",
+     "category": "vision",
+     "text": "Which quarter has the lowest value in this bar chart, and…",
+     "image": true,
+     "route": "vision",
+     "first_tier": "vision",
+     "escalated": false,
+     "cost": 0.0018632,
+     "cost_strong": 0.0018712,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "HV02",
+     "category": "vision",
+     "text": "How many green squares are in this image?",
+     "image": true,
+     "route": "vision",
+     "first_tier": "vision",
+     "escalated": false,
+     "cost": 0.0035288,
+     "cost_strong": 0.0035288,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "V01",
+     "category": "vision",
+     "text": "Which quarter has the highest value in this bar chart, an…",
+     "image": true,
+     "route": "vision",
+     "first_tier": "vision",
+     "escalated": false,
+     "cost": 0.0018752,
+     "cost_strong": 0.0018712,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "C01",
+     "category": "complex",
+     "text": "A contractor's laptop with customer data was stolen. What…",
+     "image": false,
+     "route": "retrieve,llm_strong,verify",
+     "first_tier": "llm_strong",
+     "escalated": false,
+     "cost": 0.00200676,
+     "cost_strong": 0.00125394,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "C02",
+     "category": "complex",
+     "text": "A customer's KR-7 arm failed 30 months after delivery and…",
+     "image": false,
+     "route": "retrieve,llm_small,llm_medium",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 0.00015004,
+     "cost_strong": 0.00048434,
+     "correct": true,
+     "correct_strong": true
+    },
+    {
+     "id": "C03",
+     "category": "complex",
+     "text": "Compare the KR-7 with the older KR-5 on payload, reach an…",
+     "image": false,
+     "route": "retrieve,llm_small,llm_medium",
+     "first_tier": "llm_small",
+     "escalated": false,
+     "cost": 0.00018232,
+     "cost_strong": 0.0004528,
+     "correct": true,
+     "correct_strong": true
+    }
+   ],
+   "note": "accuracy flags are real graded outcomes; costs are estimated at reference prices"
+  },
+  "pathways": {
+   "label": "three plans NeuroRoute really made in final-1",
+   "source": "data/matrix/final1_plans.jsonl",
+   "kind": "real",
+   "data": [
+    {
+     "kind": "greeting",
+     "case_id": "HS01",
+     "text": "What is the plural of the word 'mouse'?",
+     "nodes": [
+      {
+       "id": "n1",
+       "type": "llm_small",
+       "depends_on": [],
+       "condition": "always"
+      }
+     ],
+     "answer_node": "n1"
+    },
+    {
+     "kind": "arithmetic",
+     "case_id": "M01",
+     "text": "What is 5000 * (1 + 0.04/12) ** 36? Round to cents.",
+     "nodes": [
+      {
+       "id": "n1",
+       "type": "llm_small",
+       "depends_on": [],
+       "condition": "always"
+      },
+      {
+       "id": "n2",
+       "type": "calculator",
+       "depends_on": [
+        "n1"
+       ],
+       "condition": "always"
+      },
+      {
+       "id": "n3",
+       "type": "llm_small",
+       "depends_on": [
+        "n2"
+       ],
+       "condition": "if_tool_succeeded"
+      },
+      {
+       "id": "n4",
+       "type": "llm_medium",
+       "depends_on": [
+        "n2"
+       ],
+       "condition": "if_tool_failed"
+      }
+     ],
+     "answer_node": "n3"
+    },
+    {
+     "kind": "high-risk",
+     "case_id": "C01",
+     "text": "A contractor's laptop with customer data was stolen. What must we do under Kestrel's IT…",
+     "nodes": [
+      {
+       "id": "n1",
+       "type": "retrieve",
+       "depends_on": [],
+       "condition": "always"
+      },
+      {
+       "id": "n2",
+       "type": "llm_strong",
+       "depends_on": [
+        "n1"
+       ],
+       "condition": "always"
+      },
+      {
+       "id": "n3",
+       "type": "verify",
+       "depends_on": [
+        "n2"
+       ],
+       "condition": "always"
+      }
+     ],
+     "answer_node": "n2"
+    }
+   ]
+  },
+  "learning_curve": {
+   "label": "learned router: mean TEST accuracy vs size of the training set (seeds averaged)",
+   "source": "results/router-2/metrics.json",
+   "kind": "real",
+   "data": [
+    {
+     "fraction": 0.25,
+     "n_train": 29,
+     "accuracy": 88.14,
+     "cost": 0.00019569349152542375,
+     "seeds": 5
+    },
+    {
+     "fraction": 0.5,
+     "n_train": 58,
+     "accuracy": 90.17,
+     "cost": 0.00020381579661016947,
+     "seeds": 5
+    },
+    {
+     "fraction": 0.75,
+     "n_train": 87,
+     "accuracy": 89.15,
+     "cost": 0.0002087649152542373,
+     "seeds": 5
+    },
+    {
+     "fraction": 1.0,
+     "n_train": 116,
+     "accuracy": 89.83,
+     "cost": 0.00022401644067796613,
+     "seeds": 5
+    }
+   ],
+   "note": "cost is estimated at reference prices"
+  },
+  "frontier": {
+   "label": "TEST accuracy vs cost per question: fixed pipelines, v1 rules, the oracle and the learned router's lambda sweep",
+   "source": "results/router-2/frontier.json",
+   "kind": "real",
+   "data": {
+    "points": [
+     {
+      "name": "always-small",
+      "accuracy": 86.44,
+      "cost": 0.00010576779661016952
+     },
+     {
+      "name": "always-medium",
+      "accuracy": 91.53,
+      "cost": 0.0002088450847457627
+     },
+     {
+      "name": "always-strong",
+      "accuracy": 91.53,
+      "cost": 0.0003551291525423729
+     },
+     {
+      "name": "v1 rules",
+      "accuracy": 88.14,
+      "cost": 0.0001399
+     },
+     {
+      "name": "oracle",
+      "accuracy": 93.22,
+      "cost": 0.00011060644067796611
+     },
+     {
+      "name": "kNN+prior (learned)",
+      "accuracy": 89.83,
+      "cost": 0.00022401644067796613
+     }
+    ],
+    "sweep": [
+     {
+      "lambda": 0.0,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 1.0,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 1.2589254117941673,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 1.5848931924611136,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 1.9952623149688797,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 2.51188643150958,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 3.1622776601683795,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 3.981071705534973,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 5.011872336272724,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 6.309573444801933,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 7.943282347242816,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 10.0,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 12.589254117941675,
+      "accuracy": 91.53,
+      "cost": 0.00025194169491525424
+     },
+     {
+      "lambda": 15.848931924611142,
+      "accuracy": 91.53,
+      "cost": 0.00024882491525423734
+     },
+     {
+      "lambda": 19.952623149688797,
+      "accuracy": 91.53,
+      "cost": 0.00024882491525423734
+     },
+     {
+      "lambda": 25.11886431509581,
+      "accuracy": 91.53,
+      "cost": 0.00024882491525423734
+     },
+     {
+      "lambda": 31.622776601683793,
+      "accuracy": 91.53,
+      "cost": 0.0002483120338983051
+     },
+     {
+      "lambda": 39.810717055349734,
+      "accuracy": 91.53,
+      "cost": 0.0002483
+     },
+     {
+      "lambda": 50.11872336272725,
+      "accuracy": 91.53,
+      "cost": 0.00024241542372881357
+     },
+     {
+      "lambda": 63.09573444801933,
+      "accuracy": 91.53,
+      "cost": 0.00023886932203389833
+     },
+     {
+      "lambda": 79.43282347242817,
+      "accuracy": 91.53,
+      "cost": 0.00023729322033898305
+     },
+     {
+      "lambda": 100.0,
+      "accuracy": 91.53,
+      "cost": 0.00023729322033898305
+     },
+     {
+      "lambda": 125.89254117941675,
+      "accuracy": 91.53,
+      "cost": 0.00023729322033898305
+     },
+     {
+      "lambda": 158.48931924611142,
+      "accuracy": 91.53,
+      "cost": 0.00023729322033898305
+     },
+     {
+      "lambda": 199.52623149688807,
+      "accuracy": 91.53,
+      "cost": 0.00023729322033898305
+     },
+     {
+      "lambda": 251.18864315095823,
+      "accuracy": 89.83,
+      "cost": 0.00022401644067796613
+     },
+     {
+      "lambda": 316.22776601683796,
+      "accuracy": 89.83,
+      "cost": 0.00021298101694915253
+     },
+     {
+      "lambda": 398.1071705534973,
+      "accuracy": 89.83,
+      "cost": 0.00021063338983050848
+     },
+     {
+      "lambda": 501.18723362727246,
+      "accuracy": 89.83,
+      "cost": 0.00020863677966101693
+     },
+     {
+      "lambda": 630.9573444801937,
+      "accuracy": 88.14,
+      "cost": 0.00019604847457627115
+     },
+     {
+      "lambda": 794.3282347242822,
+      "accuracy": 88.14,
+      "cost": 0.00018453322033898302
+     },
+     {
+      "lambda": 1000.0,
+      "accuracy": 88.14,
+      "cost": 0.00017576542372881352
+     },
+     {
+      "lambda": 1258.9254117941675,
+      "accuracy": 88.14,
+      "cost": 0.00016157372881355934
+     },
+     {
+      "lambda": 1584.893192461114,
+      "accuracy": 88.14,
+      "cost": 0.00015125932203389832
+     },
+     {
+      "lambda": 1995.262314968881,
+      "accuracy": 88.14,
+      "cost": 0.0001421805084745763
+     },
+     {
+      "lambda": 2511.886431509582,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 3162.2776601683795,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 3981.0717055349733,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 5011.872336272725,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 6309.573444801937,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 7943.282347242822,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 10000.0,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 12589.254117941688,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 15848.93192461114,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 19952.62314968879,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 25118.864315095823,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 31622.776601683792,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 39810.71705534977,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 50118.72336272725,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 63095.73444801943,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 79432.82347242821,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     },
+     {
+      "lambda": 100000.0,
+      "accuracy": 86.44,
+      "cost": 0.00013941677966101696
+     }
+    ],
+    "lambda_chosen": 251.18864315095823
+   },
+   "note": "estimated cost at reference prices (config/pricing.yaml); real spend $0 (Groq free tier)"
+  },
+  "lambda_example": {
+   "label": "the learned router's p_t (model estimate, not calibrated) and c_t (estimated cost at reference prices) for one question; first question of a fixed list whose choice changes across the official lambda grid",
+   "source": "POST /plan/live (learned panel; a69ddbf9c2a1)",
+   "kind": "estimated",
+   "data": {
+    "question": "Explain why the sky looks blue during the day but red at sunset.",
+    "category": "simple",
+    "p": {
+     "small": 0.8848,
+     "medium": 0.9396,
+     "strong": 0.9257
+    },
+    "c": {
+     "small": 7.201e-05,
+     "medium": 0.00013014,
+     "strong": 0.00032184
+    },
+    "lambda_default": 251.18864315095823,
+    "model_id": "a69ddbf9c2a1",
+    "grid": [
+     0.0,
+     1.0,
+     1.2589254117941673,
+     1.5848931924611136,
+     1.9952623149688797,
+     2.51188643150958,
+     3.1622776601683795,
+     3.981071705534973,
+     5.011872336272724,
+     6.309573444801933,
+     7.943282347242816,
+     10.0,
+     12.589254117941675,
+     15.848931924611142,
+     19.952623149688797,
+     25.11886431509581,
+     31.622776601683793,
+     39.810717055349734,
+     50.11872336272725,
+     63.09573444801933,
+     79.43282347242817,
+     100.0,
+     125.89254117941675,
+     158.48931924611142,
+     199.52623149688807,
+     251.18864315095823,
+     316.22776601683796,
+     398.1071705534973,
+     501.18723362727246,
+     630.9573444801937,
+     794.3282347242822,
+     1000.0,
+     1258.9254117941675,
+     1584.893192461114,
+     1995.262314968881,
+     2511.886431509582,
+     3162.2776601683795,
+     3981.0717055349733,
+     5011.872336272725,
+     6309.573444801937,
+     7943.282347242822,
+     10000.0,
+     12589.254117941688,
+     15848.93192461114,
+     19952.62314968879,
+     25118.864315095823,
+     31622.776601683792,
+     39810.71705534977,
+     50118.72336272725,
+     63095.73444801943,
+     79432.82347242821,
+     100000.0
+    ]
+   },
+   "note": "no model call: /plan/live is $0"
+  }
+ },
+ "missing": {}
+}

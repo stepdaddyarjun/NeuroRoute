@@ -1,4 +1,4 @@
-// Boot: the dashboard's top bar (brand, ROUTE / BENCHMARK / TRACES / OPS, API chip, Day/Night), the pages,
+// Boot: the dashboard's top bar (brand, STORY / ROUTE / BENCHMARK / TRACES / OPS, API chip, Day/Night), the pages,
 // server health (with the dashboard's "waking up" screen) and the mock bar. Final Prompt 4 redesign.
 
 import { $, h, clear, show, insertHTML, routingLine } from "./dom.js";
@@ -9,9 +9,10 @@ import * as bench from "./bench.js";
 import * as traces from "./traces.js";
 import * as ops from "./ops.js";
 import * as traffic from "./traffic.js";
+import * as story from "../story/story.js";
 
-const PAGES = { route, benchmark: bench, traces, ops, traffic };
-const TITLES = { route: "Route", benchmark: "Benchmark", traces: "Traces", ops: "Ops", traffic: "Your traffic" };
+const PAGES = { story, route, benchmark: bench, traces, ops, traffic };
+const TITLES = { story: "Story", route: "Route", benchmark: "Benchmark", traces: "Traces", ops: "Ops", traffic: "Your traffic" };
 const WAKE_RETRY_MS = 3000;
 const WAKE_MAX_MS = 120000;
 
@@ -75,7 +76,7 @@ function initTheme() {
   });
 }
 
-// ---------------------------------------------------------------- pages (#route, #benchmark, #traces/<id>, #ops)
+// ---------------------------------------------------------------- pages (#story/<chapter>, #route, #benchmark, #traces/<id>, #ops)
 
 function go(focus) {
   const raw = decodeURIComponent(window.location.hash.replace(/^#/, ""));

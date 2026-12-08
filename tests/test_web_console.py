@@ -122,7 +122,9 @@ def test_pages_obey_the_self_only_csp_and_never_build_html_from_strings():
         assert "eval(" not in text and "new Function" not in text, name
         assert 'setAttribute("style"' not in text, name
     external = re.findall(r'href="(https?://[^"]+)"', html)
-    assert external and all(u.startswith("https://github.com/stepdaddyarjun/NeuroRoute") for u in external)
+    # Prompt 4b: the STORY page's research timeline also links the papers' arXiv abstract pages (plain links)
+    assert external and all(u.startswith("https://github.com/stepdaddyarjun/NeuroRoute")
+                            or re.fullmatch(r"https://arxiv\.org/abs/\d{4}\.\d{5}", u) for u in external)
 
 
 def test_local_storage_is_used_only_by_store_js_and_only_for_runs_and_theme():

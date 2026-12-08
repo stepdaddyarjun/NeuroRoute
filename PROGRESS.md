@@ -27,6 +27,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] Final Prompt 4 redesign (branch `final`, your request): the web console rebuilt in the dashboard's design (same hero, top bar, chapters 01-07, PATHWAY, Benchmark, Traces) and made live; Race/Proof/Ops/access code moved into it; routing unchanged (0 of 64); real smoke test 5 requests / 7 calls / $0; 1183 tests
 - [x] Final Prompt 5 (branch `final`): outcome matrix batch 2 (all 160 new questions now complete, 265 real calls, $0 billed); router-2 retrained + evaluated; promotion rule failed again, v1 stays default; PROOF page shows router-2 (router-1 kept); routing unchanged (0 of 64); 1198 tests
 - [x] Final Prompt 7 (branch `final`): impact pack: traffic replay + bill projection (/replay/estimate, YOUR TRAFFIC page, 2 synthetic samples), OpenAI-compatible /v1/chat/completions, mock load test (results/load-1); routing unchanged (0 of 64); real SDK check: 3 requests / 5 Groq free-tier calls, $0 billed; 1259 tests
+- [x] Prompt 4b (branch `final`): STORY page: a 10-chapter long read as the first tab (#story, #story/<chapter>), every number from facts.json built from the real result files, $0 live X-ray, 9 verified arXiv links; routing unchanged (0 of 64); 0 real calls; 1288 tests
 
 ## Log
 
@@ -2148,5 +2149,87 @@ curl.exe -X POST "http://127.0.0.1:8000/replay/estimate?monthly_volume=100000" -
   Fixed from looking: "EXAMPLE" printed twice; dark text on the yellow/teal tier pills; wrapping rules for narrow
   screens.
 - 1262 tests pass (+3 example tests, +1 page check); routing_diff 0 of 64; 0 real calls.
+
+**Next:** Prompt 8.
+
+### Prompt 4b: the STORY page (2026-12-08, branch `final`)
+
+**Goal:** a judge who knows nothing clicks STORY and, in about 6 minutes of scrolling, learns the problem, what we
+built, how it works, why it is new, how deep the engineering is and the honest limits. **Routing did not change:**
+`routing_diff --policy v1 --expect-zero` -> **0 of 64 plans changed**. **Real API calls: 0, spend $0.** (I opened the
+9 arXiv pages with a web fetch to check each link shows the right paper: all 9 match. That is not a model call.)
+
+**What works (1288 tests pass, mock, no network; +26 in `tests/test_story.py`):**
+1. **STORY is the first top-bar item**; `#story` and `#story/<chapter>` (hero, problem, hard, built, think, decides,
+   proof, ideas, engineering, impact) open the page at that chapter. ROUTE is still the landing page and has a small
+   "New here? Read the story →" link. A sticky chapter rail on the left shows progress (hidden on a phone).
+2. **No number is typed into the page.** `scripts/build_story_facts.py` reads the real files and writes
+   `neuroroute/web/story/facts.json` (86 facts + 5 data series, each with value, unit, label, source file and
+   real / estimated / mock). Every `.stat` is empty in the HTML and filled from it; hovering the small dot after a
+   number shows the file. A missing file hides that sentence / tile / exhibit (tested with an empty folder and with
+   only final-1 present). The load-test numbers are marked MOCK (simulated models); router decision times are "real"
+   with a note (timed code makes no model call); costs say "estimated at reference prices".
+3. **The 10 chapters**, each with a headline, short paragraphs and an exhibit: (1) three REAL final-1 plans with a
+   dot travelling through them (greeting -> small; arithmetic -> small + calculator; high-risk -> strong + verify);
+   (2) 20 real final-1 questions falling into one strong model vs sorted by their real route, cost meters on one
+   scale; (3) the TEST frontier drawn stroke by stroke (fixed pipelines, rules, oracle ceiling, learned sweep);
+   (4) the six stages as clickable tabs with the file of each; (5) the live X-ray: 3 samples auto-typed, `/plan/live`
+   only, trigger words underlined, P(correct) bars, "Try your own" fills ROUTE; (6) how it decides + a lambda
+   slider with the learned router's real p_t / c_t for one question; (7) proof tiles + learning curve + the caveats
+   in the same text size; (8) research timeline (9 papers, our own one-line summaries, "we took / we changed") +
+   "What is new"; (9) engineering tiles, budgets/retries/fallbacks/schemas/redaction/demo limits, the architecture
+   drawing itself, the scale paragraph and the OpenAI-compatible endpoint; (10) cost per 1,000 requests, honest
+   limits, Try it / See the proof / Read the code.
+4. **Glossary:** token, model, router, RAG, verifier, escalation, λ, oracle, frontier, confidence interval: hover or
+   focus shows a one-line definition (plain CSS, works without JavaScript).
+5. **Motion with meaning only**, 300-700 ms ease-out, staggered, started when the figure scrolls into view.
+   `prefers-reduced-motion`: everything in its final state (the hero shows the three plans side by side). JavaScript
+   off: all the text is readable, numbers show "–" and a note says why.
+6. Page JS 42 KB (limit 80 KB), no images, no external fonts or URLs except the arXiv and GitHub links.
+
+**Checked in a real browser (headless Chrome, mock server, my own screenshots):** 1440 px light and night, 390 px
+phone (no sideways scroll: scrollWidth 390), reduced motion, JavaScript off, deep link `#story/hard` (opens at
+chapter 03), rail click, X-ray auto-typing, "Try your own" (ROUTE opens with the text). No console errors. The page
+called only `/plan/live` (7 times over all runs) besides the usual `/health` and `/ui/status`. Fixed from looking:
+overlapping chart labels, a meter in the wrong colour, cost meters in columns of different width (a cheaper bar looked
+longer: now one shared scale), tooltips causing a sideways scroll, a source dot wrapping alone onto the next line,
+squashed lambda rows on a phone, low-contrast labels in "What is new".
+
+**Two older tests changed, with a reason in the file:** `tests/test_web_console.py` now also allows arXiv abstract
+links (this prompt asks for them); `tests/test_sweep_linux.py` allows `subprocess` in `build_story_facts.py` (it runs
+`python -m pytest --collect-only` as an argument list, no shell), like `load_test.py` and `start_hosted.py`.
+
+**What does not work / honest notes:**
+- The numbers are only as fresh as facts.json: after a new results run, run `scripts\build_story_facts.py` again
+  (a test fails when facts.json no longer matches the files, so it can't silently go stale).
+- The frontier and learning curve are drawn from `results/router-2` (TEST, 59 questions); the 20 cards are the first
+  questions of each category in final-1 by case id, not a random sample (said in the caption).
+- The lambda example is the first of 5 fixed questions whose learned-router choice changes across the official
+  lambda grid; it only moves between small and medium (strong never wins for that question).
+- No circuit breaker exists, so that tile is not on the page; the "live end-to-end check" is not shown (no results
+  file for it).
+- My screenshots are not yours: please check on your screen with the list below.
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# open http://127.0.0.1:8000/#story   (or #story/proof to jump to chapter 07)
+.\.venv\Scripts\python.exe scripts\build_story_facts.py      # rebuild the numbers from results/ (~1 min, counts the tests)
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+```
+
+**Your 12-item checklist (please send screenshots of anything that looks wrong):**
+1. Chapter 01: a dot travels through a plan, which then rebuilds itself 3 times (greeting, arithmetic, high-risk).
+2. Chapter 02: 20 cards drop into the big strong box (left) and into their lanes (right); both cost bars fill on one scale.
+3. Chapter 03: the oracle line, the dots and then the pink learned curve draw in order; no labels overlap.
+4. Chapter 04: the six stage boxes connect; clicking each shows its one-line job and file.
+5. Chapter 05: the three samples type themselves; plan chips, underlined words and P(correct) bars change; "Try your own" opens ROUTE with the text filled in.
+6. Chapter 06: moving the lambda slider switches the pick between SMALL and MEDIUM; "λ chosen on dev" resets it.
+7. Chapter 07 / 09 / 10: numbers count up from 0; hovering a small dot shows the source file; the load-test numbers have MOCK styling.
+8. NIGHT mode (☾ Night): every chapter readable, tier colours as on ROUTE.
+9. Phone width: one column, no sideways scrolling, the rail is hidden.
+10. Reduced motion (Windows: Settings > Accessibility > Visual effects > Animation effects off): no movement, everything visible.
+11. JavaScript off: all text readable, numbers show "–".
+12. Numbers match the BENCHMARK page (e.g. 30.6% saving vs always-strong, 95.3% vs 93.8% accuracy, router-2's +1.7 points).
 
 **Next:** Prompt 8.
