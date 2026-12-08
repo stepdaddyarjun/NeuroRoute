@@ -86,7 +86,9 @@ from neuroroute.api.demo_limits import DemoLimiter, apply_public_caps
 from neuroroute.api.live_plan import PlanLiveRequest, live_plan, load_latency_priors, try_router_model,     always_strong_nodes
 from neuroroute.api import openai_api as oa
 from neuroroute.api.ops import OpsStats
-from neuroroute.api.replay import (DEFAULT_MONTHLY_VOLUME, MAX_REPLAY_BYTES, REPLAY_PER_HOUR, ReplayError,
+from neuroroute.api.replay import (DEFAULT_MONTHLY_VOLUME, EXAMPLE_LABEL, EXAMPLE_NOTE, EXAMPLE_PROMPTS,
+                                   MAX_REPLAY_BYTES,
+                                   REPLAY_PER_HOUR, ReplayError,
                                    ReplayLimiter, parse_traffic, replay)
 from neuroroute.api.proof import ROUTER_RUNS, ProofCache
 from neuroroute.api.webui import register_ui
@@ -810,6 +812,26 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
                                       monthly_volume=monthly_volume, blank=blank, max_chars=max_chars)
         out["mock"] = settings.mock
         return _json(out)
+
+    example_cache: dict[str, Any] = {}
+    example_lock = threading.Lock()
+
+    @app.get("/replay/example")
+    def replay_example() -> JSONResponse:
+        """The built-in demo of the replay: 12 fixed synthetic questions, planned ONCE per server start ($0, no model
+        call), then served from memory. Not an upload, so it never uses a visitor's 3-per-hour replay slots."""
+        with example_lock:
+            if "body" not in example_cache:
+                model = try_router_model(router.planner)
+                if model is None:
+                    return _json(error_payload("configuration", ErrorType.config_error,
+                                               "the traffic replay needs the learned router's model file "
+                                               "(models/router/)"), 503)
+                out = replay(list(EXAMPLE_PROMPTS), settings=settings, prices=router.prices, probe=router.probe,
+                             planner=router.planner, model=model, max_chars=max_chars)
+                out.update(example=True, example_label=EXAMPLE_LABEL, example_note=EXAMPLE_NOTE, mock=settings.mock)
+                example_cache["body"] = out
+        return _json(example_cache["body"])
 
     # ------------------------------------------------------------ Final Prompt 7: OpenAI-compatible endpoint
     def v1_error(payload: dict, status: int, wait: float | None = None) -> JSONResponse:

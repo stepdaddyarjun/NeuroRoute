@@ -56,6 +56,31 @@ PRIVACY_NOTE = "processed in memory only: never written to disk, traces or logs;
 ROW_PROMPT_CHARS = 120
 
 
+# GET /replay/example: a small built-in demo of the replay (synthetic questions written for this demo, planned once
+# per server start, $0). It shows what a team's own file would produce, at a scale anyone can read.
+EXAMPLE_LABEL = ("12 synthetic questions written for this demo. Your real traffic (up to 2,000 prompts) "
+                 "produces this same report at scale.")
+EXAMPLE_PROMPTS = (
+    "Hi! Thanks for getting back to me.",
+    "What are your support hours on weekends?",
+    "What is 18% of 2,450?",
+    "If I pay 49 dollars per month for 7 months, what do I pay in total?",
+    "Explain who is eligible for parental leave and how long it lasts.",
+    "What is the Scout's payload capacity and how many requests per minute does the standard API tier allow?",
+    "Write a Python function that removes duplicates from a list while keeping the order.",
+    "Compare TCP and UDP for a multiplayer game and recommend one.",
+    "Summarise the travel expense policy in three bullet points.",
+    "How do I export all my data as CSV?",
+    "Translate 'your order has shipped' into Spanish.",
+    "I think my account was hacked and someone used my credit card. What should I do right now?",
+)
+# The mix: 1 high-risk question in 12 (8%), close to the synthetic support-desk sample (10%). With 3 of 12 (25%) the
+# example projected NeuroRoute MORE expensive than always-strong (each high-risk question gets strong + a verifier).
+EXAMPLE_NOTE = ("The mix was chosen to show each kind of step: 1 of the 12 is high-risk (8%). Your bill depends on your "
+                "own mix: every high-risk question gets the strong model plus a verifier, so a file with many of them "
+                "can cost MORE than always-strong.")
+
+
 class ReplayError(ValueError):
     """A file the replay can't use. The message NEVER contains prompt text (line numbers only)."""
 

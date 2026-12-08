@@ -634,6 +634,7 @@ Routing did not change (`routing_diff --policy v1 --expect-zero`: 0 of 64). Noth
 | part | file | what it does |
 |---|---|---|
 | traffic replay | `api/replay.py`, `POST /replay/estimate` | body = a CSV (column `prompt`) or JSONL file, max 1 MB / 2,000 prompts; every prompt is planned like `/plan/live` (active policy, no memory, no model call); tier mix, tools, high-risk count + trigger words, cost per 1,000 and per month for NeuroRoute vs always small / medium / strong, predicted accuracy from p_t |
+| built-in example | `GET /replay/example` (`replay.EXAMPLE_PROMPTS`) | 12 synthetic questions planned once per server start, served from memory; shown when the page opens; no upload slot used |
 | YOUR TRAFFIC page | `web/js/traffic.js`, `web/samples/*_synthetic.*` | drag-and-drop, stacked tier bar, strategy table, monthly-volume box (rescales in the browser), CSV/JSON download built in the browser, two samples labelled "synthetic example" |
 | OpenAI endpoint | `api/openai_api.py`, routes in `api/main.py` | `POST /v1/chat/completions` + `GET /v1/models` (`neuroroute-auto`); last user message = the question; runs through `/route`'s own code path |
 | example | `examples/openai_client.py` | the "change base_url" client |

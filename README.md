@@ -93,8 +93,9 @@ More in [Limitations](#limitations).
 planner as the live preview, and you get the tier mix, the tools it would use, the high-risk prompts with the words
 that triggered them, and an **estimated** bill per 1,000 requests and per month vs always-small / -medium / -strong
 (10th-90th percentile band from the real token spread in the outcome matrix), plus a **predicted** accuracy from the
-learned router's p_t. The file is processed in memory only: never written to disk, traces or logs. Two
-**synthetic example** files are on the page. On the synthetic support-desk sample it projects NeuroRoute cheaper than
+learned router's p_t. The file is processed in memory only: never written to disk, traces or logs. The page opens with a
+built-in **example** (12 synthetic questions: each one's route, then the bill scaled to your monthly volume), and
+two more **synthetic example** files are one click away. On the synthetic support-desk sample it projects NeuroRoute cheaper than
 always-strong but MORE expensive than always-small and always-medium (the verifier on high-risk prompts is most of the
 difference). Evidence: [`neuroroute/api/replay.py`](neuroroute/api/replay.py),
 [`tests/test_replay.py`](tests/test_replay.py), [samples](neuroroute/web/samples/).

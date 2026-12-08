@@ -179,3 +179,46 @@ def test_replay_uses_the_same_plan_as_the_live_preview(client):
         expect = max((t.removeprefix("llm_") for t in tiers), key=("small", "medium", "strong").index) if tiers \
             else "tool_only"
         assert row["tier"] == expect, text
+
+
+# ---------------------------------------------------------------- the built-in example (GET /replay/example)
+
+def test_example_is_twelve_synthetic_questions_planned_for_free(tracer, monkeypatch):
+    import neuroroute.adapters.mock as mock
+
+    def boom(*a, **k):
+        raise AssertionError("the example must never call a model")
+    monkeypatch.setattr(mock.MockAdapter, "complete", boom)
+    c = TestClient(create_app(load_settings(env()), trace_logger=tracer))
+    b = c.get("/replay/example").json()
+    assert b["example"] is True and b["model_calls_made"] == 0
+    assert "synthetic" in b["example_label"] and "at scale" in b["example_label"]
+    assert "high-risk" in b["example_note"] and "MORE than always-strong" in b["example_note"]
+    assert b["counts"]["planned"] == len(rp.EXAMPLE_PROMPTS) == 12
+    assert [r["prompt"] for r in b["rows"]] == list(rp.EXAMPLE_PROMPTS)
+    assert b["high_risk"]["count"] == 1                      # the stated mix: 1 of 12
+    assert sum(1 for r in b["rows"] if r["tools"]) >= 6       # it shows retrieval, calculator and verifier
+    assert {"retrieve", "calculator", "verify"} <= {t for r in b["rows"] for t in r["tools"]}
+
+
+def test_example_is_planned_once_and_never_uses_upload_slots(tracer, monkeypatch):
+    s = load_settings(env(NEUROROUTE_PUBLIC_API="true", DEMO_ACCESS_CODE="c0de-123"))
+    c = TestClient(create_app(s, trace_logger=tracer, limiter=DemoLimiter(100, 1000),
+                              client_limiter=ClientLimiter(10, 100)))
+    calls = []
+    real = rp.replay
+    import neuroroute.api.main as main_mod
+    monkeypatch.setattr(main_mod, "replay", lambda *a, **k: calls.append(1) or real(*a, **k))
+    first = c.get("/replay/example").json()
+    for _ in range(5):
+        assert c.get("/replay/example").json() == first     # served from memory
+    assert calls == [1]
+    body = csv_body(["hi"])
+    assert [c.post("/replay/estimate", content=body).status_code for _ in range(3)] == [200, 200, 200]
+
+
+def test_example_matches_the_upload_path(client):
+    ex = client.get("/replay/example").json()
+    up = client.post("/replay/estimate", content="\n".join(json.dumps(p) for p in rp.EXAMPLE_PROMPTS)).json()
+    assert [r["tier"] for r in ex["rows"]] == [r["tier"] for r in up["rows"]]
+    assert ex["strategies"] == up["strategies"]

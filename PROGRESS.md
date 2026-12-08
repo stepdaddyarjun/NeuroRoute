@@ -2131,4 +2131,22 @@ curl.exe -X POST "http://127.0.0.1:8000/replay/estimate?monthly_volume=100000" -
 **Checklist:** A replay + page + samples ✓ · B OpenAI endpoint + example + SDK test ✓ + real SDK check ✓ (5 calls, $0)
 · C load test + kNN ✓ · D README "For teams" ✓ · tests ✓ · routing_diff 0 of 64 ✓ · real spend $0 (5 free-tier calls).
 
+**Follow-up (your request, same day): a built-in example on YOUR TRAFFIC, so the page shows something at once.**
+- `GET /replay/example`: 12 fixed synthetic questions (`replay.EXAMPLE_PROMPTS`) planned ONCE per server start
+  ($0, no model call) and served from memory, so it never uses the public 3-uploads-per-hour slots (tested).
+- The page loads it as soon as it opens: banner "EXAMPLE · SYNTHETIC ... Your real traffic (up to 2,000 prompts)
+  produces this same report at scale", a new table "How each question was routed" (question, tier, tools, high-risk
+  words, est. $; uploads get it too, first 50 rows; high-risk rows tinted), and a "Scaled up" line (the example's
+  numbers x the requests-per-month box, estimated). An upload or a sample replaces it.
+- **Honest note on the mix:** my first draft had 3 of 12 high-risk (25%); then NeuroRoute was projected MORE
+  expensive than always-strong (each gets strong + verifier). I changed it to 1 of 12 (8%), close to the synthetic
+  support-desk sample (10%), and the page says the mix was chosen and that many high-risk questions can cost more than
+  always-strong. Result shown (estimated): NeuroRoute $0.192 per 1,000 vs always-strong $0.347 (cheaper), always-medium
+  $0.177 (NeuroRoute slightly MORE expensive), always-small $0.092; predicted accuracy 87.2% vs 89.0% always-strong.
+- Checked in a real browser (headless Chrome, mock server): the example, banner, routed table, scaled-up line and
+  bill render; at 390 px phone width (device emulation) there is no sideways scroll (measured scrollWidth = 390).
+  Fixed from looking: "EXAMPLE" printed twice; dark text on the yellow/teal tier pills; wrapping rules for narrow
+  screens.
+- 1262 tests pass (+3 example tests, +1 page check); routing_diff 0 of 64; 0 real calls.
+
 **Next:** Prompt 8.

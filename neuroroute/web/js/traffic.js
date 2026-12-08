@@ -4,7 +4,7 @@
 // The file is read in this browser and sent once; the server keeps it in memory only.
 
 import { $, h, clear, fmt, tag, section, failCard, routingLine } from "./dom.js";
-import { postText } from "./api.js";
+import { getJSON, postText } from "./api.js";
 
 const MAX_BYTES = 1000000;
 const SAMPLES = [
@@ -20,6 +20,8 @@ const NAMES = { neuroroute: "NeuroRoute", always_small: "Always small", always_m
 let last = null;          // the last report (kept only in this page's memory)
 let lastName = "";
 let busy = false;
+let exampleLoaded = false;
+const ROWS_SHOWN = 50;
 
 function volume() {
   const v = Math.round(Number($("traffic-volume").value));
@@ -43,6 +45,25 @@ async function send(text, name, format) {
     const q = `/replay/estimate?format=${format}&monthly_volume=${volume()}`;
     last = await postText(q, text, type);
     lastName = name;
+    render();
+  } catch (e) {
+    clear(out).append(failCard(e && e.card));
+  } finally {
+    busy = false;
+  }
+}
+
+// The built-in example (GET /replay/example): 12 fixed synthetic questions, planned once by the server, $0. Shown
+// as soon as the page opens, so there is always something to look at; an upload or a sample replaces it.
+async function loadExample() {
+  if (busy) return;
+  busy = true;
+  const out = clear($("traffic-result"));
+  out.append(routingLine("Loading the built-in example ($0, no model call)"));
+  try {
+    last = await getJSON("/replay/example");
+    lastName = "the built-in example";
+    exampleLoaded = true;
     render();
   } catch (e) {
     clear(out).append(failCard(e && e.card));
@@ -128,6 +149,38 @@ function table(r) {
     h("tbody", {}, ...rows)));
 }
 
+function routedTable(r) {
+  const rows = r.rows.slice(0, ROWS_SHOWN);
+  const heads = ["#", "question", "model tier", "tools", "high-risk words", "est. $"];
+  return h("div", { class: "nr-tablewrap" }, h("table", { class: "nr-table" },
+    h("thead", {}, h("tr", {}, ...heads.map((t, i) => h("th", { scope: "col", class: i === 5 ? "num" : null }, t)))),
+    h("tbody", {}, ...rows.map((row) => h("tr", { class: row.high_risk ? "risk" : null },
+      h("td", { class: "num" }, String(row.index + 1)),
+      h("td", { class: "wrap" }, row.prompt || ""),
+      h("td", {}, row.status !== "planned" ? row.status.replace(/_/g, " ")
+        : h("span", { class: `nr-tierpill ${TIER_TONE[row.tier] || "c-tool"}` }, TIER_NAME[row.tier] || row.tier)),
+      h("td", {}, (row.tools || []).join(", ") || "–"),
+      h("td", {}, (row.triggers || []).join(", ") || "–"),
+      h("td", { class: "num" }, row.estimated_cost_usd === undefined ? "–" : fmt.usd(row.estimated_cost_usd)))))),
+  r.rows.length > ROWS_SHOWN
+    ? h("p", { class: "nr-caption" }, `Showing the first ${ROWS_SHOWN} of ${fmt.int(r.rows.length)}; Download CSV has every row.`)
+    : null);
+}
+
+function scaleLine(r) {
+  const ours = r.strategies[0];
+  const strong = r.strategies.find((s) => s.name === "always_strong");
+  const medium = r.strategies.find((s) => s.name === "always_medium");
+  const v = volume();
+  const m = (s) => fmt.usd(scaled(s, "cost_per_1000_usd"));
+  return h("div", { class: "nr-scale" },
+    h("b", {}, "Scaled up: "),
+    `at ${fmt.int(v)} requests a month with this same mix, NeuroRoute ≈ ${m(ours)} ` +
+    `(${fmt.usd(scaled(ours, "cost_per_1000_p10_usd"))}–${fmt.usd(scaled(ours, "cost_per_1000_p90_usd"))}) vs ` +
+    `always-strong ≈ ${m(strong)} and always-medium ≈ ${m(medium)} a month.`, tag("estimated"),
+    h("span", { class: "nr-caption nr-nomargin" }, " Change “Requests per month” above to rescale."));
+}
+
 function render() {
   const r = last;
   const out = clear($("traffic-result"));
@@ -136,6 +189,12 @@ function render() {
   const ours = r.strategies[0];
   const strong = r.strategies.find((s) => s.name === "always_strong");
   const diffStrong = scaled(strong, "cost_per_1000_usd") - scaled(ours, "cost_per_1000_usd");
+  if (r.example) {
+    out.append(h("div", { class: "nr-examplebar", role: "note" },
+      h("b", {}, "EXAMPLE · SYNTHETIC"), h("span", {}, r.example_label),
+      h("span", { class: "sub" }, r.example_note || ""),
+      h("span", { class: "sub" }, "Upload your own file above, or try a sample, to replace it.")));
+  }
   out.append(
     section(2, "Result", { lead: "What ", emph: lastName || "your file", tail: " would cost" }),
     h("p", { class: "nr-body" }, `${fmt.int(c.planned)} prompts planned under routing policy “${r.policy}”` +
@@ -154,7 +213,10 @@ function render() {
         r.high_risk.trigger_words.length
           ? h("ul", { class: "nr-wordlist" }, ...r.high_risk.trigger_words.map((w) => h("li", {}, `“${w.word}” × ${fmt.int(w.count)}`)))
           : h("p", { class: "nr-hint" }, "No high-risk prompts found."))),
-    section(3, "Bill", { lead: "The projected ", emph: "bill", tail: "" }),
+    section(3, "Routed", { lead: "How each question ", emph: "was routed", tail: "" }),
+    routedTable(r),
+    section(4, "Bill", { lead: "The projected ", emph: "bill", tail: "" }),
+    scaleLine(r),
     table(r),
     h("p", { class: "nr-caption" }, `Cost: ${r.labels.cost}. Band: ${r.labels.band}. NeuroRoute: ${ours.note}` +
       (ours.verifier_cost_per_1000_usd ? `; of its ${fmt.usd(ours.cost_per_1000_usd)} per 1,000, ${fmt.usd(ours.verifier_cost_per_1000_usd)} is the verifier on high-risk prompts` : "") + "."),
@@ -227,4 +289,6 @@ export function init() {
     h("div", { id: "traffic-result", "aria-live": "polite" }));
 }
 
-export function show() {}
+export function show() {
+  if (!exampleLoaded && !last) loadExample();
+}

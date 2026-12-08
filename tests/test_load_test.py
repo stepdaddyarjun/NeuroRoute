@@ -95,6 +95,9 @@ def test_your_traffic_page_is_wired_and_labels_samples_synthetic():
     js = (WEB / "js" / "traffic.js").read_text(encoding="utf-8")
     assert "/replay/estimate" in js and "synthetic example" in js.lower() and "SYNTHETIC EXAMPLES" in js
     assert "Download CSV" in js and "Download JSON" in js and "dragover" in js
+    # the built-in example: shown when the page opens, labelled, with the per-question table and the scaled-up line
+    assert '"/replay/example"' in js and "loadExample()" in js and "EXAMPLE · SYNTHETIC" in js
+    assert "How each question " in js and "Scaled up: " in js
     assert "innerHTML" not in js and "localStorage" not in js
     assert re.search(r'csvCell', js) and "^[=+\\-@" in js         # spreadsheet formula injection guarded
     for name in ("support_desk_synthetic.csv", "tutoring_app_synthetic.jsonl"):
