@@ -195,7 +195,7 @@ def test_example_client_is_five_lines_of_change_base_url():
     text = (ROOT / "examples" / "openai_client.py").read_text(encoding="utf-8")
     assert 'base_url="http://127.0.0.1:8000/v1"' in text and 'model="neuroroute-auto"' in text
     code = [ln for ln in text.split('"""')[2].splitlines() if ln.strip()]
-    assert len(code) <= 7
+    assert len(code) <= 9          # 5 lines of client code + the import and the Windows console fix
 
 
 def test_example_client_runs_against_the_app(tracer, monkeypatch):

@@ -26,7 +26,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] Final Prompt 4 (branch `final`): web console (Live, Race, Proof, Ops, My runs, How it works) served by FastAPI, /proof (read only), access-code gate, one-process start + render.yaml for `neuroroute-final`; routing unchanged (0 of 64); 0 real calls so far; 1159 tests
 - [x] Final Prompt 4 redesign (branch `final`, your request): the web console rebuilt in the dashboard's design (same hero, top bar, chapters 01-07, PATHWAY, Benchmark, Traces) and made live; Race/Proof/Ops/access code moved into it; routing unchanged (0 of 64); real smoke test 5 requests / 7 calls / $0; 1183 tests
 - [x] Final Prompt 5 (branch `final`): outcome matrix batch 2 (all 160 new questions now complete, 265 real calls, $0 billed); router-2 retrained + evaluated; promotion rule failed again, v1 stays default; PROOF page shows router-2 (router-1 kept); routing unchanged (0 of 64); 1198 tests
-- [x] Final Prompt 7 (branch `final`): impact pack: traffic replay + bill projection (/replay/estimate, YOUR TRAFFIC page, 2 synthetic samples), OpenAI-compatible /v1/chat/completions, mock load test (results/load-1); routing unchanged (0 of 64); 0 real calls (SDK real check waits for your yes); 1259 tests
+- [x] Final Prompt 7 (branch `final`): impact pack: traffic replay + bill projection (/replay/estimate, YOUR TRAFFIC page, 2 synthetic samples), OpenAI-compatible /v1/chat/completions, mock load test (results/load-1); routing unchanged (0 of 64); real SDK check: 3 requests / 5 Groq free-tier calls, $0 billed; 1259 tests
 
 ## Log
 
@@ -2039,8 +2039,7 @@ bootstrap + oracle gap ✓ · E cards + policy + PROOF ✓ · tests 1225 pass �
 
 **Goal:** show a team what NeuroRoute would do with THEIR traffic, let them plug it in with one line, and measure
 what the router itself costs under load. **Routing did not change:** `scripts/routing_diff.py --policy v1
---expect-zero` -> **0 of 64 plans changed**. **Real calls: 0, spend $0** (all mock). The real SDK check (below)
-waits for your yes.
+--expect-zero` -> **0 of 64 plans changed**. **Real calls: 5 (the approved SDK check below), $0 billed**; everything else mock.
 
 **What works (1259 tests pass, mock, no network; +33 new: `tests/test_replay.py` 11,
 `tests/test_openai_endpoint.py` 16, `tests/test_load_test.py` 6):**
@@ -2105,7 +2104,19 @@ subprocess (it starts the local mock server with an argument list, never a shell
 - Replay costs exclude escalations; the verifier has no band (it is not in the matrix).
 - The YOUR TRAFFIC page was checked by Node syntax checks, the API and tests, not yet by eye in a browser.
 - `/v1` takes only the last user message (no conversation history), no streaming, no images.
-- **Real check not done yet:** 3 requests through the official openai SDK against the local server need your yes.
+
+**Real check (approved by you, 2026-12-08):** a local server in REAL mode (port 8765, keys from `.env`, Groq free
+tier), 3 requests through the official `openai` SDK (`base_url=.../v1`, model `neuroroute-auto`). **5 real calls,
+$0 billed**, 0 errors; all `X-NeuroRoute-Mock: false`; answers not graded (looked at by eye):
+| question | route header | calls | est. cost (reference prices) | P-Correct | answer |
+|---|---|---|---|---|---|
+| Hello! How are you today? | `llm_small` | 1 | $0.000034 | 0.936 | a normal greeting |
+| Scout's payload + standard API tier requests/min | (from the trace) small then medium | 2 | $0.000517 | – | "150 kg", "600 requests per minute" |
+| What is 18% of 2,450? | `llm_small>calculator>llm_small` | 2 | $0.000085 | 0.901 | "18% of 2,450 is 441." (correct) |
+`stream=true` -> the SDK's BadRequestError (400), as designed. **Bug found and fixed:** printing the 2nd answer
+crashed MY test script on the Windows console (a narrow no-break space, cp1252); the request itself had succeeded
+(read back from its trace, not re-sent). `examples/openai_client.py` would have hit the same crash, so it now sets
+UTF-8 output (`sys.stdout.reconfigure`); its line-count test allows the 2 extra lines.
 
 **How to try it ($0, mock):**
 ```powershell
@@ -2117,7 +2128,7 @@ curl.exe -X POST "http://127.0.0.1:8000/replay/estimate?monthly_volume=100000" -
 .\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
 ```
 
-**Checklist:** A replay + page + samples ✓ · B OpenAI endpoint + example + SDK test ✓ (real check pending your yes)
-· C load test + kNN ✓ · D README "For teams" ✓ · tests ✓ · routing_diff 0 of 64 ✓ · real spend $0.
+**Checklist:** A replay + page + samples ✓ · B OpenAI endpoint + example + SDK test ✓ + real SDK check ✓ (5 calls, $0)
+· C load test + kNN ✓ · D README "For teams" ✓ · tests ✓ · routing_diff 0 of 64 ✓ · real spend $0 (5 free-tier calls).
 
-**Next:** your yes for the 3-call real SDK check (optional), then Prompt 8.
+**Next:** Prompt 8.
