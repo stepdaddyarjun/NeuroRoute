@@ -6,30 +6,35 @@
   "replay_note": "replay v1_fixed = results/cascade-1/frontier.json (v1 tier + v1 fixed escalation from real matrix rows; verifier and calculator signals are not in the replay); live adds the verifier/calculator and the real escalation decision",
   "summary": {
     "live": {
+      "n": 20,
       "accuracy": 0.95,
       "correct": 19,
       "mean_cost_usd": 9.677e-05,
       "median_latency_ms": 895.0
     },
     "replay_v1_fixed": {
+      "n": 20,
       "accuracy": 0.95,
       "correct": 19,
       "mean_cost_usd": 8.825e-05,
       "median_latency_ms": 1926.1
     },
     "replay_v1_no_escalation": {
+      "n": 20,
       "accuracy": 0.95,
       "correct": 19,
       "mean_cost_usd": 8.825e-05,
       "median_latency_ms": null
     },
     "live_strong": {
+      "n": 20,
       "accuracy": 0.95,
       "correct": 19,
       "mean_cost_usd": 0.00019716,
       "median_latency_ms": 810.7
     },
     "replay_strong": {
+      "n": 20,
       "accuracy": 0.9,
       "correct": 18,
       "mean_cost_usd": 0.00029467,

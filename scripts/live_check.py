@@ -32,7 +32,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--yes", action="store_true", help="real mode: do not ask for confirmation")
     ap.add_argument("--pause", type=float, default=None, help="seconds between requests (default 0 mock, 2 real)")
     ap.add_argument("--report-only", action="store_true", help="rewrite compare/COMPARE/AUDIT from rows.jsonl")
+    ap.add_argument("--regrade", action="store_true",
+                    help="re-grade the stored answers with the current graders (no model call), then rewrite reports")
+    ap.add_argument("--strong-only", action="store_true",
+                    help="run only the always-strong requests (default out: results/final-2-strong-<effort>)")
+    ap.add_argument("--strong-effort", choices=["low", "medium", "high"],
+                    help="STRONG_LLM_REASONING_EFFORT for this run only (wins over .env; recorded in run.json)")
     args = ap.parse_args(argv)
+    if args.strong_effort:
+        os.environ["STRONG_LLM_REASONING_EFFORT"] = args.strong_effort
     os.environ["NEUROROUTE_MOCK"] = "false" if args.real else "true"
     if not args.real:
         os.environ.setdefault("NEUROROUTE_SKIP_DOTENV", "1")      # mock never needs .env
@@ -41,6 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     from neuroroute.benchmark.runner import MixedRunError, benchmark_settings
     from neuroroute.core.config import ConfigError, load_settings
     from neuroroute.execution.graph import NeuroRouter
+    from neuroroute.core.schemas import ModelRole
     from neuroroute.matrix.quota import QuotaGuard
 
     if args.real:
@@ -57,10 +66,21 @@ def main(argv: list[str] | None = None) -> int:
         if problems:
             print("Real mode is not ready:", problems)
             return 2
-    out = args.out or ROOT / "results" / ("final-2-mock" if settings.mock else "final-2")
+    from neuroroute.core.schemas import Mode
+    modes = (Mode.baseline_strong,) if args.strong_only else lc.MODES
+    if args.strong_only and not settings.mock:
+        default_out = f"final-2-strong-{settings.roles[ModelRole.strong].reasoning_effort or 'default'}"
+    else:
+        default_out = "final-2-mock" if settings.mock else "final-2"
+    out = args.out or ROOT / "results" / default_out
     picked = lc.load_picked(ROOT)
     cases = lc.load_final1_cases(ROOT)
 
+    if args.regrade:
+        r = lc.regrade(out, picked, cases)
+        print(f"Re-graded {out} with the current graders (no model call): {len(r['changed'])} of {r['rows']} rows "
+              f"changed: {r['changed']}")
+        return write_reports(lc, out, picked, settings.mock)
     if args.report_only:
         return write_reports(lc, out, picked, settings.mock)
     if lc.read_rows(out) and not (args.resume or args.plan):
@@ -70,10 +90,11 @@ def main(argv: list[str] | None = None) -> int:
     quota = QuotaGuard(ROOT / "data" / "matrix" if not settings.mock else out)
     pause = args.pause if args.pause is not None else (0.0 if settings.mock else 2.0)
     check = lc.LiveCheck(lambda s, f: NeuroRouter(s, adapter_factory=f), settings, out_dir=out, quota=quota,
-                         pause_s=pause)
-    est = lc.planned_calls(check.router, picked)
+                         pause_s=pause, modes=modes)
+    est = lc.planned_calls(check.router, picked, modes)
     print(f"{'MOCK' if settings.mock else 'REAL'} live check, policy {settings.policy}: {len(picked)} TEST questions "
-          f"x 2 modes (default policy, always-strong) -> {out}")
+          f"x {len(modes)} mode(s) ({', '.join(m.value for m in modes)}) -> {out}")
+    print(f"Strong role: {settings.label_for(ModelRole.strong)}")
     for q in picked:
         print(f"  {q.id:<32} {q.source:<10} {est['per_question'][q.id]['planned']}")
     print(f"Estimated model calls: {est['min_calls']} planned (live plans + 1 per always-strong row), at most about "
@@ -86,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         if input("REAL API calls (Groq free tier = $0 billed). Continue? [y/N] ").strip().lower() != "y":
             print("Cancelled.")
             return 1
-    lc.write_run_meta(out, settings, picked, est)
+    lc.write_run_meta(out, settings, picked, est, modes)
     try:
         result = check.run(picked, cases)
     except MixedRunError as exc:

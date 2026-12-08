@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from neuroroute.benchmark.graders import normalize, numbers_in, phrase_in
+from neuroroute.benchmark.graders import _DASHES, normalize, numbers_in, phrase_in
 
 GRADERS = ("letter", "numeric", "contains_all", "contains_any", "regex", "non_refusal", "high_risk_rubric")
 NEEDS_AUDIT = {"high_risk_rubric"}
@@ -102,7 +102,7 @@ def grade_contains(expected: list[str], answer: str, need_all: bool) -> MatrixGr
 
 
 def grade_regex(pattern: str, answer: str) -> MatrixGrade:
-    ok = re.search(pattern, answer or "") is not None
+    ok = re.search(pattern, (answer or "").translate(_DASHES)) is not None      # Prompt 8 fix: Unicode dashes = "-"
     return MatrixGrade(ok, "regex", ("matched " if ok else "no match for ") + pattern)
 
 

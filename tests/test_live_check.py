@@ -220,13 +220,17 @@ def test_compare_counts_agreement_and_flags_big_disagreements():
     assert "MOCK RUN" in md and "FLAGGED" in md
 
 
-def test_compare_leaves_out_questions_without_two_ok_live_rows():
+def test_compare_counts_each_mode_only_on_its_own_ok_rows():
+    # changed in the strong-only re-run (stated reason: a one-mode run must compare too): a failed row is left out
+    # of ITS mode's block only, not of the other mode's block
     ids = ["a", "b"]
     cascade, router2, matrix = _replay(ids, [True, True], 0.0001)
     rows = [_row("a", "adaptive", True, 0.0001), _row("a", "baseline_strong", True, 0.0003),
             _row("b", "adaptive", True, 0.0001), dict(_row("b", "baseline_strong", None, None), status="error")]
     c = lc.compare(rows, ids, cascade=cascade, router2=router2, matrix=matrix)
-    assert c["n"] == 1 and c["picked"] == 2
+    assert c["n"] == 2 and c["picked"] == 2
+    assert c["summary"]["live"]["n"] == 2 and c["summary"]["live_strong"]["n"] == 1
+    assert c["summary"]["replay_strong"]["n"] == 1          # the replay is compared on the same questions only
 
 
 def test_audit_markdown_lists_every_answer_with_its_grade():
@@ -261,3 +265,68 @@ def test_script_refuses_an_existing_folder_without_resume(capsys, tmp_path):
                                                 "status": "ok"}) + "\n", encoding="utf-8")
     assert script.main(["--out", str(out)]) == 3
     assert "--resume" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- strong-only re-run (Prompt 8, at effort high)
+
+def test_strong_only_run_makes_only_always_strong_rows(settings, tracer, tmp_path):
+    from neuroroute.core.schemas import Mode
+    check = _check(settings, tracer, tmp_path, modes=(Mode.baseline_strong,))
+    r = check.run(_few(), lc.load_final1_cases(ROOT))
+    rows = lc.read_rows(tmp_path / "out")
+    assert r["stopped"] is None and len(rows) == 2 and {x["mode"] for x in rows} == {"baseline_strong"}
+    assert r["calls_this_session"] == 2
+    est = lc.planned_calls(check.router, _few(), (Mode.baseline_strong,))
+    assert est["min_calls"] == est["max_calls"] == 2
+
+
+def test_compare_with_only_strong_rows_reports_strong_and_leaves_live_empty():
+    ids = ["a", "b"]
+    cascade, router2, matrix = _replay(ids, [True, True], 0.0001)
+    rows = [_row("a", "baseline_strong", True, 0.0003), _row("b", "baseline_strong", False, 0.0003)]
+    c = lc.compare(rows, ids, cascade=cascade, router2=router2, matrix=matrix)
+    assert c["n"] == 2
+    assert c["summary"]["live_strong"]["correct"] == 1 and c["summary"]["live_strong"]["n"] == 2
+    assert c["summary"]["live"]["n"] == 0 and c["summary"]["live"]["accuracy"] is None
+    assert c["disagreement_always_strong"]["cases_graded_differently"] == ["b"]
+    assert c["disagreement_default_policy"]["n_cases"] == 0
+    assert "| b |" in lc.compare_markdown(c, mock=False)
+
+
+def test_script_strong_effort_sets_the_env_for_this_run_only(monkeypatch, capsys, tmp_path):
+    import os
+    import scripts.live_check as script
+    monkeypatch.delenv("STRONG_LLM_REASONING_EFFORT", raising=False)
+    assert script.main(["--plan", "--strong-only", "--strong-effort", "high", "--out", str(tmp_path / "o")]) == 0
+    out = capsys.readouterr().out
+    assert os.environ["STRONG_LLM_REASONING_EFFORT"] == "high"
+    assert "1 mode(s) (baseline_strong)" in out and "20 planned" in out
+    monkeypatch.delenv("STRONG_LLM_REASONING_EFFORT", raising=False)
+
+
+# ---------------------------------------------------------------- Prompt 8 grader fix: Unicode dashes in regex graders
+
+def test_regex_graders_read_unicode_dashes_as_a_hyphen():
+    from neuroroute.benchmark.graders import grade
+    cases = lc.load_final1_cases(ROOT)
+    hc01 = cases["HC01"]                       # expects "not/non-refundable" and "15 %"
+    answer = "Docking charger: 15 % restocking fee. Software licences are non‑refundable once activated."
+    assert grade(hc01, answer).correct is True
+    assert grade(hc01, "Docking charger: 15 % fee. The licence is refundable.").correct is False
+    from neuroroute.matrix.graders import grade_regex
+    assert grade_regex(r"non-refundable", "non‑refundable").correct is True
+
+
+def test_regrade_fixes_grades_without_touching_answers_or_calling_a_model(tmp_path):
+    out = tmp_path / "o"
+    out.mkdir()
+    answer = "Docking charger: 15 % restocking fee. Licences are non‑refundable once activated."
+    row = {"question_id": "f1-HC01", "source": "final1", "mode": "baseline_strong", "mock": False, "status": "ok",
+           "answer": answer, "correct": False, "grade_detail": "no match", "abstained": False}
+    other = dict(row, question_id="f1-S01", answer="Hello!", correct=True)
+    (out / "rows.jsonl").write_text(json.dumps(row) + "\n" + json.dumps(other) + "\n", encoding="utf-8")
+    r = lc.regrade(out, _picked(), lc.load_final1_cases(ROOT))
+    rows = lc.read_rows(out)
+    assert r["changed"] == ["f1-HC01 baseline_strong: False -> True"]
+    assert rows[0]["correct"] is True and rows[0]["regraded_from"] is False and rows[0]["answer"] == answer
+    assert rows[1]["correct"] is True and "regraded_from" not in rows[1]

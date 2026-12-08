@@ -693,4 +693,6 @@ are computed from stored matrix answers; this check runs the same questions thro
 
 Result (2026-12-08, 45 real calls, 0 failed, $0 billed): live default policy 19 of 20 correct, the same 19 as the
 replay, mean estimated cost +9.7% vs the replay. Live always-strong ran at reasoning effort `medium` (the local
-`.env`), the matrix at `high`, so it was 33% cheaper than its replay; see `results/final-2/COMPARE.md`.
+`.env`), the matrix at `high`, so it was 33% cheaper than its replay; see `results/final-2/COMPARE.md`. Re-run at
+`high` (`--strong-only --strong-effort high` -> `results/final-2-strong-high`): 20 of 20, +21% vs the replay (different
+prompts on the 11 non-final-1 questions). `--regrade` re-grades stored answers after a grader fix (no model call).

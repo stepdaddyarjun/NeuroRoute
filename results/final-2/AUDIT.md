@@ -5,7 +5,7 @@ Judge the ANSWER, not the grader. If a grade is wrong, the GRADER is fixed (and 
 
 ## Grader-fix log
 
-(none yet)
+- 2026-12-08 · regex graders (`neuroroute/benchmark/graders.py` grade_regex, `neuroroute/matrix/graders.py` grade_regex): Unicode dashes (non-breaking hyphen U+2011 etc.) are now read as "-", as every other grader already did. Found on f1-HC01 always-strong at effort high: the answer wrote "non‑refundable" and was graded wrong although it is right. Answers unchanged. Re-graded with `scripts/live_check.py --regrade` (no model call): final-2 0 of 40 rows changed; final-2-strong-high 1 of 20 (f1-HC01: wrong -> right). Checked before the fix: no row of results/final-1 or results/matrix-1 changes grade (their files were not touched).
 
 ## arc-MSA_2012_5_23 · adaptive · RIGHT
 

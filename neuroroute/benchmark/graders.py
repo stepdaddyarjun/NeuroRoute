@@ -101,7 +101,9 @@ def grade_contains(case: Case, answer: str, *, need_all: bool) -> Grade:
 
 
 def grade_regex(case: Case, answer: str) -> Grade:
-    m = re.search(case.expected, (answer or "").replace("**", ""))
+    # Prompt 8 grader fix: Unicode dashes (e.g. the non-breaking hyphen in "non‑refundable") count as "-", as in
+    # every other grader (normalize). Answers are never changed, only how they are read.
+    m = re.search(case.expected, (answer or "").replace("**", "").translate(_DASHES))
     return Grade(correct=bool(m), grader="regex",
                  detail=f"matched {m.group(0)!r}" if m else f"no match for /{case.expected}/")
 

@@ -1,4 +1,4 @@
-# Live end-to-end check vs replay (20 of 20 questions with both live rows ok)
+# Live end-to-end check vs replay (20 of 20 questions with a live row)
 
 Cost: estimated cost at reference prices (config/pricing.yaml); billed $0 on the Groq free tier.
 

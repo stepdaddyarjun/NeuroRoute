@@ -149,7 +149,7 @@ def build_row(q: MatrixQuestion, mode: Mode, trace, status: str, detail: str | N
         "planned": ",".join(n.type.value for n in plan.nodes) if plan else None,
         "complexity": trace.complexity.category.value if trace.complexity else None,
         "escalated": trace.escalation_count > 0,
-        "termination": trace.termination_reason.value,
+        "termination": trace.termination_reason.value, "abstained": trace.abstained,
         "latency_ms": trace.total_latency_ms,
         "input_tokens": trace.input_tokens, "output_tokens": trace.output_tokens,
         "estimated_cost_usd": trace.estimated_cost_usd, "billed_cost_usd": trace.billed_cost_usd,
@@ -166,8 +166,10 @@ class LiveCheck:
 
     def __init__(self, router_factory: Callable, settings: Settings, *, out_dir: Path, quota: QuotaGuard,
                  judge: Judge | None = None, base_factory: Callable | None = None, pause_s: float = 0.0,
-                 log: Callable[[str], None] = print, sleep: Callable[[float], None] = time.sleep) -> None:
+                 log: Callable[[str], None] = print, sleep: Callable[[float], None] = time.sleep,
+                 modes: tuple[Mode, ...] = MODES) -> None:
         from neuroroute.adapters.factory import create_adapter
+        self.modes = tuple(modes)
         self.settings = settings
         self.out_dir = Path(out_dir)
         self.quota = quota
@@ -233,8 +235,8 @@ class LiveCheck:
     def run(self, picked: list[MatrixQuestion], cases: dict[str, Case]) -> dict:
         check_rows_mode(self.out_dir, self.settings.mock)
         done = {k for k, r in latest(read_rows(self.out_dir)).items() if r["status"] == "ok"}
-        todo = [(q, m) for q in picked for m in MODES if (q.id, m.value) not in done]
-        self.log(f"{len(picked) * len(MODES) - len(todo)} pairs already done (skipped); {len(todo)} to run.")
+        todo = [(q, m) for q in picked for m in self.modes if (q.id, m.value) not in done]
+        self.log(f"{len(picked) * len(self.modes) - len(todo)} pairs already done (skipped); {len(todo)} to run.")
         if self.judge is None and any(final1_case(q, cases) and final1_case(q, cases).grader.value == "llm_judge"
                                       for q, _ in todo):
             self.judge = self.judge_through_guard()
@@ -268,6 +270,28 @@ class LiveCheck:
                 "quota": self.quota.summary(), "waited_for_minute_limit_s": round(self.quota.waited_s, 1)}
 
 
+def regrade(out_dir: Path, picked: list[MatrixQuestion], cases: dict[str, Case]) -> dict:
+    """Re-grade the stored answers with the CURRENT graders (after a grader fix). No model call. llm_judge rows and
+    rows that are not ok are kept. A changed row gets regraded_from = its old grade. Answers are never changed."""
+    by_id = {q.id: q for q in picked}
+    rows = read_rows(out_dir)
+    changed = []
+    for r in rows:
+        q = by_id.get(r["question_id"])
+        if q is None or r.get("status") != "ok":
+            continue
+        case = final1_case(q, cases)
+        if case is not None and case.grader.value == "llm_judge":
+            continue
+        correct, _, detail = grade_answer(q, case, r.get("answer"), bool(r.get("abstained")), None)
+        if correct != r.get("correct"):
+            r["regraded_from"] = r.get("correct")
+            changed.append(f"{r['question_id']} {r['mode']}: {r.get('correct')} -> {correct}")
+        r["correct"], r["grade_detail"] = correct, detail
+    (Path(out_dir) / ROWS_FILE).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
+                                           encoding="utf-8", newline="\n")
+    return {"rows": len(rows), "changed": changed}
+
 def _count_by(calls: list[dict], key: str) -> dict[str, int]:
     out: dict[str, int] = defaultdict(int)
     for c in calls:
@@ -275,7 +299,7 @@ def _count_by(calls: list[dict], key: str) -> dict[str, int]:
     return dict(sorted(out.items()))
 
 
-def planned_calls(router, picked: list[MatrixQuestion]) -> dict:
+def planned_calls(router, picked: list[MatrixQuestion], modes: tuple[Mode, ...] = MODES) -> dict:
     """Planner dry run (no model call): planned calls of the live system per question + 1 per always-strong row.
     Worst case: every live request escalates once (about 2x) and every conditional fallback fires."""
     per, lo, hi = {}, 0, 0
@@ -284,8 +308,10 @@ def planned_calls(router, picked: list[MatrixQuestion]) -> dict:
         n = plan.estimate.model_calls
         fallbacks = sum(1 for nd in plan.nodes if nd.condition != Condition.always and nd.type.value.startswith("llm_"))
         per[q.id] = {"planned": ",".join(nd.type.value for nd in plan.nodes), "calls": n}
-        lo += n + 1
-        hi += 2 * (n + fallbacks) + 1
+        live = Mode.adaptive in modes
+        strong = 1 if Mode.baseline_strong in modes else 0
+        lo += (n if live else 0) + strong
+        hi += (2 * (n + fallbacks) if live else 0) + strong
     return {"min_calls": lo, "max_calls": hi, "per_question": per}
 
 
@@ -327,7 +353,9 @@ def compare(rows: list[dict], picked_ids: list[str], *, cascade: dict, router2: 
     per = []
     for qid in picked_ids:
         a, s = last.get((qid, "adaptive")), last.get((qid, "baseline_strong"))
-        if not (a and s and a["status"] == "ok" and s["status"] == "ok"):
+        a = a if (a and a["status"] == "ok") else None
+        s = s if (s and s["status"] == "ok") else None
+        if a is None and s is None:
             continue
         fixed = casc.get(qid, {}).get("outcomes", {}).get("v1_fixed", {})
         v1_tier = r2.get(qid, {}).get("v1_tier")
@@ -335,25 +363,30 @@ def compare(rows: list[dict], picked_ids: list[str], *, cascade: dict, router2: 
         lat = [matrix.get((qid, t), {}).get("latency_ms") for t in tiers_run]
         strong_m = matrix.get((qid, "strong"), {})
         per.append({
-            "question_id": qid, "source": a["source"],
-            "live": {"correct": a["correct"], "cost": a["estimated_cost_usd"], "latency_ms": a["latency_ms"],
-                     "planned": a["planned"], "escalated": a["escalated"], "calls": a["model_calls"]},
+            "question_id": qid, "source": (a or s)["source"],
+            "live": ({"correct": a["correct"], "cost": a["estimated_cost_usd"], "latency_ms": a["latency_ms"],
+                      "planned": a["planned"], "escalated": a["escalated"], "calls": a["model_calls"]} if a else
+                     {"correct": None, "cost": None, "latency_ms": None, "planned": None, "escalated": None,
+                      "calls": None}),
             "replay_v1_fixed": {"correct": fixed.get("correct"), "cost": fixed.get("cost"),
                                 "latency_ms": sum(lat) if lat and None not in lat else None,
                                 "start": fixed.get("start"), "escalated_to": fixed.get("escalated_to")},
             "replay_v1_no_escalation": {"tier": v1_tier,
                                         "correct": r2.get(qid, {}).get("tiers", {}).get(v1_tier, {}).get("correct"),
                                         "cost": r2.get(qid, {}).get("tiers", {}).get(v1_tier, {}).get("cost")},
-            "live_strong": {"correct": s["correct"], "cost": s["estimated_cost_usd"], "latency_ms": s["latency_ms"]},
+            "live_strong": ({"correct": s["correct"], "cost": s["estimated_cost_usd"], "latency_ms": s["latency_ms"]}
+                            if s else {"correct": None, "cost": None, "latency_ms": None}),
             "replay_strong": {"correct": strong_m.get("correct"), "cost": strong_m.get("estimated_cost_usd"),
                               "latency_ms": strong_m.get("latency_ms")},
         })
 
     def block(key: str) -> dict:
-        return {"accuracy": _acc([p[key]["correct"] for p in per]),
-                "correct": sum(1 for p in per if p[key]["correct"]),
-                "mean_cost_usd": _mean([p[key].get("cost") for p in per]),
-                "median_latency_ms": _median([p[key].get("latency_ms") for p in per])}
+        live_key = "live_strong" if key in ("live_strong", "replay_strong") else "live"
+        rows_ = [p for p in per if p[live_key]["correct"] is not None]      # the questions this live mode ran
+        return {"n": len(rows_), "accuracy": _acc([p[key]["correct"] for p in rows_]),
+                "correct": sum(1 for p in rows_ if p[key]["correct"]),
+                "mean_cost_usd": _mean([p[key].get("cost") for p in rows_]),
+                "median_latency_ms": _median([p[key].get("latency_ms") for p in rows_])}
 
     out = {"n": len(per), "picked": len(picked_ids),
            "cost_note": "estimated cost at reference prices (config/pricing.yaml); billed $0 on the Groq free tier",
@@ -381,18 +414,21 @@ def compare(rows: list[dict], picked_ids: list[str], *, cascade: dict, router2: 
     return out
 
 
-def write_run_meta(out_dir: Path, settings: Settings, picked: list[MatrixQuestion], estimate: dict) -> dict:
+def write_run_meta(out_dir: Path, settings: Settings, picked: list[MatrixQuestion], estimate: dict,
+                   modes: tuple[Mode, ...] = MODES) -> dict:
     p = Path(out_dir) / RUN_FILE
     meta = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {
         "run_id": Path(out_dir).name, "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "mock": settings.mock}
     meta.update({
         "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "what": "Final Prompt 8 live end-to-end check: 20 TEST questions x (default policy, always-strong)",
+        "what": "Final Prompt 8 live end-to-end check: 20 TEST questions x " + ", ".join(m.value for m in modes),
         "policy": settings.policy, "default_policy": settings.app.router.default_policy,
         "seed": SEED, "questions": [q.id for q in picked],
         "per_source": {s: sum(1 for q in picked if q.source == s) for s in sorted({q.source for q in picked})},
-        "modes": [m.value for m in MODES],
+        "modes": [m.value for m in modes],
+        "role_labels": {r.value: settings.label_for(r) for r in (ModelRole.small, ModelRole.medium,
+                                                                 ModelRole.strong, ModelRole.verifier)},
         "models": {r.value: settings.model_for(r) for r in (ModelRole.small, ModelRole.medium, ModelRole.strong,
                                                              ModelRole.verifier)},
         "estimate": {k: estimate[k] for k in ("min_calls", "max_calls")},
@@ -430,7 +466,7 @@ def _ms(x) -> str:
 def compare_markdown(cmp: dict, mock: bool) -> str:
     s = cmp["summary"]
     head = "MOCK RUN: these are mock answers, not real results.\n\n" if mock else ""
-    lines = [f"# Live end-to-end check vs replay ({cmp['n']} of {cmp['picked']} questions with both live rows ok)",
+    lines = [f"# Live end-to-end check vs replay ({cmp['n']} of {cmp['picked']} questions with a live row)",
              "", head + f"Cost: {cmp['cost_note']}.", "", f"Latency: {cmp['latency_note']}.", "",
              f"Replay: {cmp['replay_note']}.", "",
              "| | accuracy | correct | mean cost / question | median latency |", "|---|---|---|---|---|"]
@@ -486,4 +522,4 @@ def audit_markdown(rows: list[dict], picked_ids: list[str], mock: bool) -> str:
 
 
 __all__ = ["AbortRun", "LiveCheck", "compare", "load_final1_cases", "load_picked", "pick_cases", "planned_calls",
-           "read_rows", "write_run_meta", "compare_markdown", "audit_markdown"]
+           "read_rows", "write_run_meta", "compare_markdown", "audit_markdown", "regrade"]

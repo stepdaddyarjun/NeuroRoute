@@ -2301,4 +2301,25 @@ script's `--plan` (no call) and its refusal of a non-default policy or an existi
 ```
 Read: `results/final-2/COMPARE.md`, `results/final-2/AUDIT.md`.
 
+**Follow-up (your "yes, re-run strong at high", same day): always-strong at effort `high`.**
+`scripts/live_check.py --real --strong-only --strong-effort high` -> `results/final-2-strong-high/`: **20 real calls
+(gpt-oss-120b · high), 0 failed, $0 billed**, 34 s of waiting for the minute limit. New options: `--strong-only`,
+`--strong-effort` (this run only; wins over `.env`; recorded in run.json `role_labels`), `--regrade`.
+- **Grader fix (found in this run, logged in both AUDIT.md files):** f1-HC01's answer was right but wrote
+  "non‑refundable" with a non-breaking hyphen (U+2011); the regex graders did not read it as "-" (every other grader
+  already did). Fixed in `neuroroute/benchmark/graders.py` and `neuroroute/matrix/graders.py`. Checked BEFORE the fix:
+  no row of results/final-1 or matrix-1 changes grade (files not touched). `--regrade` (no model call): final-2 0 of
+  40 changed, final-2-strong-high 1 of 20 (wrong -> right).
+- **Result: 20 of 20 correct, $0.0003578 per question (estimated), median 1.4 s.** vs the replay's strong rows (18 of
+  20, $0.0002947): **+21% cost, still FLAGGED.** Why, in simple words: on the 9 final-1 questions (same prompts as the
+  replay) live and replay agree (−8% cost: $0.0003085 vs $0.0003340); on the other 11 the replay's "strong" row was
+  the v1 plan forced to strong (e.g. "extract the expression" for the calculator, short outputs), while always-strong
+  answers the whole question itself and thinks longer at high (4,999 vs 2,526 output tokens). So the gap is a
+  different protocol, not a different model. 2 cases differ from the replay (arc and mmlu-econometrics: replay wrong,
+  live right), within the 2-case limit.
+- Compared with the live system on the same 20 questions: always-strong (high) 20 of 20 at $0.0003578 vs the default
+  policy 19 of 20 at $0.0000968 (about 73% cheaper, 1 question less; 20 questions, so this is noise-level evidence).
+- Tests: +5 (1310 in total). One older test in `tests/test_live_check.py` changed with a stated reason (a one-mode run
+  must compare too: each mode is now counted on its own ok rows).
+
 **Next:** your 5-request check on the new site, then the PR merge and the `final-submitted` tag.
