@@ -1,5 +1,40 @@
 # NeuroRoute
 
+## What's new (branch `final`, 2026-12-08)
+
+**New website: [NEW_SITE_URL]** (the Render service `neuroroute-final`; the first load can take ~1 minute). The
+original submission (`v1`, tag `v1-submitted`) stays below under [For judges](#for-judges); its numbers are marked
+**v1**.
+
+Every number below is read from the file in the "Evidence" column. Costs are **estimated at reference prices**
+(`config/pricing.yaml`); everything ran on free tiers and **$0 was billed**.
+
+| Capability | See it in 10 seconds on the new site | Evidence | Caveat |
+|---|---|---|---|
+| **Learned router** (kNN + prior over the outcome matrix, cost penalty λ). **Not promoted:** the promotion rule was written before training and failed twice, so the rules (`v1`) stay the default and the learned router is an experimental policy. | **BENCHMARK** → chapter 06 "READ THIS FIRST" (switch router-2 / router-1); **ROUTE** → type a question → the learned-router card shows its p(correct) per tier, "information only" | [`results/router-2/metrics.json`](results/router-2/metrics.json): on 59 TEST questions learned 89.8% vs v1 88.1% (+1.7 points, 95% CI −3.4 .. +8.5) at about **60% more cost** ($0.0002240 vs $0.0001399 per question) | It is not better than simply always using medium (91.5% at $0.0002088). The test split had been looked at once before (router-1). |
+| **Frontier vs fixed pipelines** (accuracy vs cost of every router on the same TEST questions) | **STORY** → chapter 03 "Why it is hard" (the frontier draws itself) | [`results/router-2/frontier.json`](results/router-2/frontier.json), [chart](results/router-2/charts/): always-small 86.4% · $0.0001058, always-medium 91.5% · $0.0002088, always-strong 91.5% · $0.0003551, v1 rules 88.1% · $0.0001399, oracle (hindsight) 93.2% · $0.0001106 | v1 is the cheapest router after always-small, but 3.4 points below always-medium (= 2 of 59 questions). |
+| **Learning curve** (does more training data help?) | **STORY** → chapter 07 "Does it work?" | [`results/router-2/metrics.json`](results/router-2/metrics.json): regret at the chosen λ with 29 / 58 / 87 / 116 training questions = 0.072 / 0.054 / 0.065 / 0.062 (mean of 5 seeds) | **Flat:** more data did not clearly help at this size. |
+| **Confidence quality** (does the system know when it is wrong?) and value-of-computation escalation | **BENCHMARK** → chapter 10; **ROUTE** → run a question → the CONFIDENCE card | [`results/cascade-1/metrics.json`](results/cascade-1/metrics.json): AUROC of the v1 heuristic 0.732 vs learned confidence 0.732 (same), calibration error (ECE) 0.105 vs **0.049**; learned+VoC escalation 88.1% vs v1's fixed escalation 89.8% | The learned confidence is better calibrated but **not better at telling right from wrong**; learned+VoC was **not promoted**. Third look at the test split. |
+| **Live end-to-end check** (does the replay predict the real system?) | Not on the site: open [`results/final-2/COMPARE.md`](results/final-2/COMPARE.md) | [`results/final-2/compare.json`](results/final-2/compare.json): 20 TEST questions through the full live system (default policy) = **19 of 20 correct**, the **same 19 the replay predicted**; $0.0000968 vs replay $0.0000883 per question (+9.7%); always-strong live 19 of 20 at $0.0001972. 45 real calls, 0 failed | 20 questions, none high-risk (the verifier did not run). Live always-strong ran at reasoning effort **medium** (the local `.env`), the replay's at **high**: that is why it was 33% cheaper than the replay. |
+| **v1 results** (the original submission, `results/final-1`) — **v1** | **BENCHMARK** → the final-1 charts and table | [`results/final-1/summary.json`](results/final-1/summary.json): **v1** vs always-strong −31.4% cost (dev, 42/44 vs 41/44 correct) and −28.8% (held-out, 19/20 vs 19/20) | **v1 had no saving vs always-medium** (−0.3% / −2.1% cost, same accuracy). |
+
+**Caveats (read these with the numbers):**
+- **Small test set.** TEST has 59 text questions (1 question = 1.7 points) and the live check 20 (1 = 5 points);
+  almost every confidence interval includes zero. The TEST split has been read 4 times in total (router-1, router-2,
+  cascade-1, final-2); nothing was tuned on it, but a clean evaluation would need new questions.
+- **Auto-graded, with an audited sample.** Answers are graded by code (letter, number, keywords, a rubric for
+  high-risk). final-1's hand audit (by the owner) agreed 10 of 10. The outcome-matrix sheet
+  ([`results/matrix-1/audit_sheet.csv`](results/matrix-1/audit_sheet.csv), 45 of 64 rows) and the 20 final-2 answers
+  ([`results/final-2/AUDIT.md`](results/final-2/AUDIT.md)) were read by the AI assistant that wrote the code: no
+  grader error found. The owner's own verdicts on those two sheets are still open.
+- **v1 had no saving vs always-medium.** Its saving is vs always-strong only.
+- **The models may have seen the public datasets during training** (GSM8K, MMLU, ARC, TruthfulQA are public), so
+  their accuracy on them can be higher than on truly new questions. The 30 product questions and final-1 cases were
+  written for this project.
+- The learned router, learned confidence and VoC escalation are **experimental** policies (`NEUROROUTE_POLICY`);
+  none was promoted, and routing under the default policy is unchanged (`scripts/routing_diff.py --policy v1
+  --expect-zero`: 0 of 64 plans changed).
+
 ## For judges
 
 **Live demo: https://neuroroute-ym1l.onrender.com · Demo video: [VIDEO_URL] · Slides: [SLIDES_URL]**
@@ -646,3 +681,8 @@ was $0** (`total_billed_usd = 0` above). Free tiers have limits (on Groq, per mo
   fallback off, and text routing is unchanged.
 - **The hosted demo runs STRONG at effort `high`** (as in final-1); `.env.example` defaults to `medium` locally.
 - Mock mode (`[MOCK]` answers) exists for tests and offline demos only; mock results are never used in any claim.
+
+## License
+
+MIT, see [`LICENSE`](LICENSE). Third-party question sets in `data/matrix/questions/` keep their own licences (listed
+with sources in [`data/matrix/SOURCES.md`](data/matrix/SOURCES.md); ARC-Challenge is CC BY-SA 4.0).

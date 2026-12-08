@@ -21,6 +21,8 @@ results/**/raw/
 # P10 routing memory (query texts of real requests); the README stays
 data/memory/*.jsonl
 results/**/memory.jsonl
+# Final Prompt 8: the live check's MOCK dry run (mock results are never committed next to real ones)
+results/final-2-mock/
 
 # --- Editors / OS ---
 .vscode/

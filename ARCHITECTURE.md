@@ -676,3 +676,21 @@ Motion runs only when the figure scrolls into view (IntersectionObserver); `pref
 states (the hero shows the three plans side by side). The only external links are the 9 arXiv abstract pages and the
 GitHub repository. Rebuild the facts after a new results run:
 `.\.venv\Scripts\python.exe scripts\build_story_facts.py` (a test fails if facts.json no longer matches the files).
+
+
+## 16. Live end-to-end check (Final Prompt 8): does the replay predict the real system?
+
+Routing did not change (`routing_diff --policy v1 --expect-zero`: 0 of 64). The replay numbers (router-2, cascade-1)
+are computed from stored matrix answers; this check runs the same questions through the real, running system.
+
+| part | file | what it does |
+|---|---|---|
+| pick | `neuroroute/benchmark/live_check.py` (`pick_cases`) | 20 questions from the frozen TEST split (`evaluate_on_test`, hash-checked), text only, only questions the replay has; stratified by source (largest remainder, at least 1 per source), seed 2026 |
+| run | `LiveCheck` | each question through `NeuroRouter.route` (the DEFAULT policy; the script refuses another one) and `NeuroRouter.baseline(baseline_strong)`; answer cache and provider fallback forced OFF (the runner's `force_fair_conditions`); every model call goes through the Prompt 1 `QuotaGuard` recorder (daily counter, 8K tokens/min wait, 5 errors in a row, stop on a "per day" 429); abort when more than 20% of the calls failed (from the 5th call); resume skips `ok` pairs; mock and real rows never mixed |
+| grade | `grade_answer` | matrix graders for matrix questions, the original final-1 case + benchmark grader for `f1-` questions (the same graders the replay used) |
+| compare | `compare`, `compare_markdown` | live vs `cascade-1` `v1_fixed` (v1 tier + fixed escalation) and router-2's v1 tier; live always-strong vs the matrix strong row; flags more than 2 cases graded differently or more than 15% mean cost difference |
+| script | `scripts/live_check.py` | `--plan` (no call), mock by default (`results/final-2-mock`, git-ignored, final-1's model names), `--real` -> `results/final-2/` (`rows.jsonl`, `run.json`, `compare.json`, `COMPARE.md`, `AUDIT.md`) |
+
+Result (2026-12-08, 45 real calls, 0 failed, $0 billed): live default policy 19 of 20 correct, the same 19 as the
+replay, mean estimated cost +9.7% vs the replay. Live always-strong ran at reasoning effort `medium` (the local
+`.env`), the matrix at `high`, so it was 33% cheaper than its replay; see `results/final-2/COMPARE.md`.

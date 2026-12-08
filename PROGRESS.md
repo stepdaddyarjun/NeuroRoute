@@ -27,6 +27,7 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] Final Prompt 4 redesign (branch `final`, your request): the web console rebuilt in the dashboard's design (same hero, top bar, chapters 01-07, PATHWAY, Benchmark, Traces) and made live; Race/Proof/Ops/access code moved into it; routing unchanged (0 of 64); real smoke test 5 requests / 7 calls / $0; 1183 tests
 - [x] Final Prompt 5 (branch `final`): outcome matrix batch 2 (all 160 new questions now complete, 265 real calls, $0 billed); router-2 retrained + evaluated; promotion rule failed again, v1 stays default; PROOF page shows router-2 (router-1 kept); routing unchanged (0 of 64); 1198 tests
 - [x] Final Prompt 7 (branch `final`): impact pack: traffic replay + bill projection (/replay/estimate, YOUR TRAFFIC page, 2 synthetic samples), OpenAI-compatible /v1/chat/completions, mock load test (results/load-1); routing unchanged (0 of 64); real SDK check: 3 requests / 5 Groq free-tier calls, $0 billed; 1259 tests
+- [x] Prompt 8 (branch `final`): live end-to-end check `results/final-2` (20 TEST questions, 45 real calls, $0; live = replay on 19 of 20 correct), README "What's new", DEMO/SLIDES/ARCHITECTURE, MIT LICENSE; routing unchanged (0 of 64); 1305 tests; switch-over steps written (your clicks pending)
 - [x] Prompt 4b (branch `final`): STORY page: a 10-chapter long read as the first tab (#story, #story/<chapter>), every number from facts.json built from the real result files, $0 live X-ray, 9 verified arXiv links; routing unchanged (0 of 64); 0 real calls; 1288 tests
 
 ## Log
@@ -2233,3 +2234,71 @@ $env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\py
 12. Numbers match the BENCHMARK page (e.g. 30.6% saving vs always-strong, 95.3% vs 93.8% accuracy, router-2's +1.7 points).
 
 **Next:** Prompt 8.
+
+### Prompt 8: final proof run + write-up + switch-over (2026-12-08, branch `final`)
+
+**Routing did not change:** `routing_diff --policy v1 --expect-zero` -> **0 of 64 plans changed** (before and after),
+so no final-1 case had to be re-run. **Real calls: 45 (approved by you), 0 failed, $0 billed** (gpt-oss-20b 23,
+gpt-oss-120b 22, verifier 0); estimated ~$0.006 at reference prices. 18K tokens of the daily quota, no waiting.
+
+**Step 1 (freeze, $0):** 1288 tests passed; routing_diff 0 of 64; mock dry run of step 2: 40 requests, 51 mock calls
+(mock answers are canned, so mock accuracy is meaningless and mock is not a real call counter). Planner estimate for
+the real run: 43 planned calls, at most ~108.
+
+**Step 2: live end-to-end check** (`scripts/live_check.py --real` -> `results/final-2/`). 20 TEST questions
+(stratified by source, seed 2026: final1 9, gsm8k 3, mmlu 3, truthfulqa 2, product 2, arc 1; none high-risk) through
+the FULL live system (default policy v1) and through always-strong. Graded with the same graders as the replay.
+
+| 20 TEST questions | correct | mean cost / question (estimated) | median latency |
+|---|---|---|---|
+| **LIVE default policy** | **19** | **$0.0000968** | 0.9 s |
+| replay (cascade-1: v1 tier + fixed escalation) | 19 | $0.0000883 | 1.9 s (other days) |
+| LIVE always-strong | 19 | $0.0001972 | 0.8 s |
+| replay always-strong (matrix rows) | 18 | $0.0002947 | 1.8 s (other days) |
+
+- **Default policy: live and replay agree.** The same 19 right, the same 1 wrong (mmlu-econometrics-030); cost +9.7%
+  (limit 15%). The difference is one question: on the ARC multiple-choice question the live system took the calculator
+  path and escalated once to medium (right, but 3.5x the replay's cost); `(1250*1.08)-300` cost $0 live (the
+  calculator answered, no model).
+- **Always-strong: FLAGGED, cost 33% below its replay.** Why, in simple words: (1) your local `.env` runs STRONG at
+  reasoning effort `medium`, final-1 and the matrix used `high` (fewer thinking tokens: 2,606 vs 4,980 output
+  tokens); the Render services run `high`; (2) for the 11 non-final-1 questions the matrix's strong row was the v1
+  plan forced to strong (calculator prompts), the live baseline is the plain fixed pipeline. Accuracy differs on 1
+  case only (ARC: matrix strong wrong, live strong right). I did NOT re-run strong at `high` (20 more calls) without
+  a clear yes; it can be done later into a separate folder.
+- **Hand audit:** all 20 live answers + the 20 always-strong answers with grades in `results/final-2/AUDIT.md`. I read
+  the 20 live ones: **no grader error, no grader fix**. Odd but right: the ARC answer reads `1 ... Answer: C` (the "1"
+  is calculator leftovers): a routing weakness, not a grader problem. **Your verdicts are still open.**
+
+**Step 3: write-up.** README "What's new" at the top (table: capability -> 10 seconds on the new site -> evidence file
+-> caveat; learned router NOT promoted, frontier, learning curve, confidence quality, live check, v1 results marked
+v1; the four caveats in the same text size). DEMO.md: a new 5-minute path on the web console (the Streamlit script
+kept below as "v1"). SLIDES.md: a table of exactly which slides change and the new numbers (slides 1 unchanged, 2 one
+line, 3 replaced, 4 v1 kept + TEST table + live check, 5 edits). ARCHITECTURE.md section 16. `LICENSE` (MIT, your
+choice "whatever is best"), README "License" with a note on the datasets' own licences.
+
+**What works (1305 tests pass, mock, no network; +17 in `tests/test_live_check.py`):** the pick (deterministic,
+stratified, test-only, text-only), both modes, resume, cache/fallback off, mock/real never mixed, the 20% abort, the
+quota stop and a real "per day" 429 stop, 60 s wait on a per-minute 429, the comparison flags, the audit file, the
+script's `--plan` (no call) and its refusal of a non-default policy or an existing folder without `--resume`.
+`results/final-2-mock/` is git-ignored.
+
+**Doesn't / open (plainly):**
+- 20 questions (1 = 5 points), none high-risk: the verifier was not exercised live here.
+- The TEST split has now been looked at 4 times (router-1, router-2, cascade-1, final-2).
+- Always-strong live ran at effort `medium` (see above), so it is not the same setup as final-1's always-strong.
+- `[VIDEO_URL]`, `[SLIDES_URL]` and `[NEW_SITE_URL]` are placeholders in README / DEMO / SLIDES: please send the links.
+- The live check is not on the website (files only).
+- Step 4 (switch-over) needs your clicks: the 5-request check on the new site, auto-deploy off on the old service,
+  the merge, then the tag.
+
+**How to try it ($0, mock):**
+```powershell
+.\.venv\Scripts\python.exe scripts\live_check.py --plan      # the 20 questions + call estimate, no call
+.\.venv\Scripts\python.exe scripts\live_check.py             # mock dry run -> results\final-2-mock
+.\.venv\Scripts\python.exe scripts\live_check.py --real --report-only    # rebuild COMPARE.md from rows.jsonl, no call
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+```
+Read: `results/final-2/COMPARE.md`, `results/final-2/AUDIT.md`.
+
+**Next:** your 5-request check on the new site, then the PR merge and the `final-submitted` tag.

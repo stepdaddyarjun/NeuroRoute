@@ -1,5 +1,29 @@
 # NeuroRoute: the 5-minute demo script
 
+## The new demo path (branch `final`, the web console at [NEW_SITE_URL])
+
+One website, served by the API itself (Render service `neuroroute-final`). No access code (open demo, with the
+per-visitor and daily limits). Wake it 5 minutes early: open the URL, click the **GREETING** chip, **Route →**, wait
+for the answer, and check the status strip says **REAL** (not MOCK).
+
+| time | page | do this | say this (every number is from a file) |
+|---|---|---|---|
+| 0:00–0:40 | **STORY** | Scroll chapter 01 (a dot travels through three real final-1 plans), then chapter 02 | "A hello and a legal question should not take the same road. Here are three real plans from our final run." |
+| 0:40–1:40 | **ROUTE** | Type slowly in the box: the $0 plan preview redraws on every keystroke (no model call). Then chip **GREETING** → **Route →** (1 node, 1 call), then chip **HIGH-RISK** → **Route →** (`retrieve → llm_strong → verify`) | "The plan is chosen before any model runs. High-risk gets the strong model and an independent verifier." |
+| 1:40–2:20 | **ROUTE** | On the HIGH-RISK result: the stop reason, the CONFIDENCE card (heuristic + learned probability, tagged "information only"), then **Compare with fixed pipeline** | "It says why it stopped. The learned confidence is shown, but the rules decide: it was not promoted." |
+| 2:20–3:30 | **BENCHMARK** | The final-1 chart (marked v1), then chapter 06 **READ THIS FIRST**, then chapter 10 | "v1: about 30% cheaper than always-strong at the same accuracy, but **no saving vs always-medium**. We then measured small, medium and strong on 216 questions and trained a learned router on 116 of them: +1.7 points on 59 test questions, inside the noise, at 60% more cost. Our rule written before training said: don't promote. We didn't." |
+| 3:30–4:20 | **STORY** → chapter 03 and 07 | The frontier (fixed pipelines vs rules vs learned vs the oracle) and the flat learning curve | "This is the honest picture: the rules are cheap, medium is more accurate, and more training data did not help yet." |
+| 4:20–5:00 | **YOUR TRAFFIC** | The built-in example (12 synthetic questions) → the monthly bill line | "Drop your own prompts here and see the route and the bill, for $0, no model call. And our live check: 20 test questions through the real system, 19 right, exactly the 19 the replay predicted." |
+
+Numbers used above: final-1 = [`results/final-1/summary.json`](results/final-1/summary.json) (v1); learned router =
+[`results/router-2/metrics.json`](results/router-2/metrics.json); live check =
+[`results/final-2/COMPARE.md`](results/final-2/COMPARE.md). If the provider is rate-limited during the demo, the
+STORY, BENCHMARK, TRACES and YOUR TRAFFIC pages still work (they make no model call); say so and continue there.
+
+---
+
+## The v1 demo script (Streamlit dashboard, original submission)
+
 **Goal:** show the judges three moments where NeuroRoute spends computation *per request*, then the measured result.
 1. A greeting takes **one fast call**, while a high-risk question gets the **strong model + an independent verifier**.
 2. A general-knowledge question that trips the **document search** is answered from general knowledge in **one call**,
