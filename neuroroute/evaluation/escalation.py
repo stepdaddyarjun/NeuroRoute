@@ -103,8 +103,10 @@ class EscalationController:
                    f"{float(relevance):.2f} < retrieval_relevance_full {cfg.retrieval_relevance_full}: the "
                    f"documents are about another topic, so a bigger model with the same context would not help")
 
-    def _build(self, plan: ExecutionPlan, execution: ExecutionResult, report: ConfidenceReport
-               ) -> tuple[list[PlanNode], str, list[str]]:
+    def _build(self, plan: ExecutionPlan, execution: ExecutionResult, report: ConfidenceReport,
+               target: NodeType | None = None) -> tuple[list[PlanNode], str, list[str]]:
+        """target (Final Prompt 6, policy learned+voc only): the tier value of computation chose; None = the v1
+        ladder (one tier up; serious -> strong)."""
         failed = set(report.failed_signals)
         cat = plan.complexity.category
         types = {n.type for n in plan.nodes}
@@ -119,7 +121,7 @@ class EscalationController:
             # P9: no retrieve node, same tier, general-knowledge prompt. A verifier (planned or required for
             # high_risk) is kept; it checks the answer without document evidence.
             b = _Builder()
-            tier = self._answer_tier(plan, execution)
+            tier = target or self._answer_tier(plan, execution)
             answer = b.add(tier, task=LLMTask.answer_general)
             fixes.append(f"{repair.choice} ({repair.reason})")
             if NodeType.verify in types or cat == ComplexityCategory.high_risk:
@@ -149,9 +151,10 @@ class EscalationController:
             answer_ids = [answer]
         elif NodeType.calculator in types:
             extractor = next(n.type for n in plan.nodes if n.params.get("task") == LLMTask.extract_expression)
-            new_extractor = NodeType.llm_strong if serious else tier_up(extractor)
+            new_extractor = target or (NodeType.llm_strong if serious else tier_up(extractor))
             if new_extractor != extractor:
-                fixes.append(f"math: expression extraction {extractor.value} -> {new_extractor.value}")
+                why = " (value of computation)" if target else ""
+                fixes.append(f"math: expression extraction {extractor.value} -> {new_extractor.value}{why}")
             extract = b.add(new_extractor, deps, task=LLMTask.extract_expression, use_context_from=rid)
             calc = b.add(NodeType.calculator, [extract], expression_from=extract)
             answer = b.add(new_extractor, [calc], Condition.if_tool_succeeded,
@@ -161,9 +164,10 @@ class EscalationController:
             answer_ids = [answer, fallback]
         else:
             old = self._answer_tier(plan, execution)
-            new = NodeType.llm_strong if serious else tier_up(old)
+            new = target or (NodeType.llm_strong if serious else tier_up(old))
             if new != old:
-                why = "serious failure -> straight to strong" if serious and tier_up(old) != new else "one tier up"
+                why = ("value of computation" if target else
+                       "serious failure -> straight to strong" if serious and tier_up(old) != new else "one tier up")
                 fixes.append(f"model {old.value} -> {new.value} ({why})")
             # With retrieval: the context is used when the relevance gate passes, otherwise the model answers alone.
             answer = b.add(new, deps, task=LLMTask.answer, use_context_from=rid)
@@ -196,7 +200,10 @@ class EscalationController:
 
     # ------------------------------------------------------------ main entry
     def decide(self, plan: ExecutionPlan, execution: ExecutionResult, report: ConfidenceReport,
-               budget: BudgetManager, escalations_used: int) -> EscalationDecision:
+               budget: BudgetManager, escalations_used: int, target_tier: NodeType | None = None
+               ) -> EscalationDecision:
+        """target_tier: Final Prompt 6 (policy learned+voc): escalate the answering model to this tier instead of the
+        v1 ladder. Every other step (loop guard, budget check, verifier rules) is the same."""
         failed = list(report.failed_signals) or [f"score {report.score} < threshold {report.threshold}"]
 
         def refuse(action: str, reason: str, termination: TerminationReason, affordable: bool = False,
@@ -219,7 +226,7 @@ class EscalationController:
                                   "deterministic and there is no extraction step to retry, so escalating "
                                   "cannot change it", TerminationReason.no_fix_available)
 
-        nodes, answer, fixes = self._build(plan, execution, report)
+        nodes, answer, fixes = self._build(plan, execution, report, target_tier)
         candidate =validate_plan(plan.model_copy(update={"nodes": nodes, "answer_node": answer,
                                                           "verification_required": any(
                                                               n.type == NodeType.verify for n in nodes)}))

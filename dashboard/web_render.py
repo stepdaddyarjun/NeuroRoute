@@ -409,7 +409,52 @@ def confidence_html(res: dict) -> str:
     out.append(f'<div class="nr-conf">{ring}<div><div class="nr-sigs">{"".join(rows)}</div>{na}'
                f'<p class="nr-note" style="margin:18px 0 0 0">Heuristic confidence, not a calibrated probability.</p>'
                f'<div class="nr-caption" style="margin-top:4px">{esc(cv["reason"])}</div></div></div>')
+    out.append(learned_html(cv.get("learned")) + voc_html(cv.get("voc")))
     return "".join(out)
+
+
+def _decides_tag(decides: bool) -> str:
+    return ('<span class="nr-pill ok">DECIDES (policy learned+voc)</span>' if decides
+            else '<span class="nr-pill quiet">INFORMATION ONLY · the v1 rules decide</span>')
+
+
+def learned_html(lv: dict | None) -> str:
+    """Final Prompt 6: the learned confidence with its top 3 reasons."""
+    if not lv:
+        return ""
+    reasons = "".join(
+        f'<div class="nr-reason {"up" if r["delta"] >= 0 else "down"}"><span class="d">{r["delta"]:+.2f}</span>'
+        f'<span class="t">{esc(r["label"])}</span></div>' for r in lv["reasons"])
+    return (f'<div class="nr-learnedconf"><div class="hd"><span class="nr-label">LEARNED CONFIDENCE</span>'
+            f'{_decides_tag(lv["decides"])}</div>'
+            f'<div class="big"><strong>{(lv["p"] or 0):.2f}</strong><span>estimated chance this {esc(lv["tier"] or "")} '
+            f'answer is right (the router expected {(lv["prior"] or 0):.2f} before it answered)</span></div>'
+            f'<div class="nr-reasons">{reasons}</div>'
+            f'<div class="nr-caption">Learned confidence, calibrated on dev (model {esc(lv["model_id"] or "?")}, '
+            'live evidence only: no verifier, no second sample). Trained on a small set (116 questions), so treat '
+            'it as a rough estimate.</div></div>')
+
+
+def voc_html(vv: dict | None) -> str:
+    """Final Prompt 6: the escalation card's expected-gain arithmetic."""
+    if not vv:
+        return ""
+    if not vv["rows"]:
+        body = '<p class="nr-caption">The strong model answered; there is no higher tier.</p>'
+    else:
+        trs = "".join(
+            f'<tr class="{"chosen" if r["chosen"] else ""}"><td>{esc(r["tier"])}{" ◀" if r["chosen"] else ""}</td>'
+            f'<td class="num">{esc(r["p_u"])}</td><td class="num">{esc(r["gain"])}</td>'
+            f'<td class="num">{esc(r["cost"])}</td><td class="num {"pos" if r["positive"] else "neg"}">'
+            f'{esc(r["net"])}</td></tr>' for r in vv["rows"])
+        body = ('<div class="nr-tablewrap"><table class="nr-table nr-voctable"><thead><tr><th>ESCALATE TO</th>'
+                '<th class="num">CHANCE RIGHT = q×P(right|right) + (1−q)×P(right|wrong)</th><th class="num">GAIN</th>'
+                '<th class="num">COST × λ</th><th class="num">NET</th></tr></thead><tbody>' + trs + '</tbody></table></div>')
+    return (f'<div class="nr-voc"><div class="hd"><span class="nr-label">ESCALATION · VALUE OF COMPUTATION</span>'
+            f'{_decides_tag(vv["decides"])}</div>{body}<p class="sentence">{esc(vv["sentence"])}</p>'
+            f'<div class="nr-caption">q = learned confidence of the {esc(vv["from"] or "")} answer ({vv["q"]:.2f}); '
+            f'λ = {vv["lambda"]:g} per USD ({esc(vv["lambda_source"])}). Escalate only when NET &gt; 0; at most once. '
+            'Costs are estimated at reference prices.</div></div>')
 
 
 def model_chips(r: dict) -> str:

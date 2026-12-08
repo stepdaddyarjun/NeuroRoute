@@ -1906,3 +1906,130 @@ $env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\py
 Charts: `results/router-2/charts/` and `results/matrix-1/charts/`.
 
 **Next:** Prompt 6.
+
+### Final Prompt 6: learned confidence + value-of-computation escalation (2026-12-08, branch `final`)
+
+**PROMOTION RULE (written 2026-12-08 BEFORE any confidence / VoC code or training existed; not to be changed afterwards)**
+
+> "learned+voc" becomes the default policy only if, on TEST at the dev-chosen lambda, its accuracy CI lower bound vs
+> v1 (v1 routing + v1 fixed escalation, replayed) is >= -2 points AND it costs less than v1, OR it is more accurate
+> at the same or lower cost. Otherwise v1 stays default and "learned+voc" is marked experimental. Report the result
+> plainly either way.
+
+How each part is measured (fixed now, before training):
+- Data: `results/matrix-*` rows; a question counts if it has all 3 tiers and is not an image case (as in Prompt 2).
+  Every strategy is REPLAYED from the real rows: an answer from tier t is the real tier-t row; an escalation to u
+  adds the real tier-u row. Cost per question = sum of the estimated costs (reference prices) of every tier row the
+  strategy ran. "Accuracy" = share of TEST questions whose FINAL answer was correct.
+- v1 (the comparison) = the unchanged v1 tier; v1's heuristic confidence recomputed from the stored answer with the
+  unchanged evaluator (verifier and calculator signals cannot be rebuilt from the matrix, so they are left out for
+  every strategy); not accepted -> v1's escalation ladder (one tier up; high_risk -> strong), final answer by v1's
+  own rule (accepted first, then the higher heuristic confidence, then the later one). A strong answer cannot go up.
+- learned+voc = the router-2 model's tier (unchanged file, its guardrails) + learned confidence q of that answer +
+  VoC: escalate to the higher tier u with the largest (P_u - q) - lambda * c_u if > 0 (at most once); final answer =
+  the one with the higher learned confidence. high_risk keeps v1's rules (strong + verify). The learned confidence
+  used here is the LIVE variant: only evidence the running system has (no verifier verdict outside high_risk, no
+  self-consistency sample). The verifier / consistency variants are reported as ablations, with their extra cost.
+- Learned confidence: numpy L2 logistic regression (l2 = 1.0, fixed feature list) on TRAIN rows (all 3 tiers),
+  Platt-calibrated on DEV. p_t for train rows comes out-of-fold (5 folds, seed 2026, router-2's similarity/k/m),
+  for dev/test rows from the router-2 model (trained on train only).
+- VoC conditional rates P(u right | t right / wrong): kNN-weighted over TRAIN questions with router-2's similarity,
+  k and m; prior = the global TRAIN rates. c_u = router-2's predicted cost of tier u.
+- The dev-chosen lambda: ONE lambda (penalty per USD) for both the router and VoC. On DEV, sweep the Prompt 2 grid;
+  the chosen lambda is the LARGEST lambda whose dev accuracy is within 1 point of the best dev accuracy. Frozen to
+  disk before TEST is opened.
+- "accuracy CI lower bound vs v1" = 2.5th percentile of the paired bootstrap of (accuracy learned+voc - accuracy v1),
+  10,000 resamples of the TEST questions, seed 2026, in points. "costs less" / "same or lower cost" = point estimate
+  of the mean cost (its CI is reported too).
+- TEST is read once in this prompt, and this is its THIRD look (router-1 and router-2 read it before); recorded in
+  `results/cascade-1/test_opened.json`. "v1 routing + VoC" and the other replays are information only: they cannot
+  be promoted by this rule.
+- Routing may change in this prompt ONLY through this rule. `routing_diff --policy v1 --expect-zero` must stay 0 of 64.
+
+**Real calls in this prompt (approved: "Yes: pilot, then rest"):** self-consistency, a second SMALL answer at
+temperature 0.7 (`openai/gpt-oss-20b`, Groq free tier) for 119 questions (all 59 TEST + 41 train + 19 dev, seed 2026).
+142 recorded calls + 1 call whose answer was lost when the first run crashed (fixed, then resumed) = **143 real
+calls, $0 billed**, 50,348 tokens, **estimated $0.011 at reference prices**. 0 errors. `results/matrix-1/consistency.jsonl`
+(the matrix itself was not written to). 22 second samples (final-1 questions) are ungraded: information only.
+
+**Results on TEST (59 questions; this is the THIRD look at test; n is small, every CI is wide):**
+
+Learned confidence, calibrated on dev, all 177 answers (59 x 3 tiers, 18 wrong):
+
+| confidence | AUROC (95% CI) | vs v1 heuristic (CI) | ECE | AURC |
+|---|---|---|---|---|
+| v1 heuristic (not a probability) | 0.732 (0.598–0.857) | – | 0.105 | 0.038 |
+| learned, live evidence (what runs on the site) | 0.732 | +0.001 (−0.132..+0.134) | 0.049 | 0.044 |
+| learned, + verifier + 2nd sample ("full") | 0.751 | +0.019 (−0.158..+0.210) | 0.041 | 0.046 |
+| learned, no verifier (keeps the 2nd sample) | 0.791 | +0.059 (−0.104..+0.236) | 0.045 | 0.035 |
+| learned, no consistency / no prior | 0.723 / 0.751 | – | – | – |
+
+Plainly: the live learned confidence ranks right vs wrong **no better than the v1 heuristic** (same AUROC). It is
+better calibrated (ECE 0.049 vs 0.105: its numbers are closer to real hit rates). The second sample helps (dropping
+it costs the most), but it is an extra call the live system does not make. The verifier verdict did not help.
+
+Escalation replay (real matrix answers, λ chosen on dev; cost = estimated, reference prices):
+
+| strategy | accuracy | est. cost / question | escalated |
+|---|---|---|---|
+| no escalation (v1 tier) | 88.1% | $0.000140 | – |
+| **v1 fixed escalation (default)** | **89.8%** | **$0.000152** | 3% |
+| v1 tier + VoC (λ 79) | 89.8% | $0.000219 | 24% |
+| **learned router + VoC (candidate, λ 1000)** | **88.1%** | **$0.000191** | 2% |
+| learned router, no escalation | 88.1% | $0.000176 | – |
+| always escalate one tier | 91.5% | $0.000331 | – |
+| oracle (hindsight) | 93.2% | $0.000111 | – |
+
+- learned+voc − v1: **−1.7 points (CI −8.5..+3.4), +$0.0000386 per question (CI +0.0000111..+0.0000702)**;
+  McNemar: 1 question only learned+voc got right, 2 only v1 got right, p = 1.0.
+- **PROMOTION RULE: FAILED** (CI lower bound −8.5 < −2 and not cheaper; not more accurate). **v1 stays the default.**
+  "learned+voc" is experimental.
+- Share of the oracle gap closed (from no escalation): v1 fixed 33%, v1+VoC 33%, learned+VoC 0%, always escalate 67%.
+- Where VoC differed: learned+VoC skipped medium once (both wrong) and declined once where v1 escalated (f1-M08: v1
+  got it right through medium). v1+VoC escalated 12 extra times, all already right: pure cost, no gain (λ 79 is low).
+- Hindsight on test (not usable for a claim): learned+VoC would reach 91.5% at λ 126; the dev-chosen λ 1000 was too
+  stingy. Choosing λ on 41 dev questions is the weak point.
+
+**What works (1225 tests pass, mock, no network; +27 in `tests/test_learned_confidence.py`):**
+1. `neuroroute/learning/evidence.py`: evidence features of an answer (format, refusal, short, key-word overlap,
+   retrieval support, re-checked arithmetic, verifier, second-sample agreement, router prior), each with a "missing"
+   indicator. `confidence_data.py` rebuilds them from the matrix (out-of-fold p_t: a test checks no fold model ever saw
+   the question it predicts). `confidence_model.py`: numpy logistic regression, Platt on dev, JSON weights only,
+   top-3 reasons, AUROC / ECE / risk-coverage / paired bootstrap.
+2. `voc.py`: P_u = q·P(u right|t right) + (1−q)·P(u right|t wrong), kNN-weighted; escalate only if
+   (P_u − q) − λ·cost_u > 0; tested: never escalates when cost beats gain, does when gain is large, higher λ never
+   picks a pricier step, may skip medium.
+3. `cascade.py` + `scripts/train_confidence.py` + `scripts/eval_cascade.py`: replay + λ frozen on dev before test
+   (`results/cascade-1/selection.json` hash in `test_opened.json`), metrics, charts.
+4. Live: policy `learned+voc` (`NEUROROUTE_POLICY`), config error if the model file is missing. Under it the learned
+   confidence decides acceptance and VoC picks the escalation target (max 1, budget-checked; high_risk keeps
+   strong + verify and v1 escalation, tested). Stop ledger: new reason `not_worth_escalating` with the arithmetic
+   sentence. Under v1 the learned confidence + VoC are shown as INFORMATION ONLY (routing_diff: 0 of 64 changed).
+5. Website: the confidence card shows the learned probability + top 3 reasons and the VoC gain arithmetic (tagged
+   "decides" or "information only"); PROOF page has a new chapter 10: verdict, replay table, risk-coverage curve
+   drawn in the browser, AUROC table. Public λ guard covers learned+voc (the public demo may only raise λ).
+
+**Doesn't / open:**
+- Did not improve: the learned confidence (live) is not better than v1 at telling right from wrong, and learned+VoC
+  is not better than v1's fixed rule. v1 stays default.
+- The calculator and verifier signals cannot be rebuilt from the matrix (calc agreement computable on 9 of 672 answers).
+- Test has been looked at three times; a clean evaluation needs new questions.
+- The PROOF chapter 10 was checked under Node (syntax) and through the API, not yet by eye in a browser.
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"
+.\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000        # v1: learned card says INFORMATION ONLY
+$env:NEUROROUTE_POLICY="learned+voc"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# open http://127.0.0.1:8000/  -> run a question -> CONFIDENCE card; #benchmark -> chapter 10
+.\.venv\Scripts\python.exe scripts\collect_consistency.py --mock --plan              # shows the calls it would make
+.\.venv\Scripts\python.exe scripts\eval_cascade.py --rehearse-on-dev                 # never opens test
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+```
+Charts: `results/cascade-1/charts/`.
+
+**Checklist:** A evidence + consistency ✓ · B learned confidence + ablations ✓ · C VoC ✓ · D replay + frontier +
+bootstrap + oracle gap ✓ · E cards + policy + PROOF ✓ · tests 1225 pass ✓ · routing_diff 0 of 64 ✓ · promotion: FAILED
+(v1 stays default) · real spend $0.
+
+**Next:** Prompt 7.

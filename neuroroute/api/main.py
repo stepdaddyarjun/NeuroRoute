@@ -323,7 +323,7 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
 
     def lambda_refused(preset: str | None, lam: float | None) -> str | None:
         """Final Prompt 2/3: the public link may only ask for CHEAPER routing (lambda at or above the preset's)."""
-        if lam is None or not (public and settings.policy == "learned"):
+        if lam is None or not (public and settings.policy in ("learned", "learned+voc")):
             return None
         floor = router.planner.cost_penalty(preset or settings.default_budget_preset, None)[0]
         if lam < floor:

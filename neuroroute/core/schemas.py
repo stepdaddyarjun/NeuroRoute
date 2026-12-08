@@ -563,6 +563,8 @@ class TerminationReason(StrEnum):
     unrecoverable_error = "unrecoverable_error"
     baseline_complete = "baseline_complete"   # fixed pipelines have no confidence loop
     no_fix_available = "no_fix_available"     # low confidence, but no escalation step could change anything
+    not_worth_escalating = "not_worth_escalating"   # Final Prompt 6 (policy learned+voc): VoC said a higher tier
+                                                    # would not raise the chance of a right answer enough for its cost
     empty_transcript = "empty_transcript"     # Session 2: the recording had no speech; no model ran after it
     audio_too_long = "audio_too_long"         # Session 2: a non-WAV recording turned out longer than allowed
 
@@ -675,6 +677,7 @@ class StopRule(StrEnum):
     no_better_option = "no_better_option"
     error = "error"
     fixed_pipeline = "fixed_pipeline"       # baselines: one fixed plan, no confidence check (approved addition)
+    not_worth_it = "not_worth_it"           # Final Prompt 6: value of computation said stop (policy learned+voc)
 
 
 class StopDecision(Strict):
@@ -708,6 +711,53 @@ class SignalResult(Strict):
     detail: str = ""
 
 
+LEARNED_CONFIDENCE_LABEL = "learned confidence, calibrated on dev"
+
+
+class ConfidenceReason(Strict):
+    """One piece of evidence and how much it moved the learned confidence (vs its training average)."""
+    group: str
+    label: str
+    delta: float
+
+
+class LearnedConfidence(Strict):
+    """Final Prompt 6: P(correct | evidence) for this answer from the learned confidence model."""
+    label: str = LEARNED_CONFIDENCE_LABEL
+    model_id: str                         # data hash prefix of the confidence model file
+    variant: str                          # "live": only evidence the running system has
+    tier: str                             # small | medium | strong (the answering tier)
+    probability: float = Field(ge=0.0, le=1.0)
+    prior_p: float = Field(ge=0.0, le=1.0)   # the learned router's pre-answer p_t for this tier
+    reasons: list[ConfidenceReason] = Field(default_factory=list)   # top 3 by size
+    decides: bool = False                 # True only under policy learned+voc; otherwise information
+
+
+class VoCCandidateRecord(Strict):
+    tier: str
+    p_right_if_right: float
+    p_right_if_wrong: float
+    p_u: float                            # chance the higher tier's answer is right
+    gain: float                           # p_u - q
+    cost: float                           # estimated USD at reference prices
+    penalty: float                        # lambda * cost
+    net: float                            # gain - penalty
+
+
+class VoCRecord(Strict):
+    """Final Prompt 6: the value-of-computation arithmetic after one answer."""
+    from_tier: str
+    q: float
+    cost_penalty: float                   # lambda, per USD
+    lambda_source: str
+    choice: str | None = None             # tier to escalate to; None = stop
+    escalate: bool = False
+    sentence: str
+    neighbours: int = 0
+    candidates: list[VoCCandidateRecord] = Field(default_factory=list)
+    decides: bool = False                 # True only under policy learned+voc (and VoC applies to this plan)
+
+
 class ConfidenceReport(Strict):
     label: str = CONFIDENCE_LABEL
     plan_id: str
@@ -718,6 +768,8 @@ class ConfidenceReport(Strict):
     failed_signals: list[str]
     blocking_failures: list[str]
     reason: str
+    learned: LearnedConfidence | None = None   # Final Prompt 6 (None: no model file, or not a text-tier answer)
+    voc: VoCRecord | None = None               # Final Prompt 6 (None: VoC does not apply to this answer)
 
 
 class AttemptRecord(Strict):

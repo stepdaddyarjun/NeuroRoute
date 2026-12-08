@@ -19,6 +19,7 @@ TERMINATION_TEXT = {
     "unrecoverable_error": "unrecoverable error",
     "baseline_complete": "fixed pipeline complete",
     "no_fix_available": "no fix available",
+    "not_worth_escalating": "not worth escalating",
     "empty_transcript": "no speech heard",
     "audio_too_long": "recording too long",
 }
@@ -1200,9 +1201,39 @@ def confidence_view(result: dict[str, Any]) -> dict[str, Any] | None:
     for e in result.get("evaluations") or []:
         if e is not ev and e.get("plan_id") != ev.get("plan_id") and e.get("score") is not None:
             earlier.append({"score": e["score"], "accepted": e.get("accepted"), "reason": e.get("reason", "")})
+    first = next((e for e in result.get("evaluations") or [] if e), None)
     return {"score": ev.get("score"), "threshold": ev.get("threshold"), "accepted": ev.get("accepted"),
             "reason": ev.get("reason", ""), "signals": signals,
-            "not_applicable": [s["name"] for s in ev["signals"] if not s.get("applies")], "earlier": earlier}
+            "not_applicable": [s["name"] for s in ev["signals"] if not s.get("applies")], "earlier": earlier,
+            # Final Prompt 6: learned confidence of the final answer, VoC arithmetic after the FIRST answer
+            "learned": learned_view(ev.get("learned")), "voc": voc_view((first or {}).get("voc"))}
+
+
+def learned_view(lc: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Final Prompt 6: the learned confidence (a probability calibrated on dev) and its top reasons."""
+    if not lc:
+        return None
+    return {"p": lc.get("probability"), "tier": lc.get("tier"), "prior": lc.get("prior_p"),
+            "decides": bool(lc.get("decides")), "model_id": lc.get("model_id"), "label": lc.get("label"),
+            "reasons": [{"label": r.get("label", ""), "delta": r.get("delta", 0.0),
+                         "text": f"{r.get('label', '')} {r.get('delta', 0.0):+.2f}"} for r in lc.get("reasons") or []]}
+
+
+def voc_view(v: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Final Prompt 6: the expected-gain arithmetic, one row per higher tier, in plain numbers."""
+    if not v:
+        return None
+    q, lam = v.get("q", 0.0), v.get("cost_penalty", 0.0)
+    rows = []
+    for c in v.get("candidates") or []:
+        rows.append({"tier": c["tier"], "chosen": c["tier"] == v.get("choice"),
+                     "p_u": f"{q:.2f} × {c['p_right_if_right']:.2f} + {1 - q:.2f} × {c['p_right_if_wrong']:.2f} = "
+                            f"{c['p_u']:.2f}",
+                     "gain": f"{c['gain']:+.2f}", "cost": f"${c['cost']:.6f} × {lam:g} = {c['penalty']:.2f}",
+                     "net": f"{c['net']:+.2f}", "positive": c["net"] > 0})
+    return {"from": v.get("from_tier"), "q": q, "lambda": lam, "lambda_source": v.get("lambda_source", ""),
+            "choice": v.get("choice"), "sentence": v.get("sentence", ""), "rows": rows,
+            "decides": bool(v.get("decides"))}
 
 
 def node_rows(result: dict[str, Any]) -> list[dict[str, Any]]:

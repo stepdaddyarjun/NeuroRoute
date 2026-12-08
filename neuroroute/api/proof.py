@@ -6,6 +6,7 @@ files for reading; it never writes, never re-runs anything and never calls a mod
   results/final-1/summary.json         the final real benchmark (64 cases): one number block per pipeline
   results/<router run>/metrics.json     the learned router's test evaluation (if it exists)
   results/<router run>/frontier.json    per-question numbers + the lambda sweep (if it exists)
+  results/cascade-1/metrics.json        Final Prompt 6: learned confidence + VoC escalation, headline parts only
 
 Router runs (Final Prompt 5): router-2 (retrained after matrix batch 2) is shown by default, router-1 (Final Prompt 2)
 stays available with ?router=router-1. Only the names in ROUTER_RUNS are accepted (no path from the request).
@@ -60,6 +61,51 @@ def available_routers(root: Path = ROOT) -> list[str]:
             and (root / "results" / n / "frontier.json").is_file()]
 
 
+CASCADE_DIR = Path("results/cascade-1")            # Final Prompt 6: learned confidence + VoC escalation (test)
+CASCADE_STRATEGIES = ("no_escalation", "v1_fixed", "v1_voc", "learned_voc", "learned_only", "always_escalate",
+                      "oracle", "learned_voc_full")
+
+
+def _rc(d: dict[str, Any]) -> dict[str, Any]:
+    """A confidence block without its bootstrap internals: AUROC (+CI), ECE, Brier, AURC and the risk-coverage
+    points (coverage, risk) for the chart."""
+    rc = d.get("risk_coverage") or {}
+    out = {k: d.get(k) for k in ("auroc", "ece", "brier", "n")}
+    out["aurc"] = rc.get("aurc")
+    out["base_risk"] = rc.get("base_risk")
+    out["points"] = [[round(p["coverage"], 4), round(p["risk"], 4)] for p in rc.get("points") or []]
+    if "vs_v1" in d:
+        v = d["vs_v1"]
+        out.update(auroc_ci=v.get("ci_a"), diff_vs_v1=v.get("diff"), diff_ci=v.get("ci_diff"))
+    return out
+
+
+def cascade_summary(root: Path = ROOT) -> dict[str, Any] | None:
+    """Final Prompt 6: the headline parts of results/cascade-1/metrics.json (no per-question detail)."""
+    m = _read_json(root / CASCADE_DIR / "metrics.json")
+    if not isinstance(m, dict):
+        return None
+    cq = m.get("confidence_all_rows") or {}
+    variants = cq.get("variants") or {}
+    diffs = {}
+    for name, d in (m.get("differences") or {}).items():
+        diffs[name] = {k: {kk: vv for kk, vv in v.items() if kk != "cases"} for k, v in d.items()}
+    return {
+        "source": CASCADE_DIR.as_posix(), "label": m.get("label"), "n_questions": m.get("n_questions"),
+        "second_samples": m.get("second_samples"), "test_look": m.get("test_look"), "lambda": m.get("lambda"),
+        "lambda_v1_voc": m.get("lambda_v1_voc"), "confidence_label": m.get("confidence_label"),
+        "confidence": {"n_rows": cq.get("n_rows"), "n_wrong": cq.get("n_wrong"),
+                       "v1_heuristic": _rc(cq.get("v1_heuristic") or {}),
+                       "variants": {k: _rc(v) for k, v in variants.items()}},
+        "strategies": {k: {kk: v.get(kk) for kk in ("label", "accuracy", "cost", "escalation_rate", "n")}
+                       for k, v in (m.get("strategies") or {}).items() if k in CASCADE_STRATEGIES},
+        "compare": {k: v.get("vs_v1_fixed") for k, v in (m.get("compare") or {}).items()},
+        "promotion": m.get("promotion"), "oracle_gap_closed": m.get("oracle_gap_closed"), "differences": diffs,
+        "charts": [f"{CASCADE_DIR.as_posix()}/charts/{n}" for n in
+                   ("cascade_risk_coverage.png", "cascade_reliability.png", "cascade_frontier.png")],
+    }
+
+
 def load_proof(root: Path = ROOT, router: str | None = None) -> dict[str, Any]:
     """router: one of ROUTER_RUNS, or None = the newest that exists. Unknown names raise ValueError."""
     if router is not None and router not in ROUTER_RUNS:
@@ -76,6 +122,7 @@ def load_proof(root: Path = ROOT, router: str | None = None) -> dict[str, Any]:
         "router": data,
         "router_name": name if data else None,
         "routers_available": available,
+        "cascade": cascade_summary(root),
     }
 
 

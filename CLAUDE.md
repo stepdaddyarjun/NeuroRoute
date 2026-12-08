@@ -30,7 +30,15 @@ important decisions in simple words.
 8. Images go only to VISION_LLM (base64 data URL).
 9. Calculator: `ast` whitelist. Never `eval`/`exec`/`subprocess`.
 10. Confidence: weighted heuristic, "heuristic confidence (not a calibrated probability)".
+   - final amendment (approved by the user, 2026-12-08): a learned confidence (numpy logistic regression over the
+     answer's evidence, JSON weights, Platt-calibrated on dev; wording "learned confidence, calibrated on dev") is
+     added. It decides only under policy "learned+voc"; under "v1" it is shown as information. The heuristic above
+     stays unchanged and is still computed for every answer (its blocking rules still apply under every policy).
 11. Escalation: signals → fix → budget check → amended plan (keep the original). Can't afford → `low_confidence`, `termination_reason="budget_exhausted"`.
+   - final amendment (approved by the user, 2026-12-08): under policy "learned+voc" the escalation target is chosen
+     by value of computation: the higher tier u with the largest (P_u - q) - lambda*cost_u, only if > 0; it may skip
+     medium (this also amends decision 1's "one tier up" for that policy only). Still at most 1 escalation, still
+     budget-checked, high_risk keeps its rule-based verification and v1 escalation. Policy "v1" is unchanged.
 12. Traces: `data/traces/YYYY-MM-DD.jsonl`, one line per request.
 13–17. Baselines strong/small, FastAPI, Streamlit over HTTP, pytest in mock mode with no network, minimal dependencies (**ask before adding any package**).
    - final amendment (approved by the user, 2026-12-07): a second UI, the web console (`neuroroute/web`: plain

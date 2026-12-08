@@ -252,13 +252,16 @@ class MemorySettings(_Strict):
     idf_prior_records: int = Field(default=100, ge=0)   # IDF smoothing: background of N pseudo-records
 
 
-POLICIES = ("v1", "learned")
+POLICIES = ("v1", "learned", "learned+voc")   # Final Prompt 6: learned+voc = learned tier + VoC escalation
 
 
 class RouterSettings(_Strict):
     """Final Prompt 2: the learned routing layer. Policy "v1" (the rules) is unchanged and stays available."""
     default_policy: str = "v1"           # NEUROROUTE_POLICY overrides; v1 | learned
     model_file: str = ""                 # models/router/router-<data hash>.json (JSON only, never pickle)
+    # Final Prompt 6: the learned confidence (+ the VoC lambda presets): models/confidence/confidence-<hash>.json.
+    # Policy "learned+voc" decides with it; under the other policies it is shown as information when the file exists.
+    confidence_model_file: str = ""
     cost_penalty_min: float = Field(default=0.0, ge=0)        # a request's cost_penalty (lambda) must be in this
     cost_penalty_max: float = Field(default=100000.0, ge=0)   # range (USD^-1); presets come from the model file
 
@@ -514,11 +517,17 @@ def load_settings(env: Mapping[str, str] | None = None, *,
     policy = (get("NEUROROUTE_POLICY") or app.router.default_policy).lower()
     if policy not in POLICIES:
         raise ConfigError(f"NEUROROUTE_POLICY={policy!r} is not one of {', '.join(POLICIES)}")
-    if policy == "learned":
+    if policy in ("learned", "learned+voc"):
         mf = app.router.model_file
         if not mf or not (ROOT / mf).is_file():
-            raise ConfigError(f"NEUROROUTE_POLICY=learned needs the router model file (config/settings.yaml "
+            raise ConfigError(f"NEUROROUTE_POLICY={policy} needs the router model file (config/settings.yaml "
                               f"router.model_file = {mf!r} not found); build it with scripts/train_router.py")
+    if policy == "learned+voc":
+        cf = app.router.confidence_model_file
+        if not cf or not (ROOT / cf).is_file():
+            raise ConfigError(f"NEUROROUTE_POLICY=learned+voc needs the confidence model file (config/settings.yaml "
+                              f"router.confidence_model_file = {cf!r} not found); build it with "
+                              "scripts/train_confidence.py")
     public_api = _truthy(get("NEUROROUTE_PUBLIC_API"))
     code = get("DEMO_ACCESS_CODE")
     register_secret(code)

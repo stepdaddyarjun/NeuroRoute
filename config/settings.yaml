@@ -123,8 +123,11 @@ memory:            # P10 routing memory (learns from its OWN traces; never from 
   idf_prior_records: 100
 
 router:            # Final Prompt 2: learned routing layer (trained on results/matrix-*; live traffic never trains it)
-  default_policy: v1            # NEUROROUTE_POLICY=learned switches it on; v1 = the rules, unchanged
+  default_policy: v1            # NEUROROUTE_POLICY=learned | learned+voc switches it on; v1 = the rules, unchanged
   model_file: models/router/router-a69ddbf9c2a1.json   # router-2 (Final Prompt 5; router-1 was router-7636d394939f.json); named by its training-data hash
+  # Final Prompt 6: learned confidence + VoC lambda (NEUROROUTE_POLICY=learned+voc decides with it; under v1 it is
+  # shown as information only). Not promoted on test (results/cascade-1), so the default policy stays v1.
+  confidence_model_file: models/confidence/confidence-011e828e9760.json
   cost_penalty_min: 0           # a request may pass cost_penalty (lambda, per US dollar) in this range;
   cost_penalty_max: 100000      # presets normal/tight/minimal map to lambdas chosen on dev (in the model file)
 

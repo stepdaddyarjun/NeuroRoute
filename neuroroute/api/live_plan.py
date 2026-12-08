@@ -172,14 +172,15 @@ def always_strong_nodes(analysis: InputAnalysis, settings: Settings) -> list[Pla
 # ---------------------------------------------------------------- learned panel
 
 def learned_panel(model, analysis: InputAnalysis, est: ComplexityEstimate, *, lam: float | None, preset: str,
-                  policy: str, code_min_tier: str) -> dict[str, Any]:
+                  policy: str, code_min_tier: str, presets: dict[str, float] | None = None) -> dict[str, Any]:
     from neuroroute.learning.router_model import TIERS, choose_tier, feature_vector, guarded_tier
     bare = bare_expression(analysis.text) is not None if not analysis.has_image else False
-    info: dict[str, Any] = {"model_id": model.data_hash[:12], "used_for_routing": policy == "learned",
+    used = policy in ("learned", "learned+voc")
+    info: dict[str, Any] = {"model_id": model.data_hash[:12], "used_for_routing": used,
                             "note": ("p_t is a model estimate, not a calibrated probability; experimental "
-                                     "(not promoted) - routing uses " + ("this" if policy == "learned" else "the v1 rules"))}
+                                     "(not promoted) - routing uses " + ("this" if used else "the v1 rules"))}
     if lam is None:
-        presets = model.lambda_presets
+        presets = presets or model.lambda_presets
         lam_v, src = (presets[preset], f"preset {preset}") if preset in presets else (presets["normal"], "preset normal")
     else:
         lam_v, src = float(lam), "request"
@@ -252,7 +253,9 @@ def live_plan(req: PlanLiveRequest, *, settings: Settings, prices: PriceTable, p
 
     learned = None
     if router_model is not None:
-        learned = learned_panel(router_model, analysis, est, lam=req.lambda_, preset=preset,
+        presets = (planner.confidence_bundle().meta.get("lambda_presets")
+                   if settings.policy == "learned+voc" else None)   # Final Prompt 6: one lambda for router + VoC
+        learned = learned_panel(router_model, analysis, est, lam=req.lambda_, preset=preset, presets=presets,
                                 policy=settings.policy, code_min_tier=settings.app.planner.code_min_tier.value
                                 .removeprefix("llm_"))
     return {

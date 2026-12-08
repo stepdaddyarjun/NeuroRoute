@@ -603,3 +603,25 @@ code configured = every question refused. The code lives only in the page's memo
 **Hosting.** `NEUROROUTE_UI=console` -> `scripts/start_hosted.py` starts ONE process: uvicorn on `0.0.0.0:$PORT`.
 Unset = the old two processes. `render.yaml` on branch `final` = the second service `neuroroute-final`.
 
+
+## 13. Learned confidence + value-of-computation escalation (Final Prompt 6): experimental
+
+Not the default: the pre-registered promotion rule failed on TEST (results/cascade-1, PROGRESS.md). Policy "v1" is
+unchanged (`routing_diff --policy v1 --expect-zero`: 0 of 64).
+
+| part | file | what it does |
+|---|---|---|
+| evidence | `learning/evidence.py` | features of one answer + "missing" indicators (no LLM) |
+| training data | `learning/confidence_data.py` | rebuilds evidence from `results/matrix-*`; out-of-fold router prior |
+| model | `learning/confidence_model.py` | numpy logistic regression, Platt on dev, JSON only, top-3 reasons |
+| VoC | `learning/voc.py` | P_u from kNN conditional rates; escalate to argmax (P_u − q) − λ·cost_u if > 0 |
+| replay | `learning/cascade.py`, `scripts/eval_cascade.py` | strategies replayed on real matrix answers |
+| live | `learning/live_confidence.py`, `execution/graph.py` | attaches `ConfidenceReport.learned` / `.voc` |
+| second sample | `matrix/consistency.py`, `scripts/collect_consistency.py` | offline only (temperature 0.7 SMALL) |
+
+**Live flow.** After each evaluation the graph scores the answer with the bundle's `live` variant (no verifier, no
+second sample) when `router.confidence_model_file` exists. Under "learned+voc" it decides: accepted = learned
+probability ≥ threshold and no blocking heuristic failure; otherwise VoC picks the target (may skip medium), passed to
+`escalation.decide(target_tier=...)`; at most one escalation, budget-checked; "not worth it" stops with
+`termination_reason=not_worth_escalating`. high_risk and bare arithmetic keep the v1 rules. Under any other policy
+both are attached with `decides=false` (information only); errors there are logged, never raised.

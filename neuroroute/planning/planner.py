@@ -149,6 +149,7 @@ class Planner:
         self.cfg = settings.app.planner
         self.prices = prices
         self._router = router          # policy "learned": loaded from router.model_file on first use
+        self._bundle = None            # Final Prompt 6: confidence model (router.confidence_model_file), lazily
 
     # ------------------------------------------------------------ learned router (Final Prompt 2)
     def router(self) -> "RouterModel":
@@ -162,7 +163,40 @@ class Planner:
             self._router = load_router(ROOT / mf)
         return self._router
 
+    def confidence_bundle(self):
+        """Final Prompt 6: the learned-confidence models (JSON). Raises ConfigError when the file is missing."""
+        if self._bundle is None:
+            from neuroroute.core.config import ROOT
+            from neuroroute.learning.confidence_model import load_bundle
+            cf = self.settings.app.router.confidence_model_file
+            if not cf or not (ROOT / cf).is_file():
+                raise ConfigError(f"confidence model file {cf!r} not found (build it with "
+                                  "scripts/train_confidence.py)")
+            self._bundle = load_bundle(ROOT / cf)
+        return self._bundle
+
+    def has_confidence_model(self) -> bool:
+        from neuroroute.core.config import ROOT
+        cf = self.settings.app.router.confidence_model_file
+        return bool(cf) and (ROOT / cf).is_file()
+
+    def voc_cost_penalty(self, preset: str, requested: float | None) -> tuple[float, str]:
+        """lambda for the learned+voc policy: the request's, else the confidence bundle's dev-chosen preset (ONE
+        lambda for the router and VoC, as written in the promotion rule)."""
+        rc = self.settings.app.router
+        if requested is not None:
+            if not rc.cost_penalty_min <= requested <= rc.cost_penalty_max:
+                raise ValueError(f"cost_penalty must be between {rc.cost_penalty_min:g} and "
+                                 f"{rc.cost_penalty_max:g} (per US dollar)")
+            return float(requested), "request"
+        presets = self.confidence_bundle().meta.get("lambda_presets") or {}
+        if preset in presets:
+            return float(presets[preset]), f"preset {preset} (learned+voc, chosen on dev)"
+        return float(presets["normal"]), f"preset normal (no lambda for preset {preset})"
+
     def cost_penalty(self, preset: str, requested: float | None) -> tuple[float, str]:
+        if self.settings.policy == "learned+voc":
+            return self.voc_cost_penalty(preset, requested)
         rc = self.settings.app.router
         if requested is not None:
             if not rc.cost_penalty_min <= requested <= rc.cost_penalty_max:
@@ -350,7 +384,7 @@ class Planner:
         policy = self.settings.policy
         if cost_penalty is not None:
             overrides["cost_penalty"] = float(cost_penalty)
-            if policy == "learned":
+            if policy in ("learned", "learned+voc"):
                 self.cost_penalty(preset, cost_penalty)          # range check before any work
 
         t = analysis.transcription
@@ -406,7 +440,7 @@ class Planner:
 
         # Final Prompt 2, policy "learned": the learned router picks the answering tier (rules still win).
         learned_info = None
-        if policy == "learned":
+        if policy in ("learned", "learned+voc"):
             rule_tier = None if (has_image or bare is not None) else (math_tier if math_plan else tier)
             learned_info = self._learned(analysis, est, rule_tier, has_image=has_image, bare=bare is not None,
                                     preset=preset, requested=cost_penalty)

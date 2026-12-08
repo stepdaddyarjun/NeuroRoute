@@ -264,6 +264,94 @@ function final1Part(F1) {
   ];
 }
 
+// ---------------------------------------------------------------- Final Prompt 6: results/cascade-1
+
+const CASCADE_ROWS = [
+  ["no_escalation", "no escalation (v1 tier)"], ["v1_fixed", "v1 fixed escalation (default)"],
+  ["v1_voc", "v1 tier + VoC escalation"], ["learned_voc", "learned router + VoC (candidate)"],
+  ["learned_only", "learned router, no escalation"], ["always_escalate", "always escalate one tier"],
+  ["learned_voc_full", "learned + VoC, + verifier + 2nd sample (info)"], ["oracle", "oracle (hindsight)"],
+];
+const RC_SERIES = [
+  ["v1_heuristic", "v1 heuristic confidence", "var(--c-esc)"],
+  ["live", "learned confidence (live evidence)", "var(--accent)"],
+  ["full", "learned (+ verifier + 2nd sample)", "var(--c-ok)"],
+];
+
+// risk-coverage: accept the most confident answers first; risk = share of the accepted ones that are wrong
+export function riskCoverageChart(conf) {
+  const W = 560, H = 300, m = { t: 14, r: 16, b: 46, l: 56 };
+  const series = RC_SERIES.map(([k, label, color]) => [k === "v1_heuristic" ? conf.v1_heuristic : (conf.variants || {})[k], label, color])
+    .filter(([d]) => d && (d.points || []).length);
+  const maxR = Math.max(0.05, ...series.flatMap(([d]) => d.points.map((p) => p[1]))) * 1.1;
+  const x = linear(0, 1, m.l, W - m.r), y = linear(0, maxR, H - m.b, m.t);
+  const svg = svgRoot(W, H, "Risk-coverage curves of the learned and the v1 heuristic confidence");
+  const pc = (v) => String(Math.round(v * 100));
+  const plot = axes(svg, { W, H, m, x: { scale: x, ticks: niceTicks(0, 1, 5), fmt: pc }, y: { scale: y, ticks: niceTicks(0, maxR, 5), fmt: pc },
+    xTitle: "SHARE OF ANSWERS ACCEPTED (%)", yTitle: "SHARE OF THOSE THAT ARE WRONG (%)" });
+  for (const [d, label, color] of series) {
+    let path = `M${x(0).toFixed(1)},${y(d.points[0][1]).toFixed(1)}`;
+    for (const [c, r] of d.points) path += ` H${x(c).toFixed(1)} V${y(r).toFixed(1)}`;
+    plot.append(withTip(paint(s("path", { class: "curve", d: path }), { stroke: color }),
+      [["confidence", label], ["AUROC", fmt.num(d.auroc, 3)], ["AURC (lower = better)", fmt.num(d.aurc, 3)]]));
+  }
+  const base = conf.v1_heuristic && conf.v1_heuristic.base_risk;
+  if (base !== null && base !== undefined) plot.append(s("line", { class: "diag", x1: x(0), y1: y(base), x2: x(1), y2: y(base) }));
+  const leg = h("div", { class: "nr-legend", "aria-hidden": "true" }, ...series.map(([, label, color]) => {
+    const i = h("i");
+    i.style.background = color;
+    return h("span", {}, i, label);
+  }));
+  return { svg, legend: leg };
+}
+
+function ci(a) {
+  return a && a[0] !== null && a[0] !== undefined ? `${a[0] >= 0 ? "+" : ""}${a[0].toFixed(1)} .. ${a[1] >= 0 ? "+" : ""}${a[1].toFixed(1)}` : "–";
+}
+
+export function cascadePart(C) {
+  const S = C.strategies || {}, cmp = C.compare || {}, P = C.promotion || {}, conf = C.confidence || {};
+  const rows = CASCADE_ROWS.filter(([k]) => S[k]).map(([k, label]) => {
+    const b = cmp[k];
+    return [label, fmt.pct(S[k].accuracy), fmt.usd(S[k].cost), fmt.pct(S[k].escalation_rate, 0),
+      b ? `${b.acc_diff_points >= 0 ? "+" : ""}${b.acc_diff_points.toFixed(1)} pts (CI ${ci(b.acc_ci95)})` : (k === "v1_fixed" ? "reference" : "–")];
+  });
+  const confRows = [["v1 heuristic (not a probability)", conf.v1_heuristic],
+    ...["live", "full", "no_verifier", "no_consistency", "no_prior"].map((k) => [`learned · ${k}`, (conf.variants || {})[k]])]
+    .filter(([, d]) => d).map(([name, d]) => [name, fmt.num(d.auroc, 3),
+      d.auroc_ci ? `${fmt.num(d.auroc_ci[0], 2)} .. ${fmt.num(d.auroc_ci[1], 2)}` : "–",
+      d.diff_vs_v1 !== undefined ? `${d.diff_vs_v1 >= 0 ? "+" : ""}${fmt.num(d.diff_vs_v1, 3)} (${fmt.num(d.diff_ci[0], 2)} .. ${fmt.num(d.diff_ci[1], 2)})` : "–",
+      fmt.num(d.ece, 3), fmt.num(d.aurc, 3)]);
+  const rc = riskCoverageChart(conf);
+  const dv = ((C.differences || {}).learned_voc) || {};
+  const dv1 = ((C.differences || {}).v1_voc) || {};
+  const n = (o) => (o && o.n) || 0;
+  const verdict = P.promote ? "PROMOTED" : "NOT PROMOTED: v1 stays the default";
+  return [
+    section(10, "Confidence + escalation", { lead: "Learned confidence and value of computation: ", emph: P.promote ? "promoted" : "not promoted", tail: "" }),
+    h("div", { class: "nr-caveats", role: "note" }, h("h3", {}, "READ THIS FIRST"), h("ul", {},
+      h("li", {}, `Promotion rule (written before training): ${verdict}. CI lower bound ${fmt.num(P.ci_lower_points, 1)} points vs v1; ` +
+        `${P.cheaper ? "cheaper" : "not cheaper"} than v1.`),
+      h("li", {}, `${C.n_questions} test questions (${conf.n_rows} answers, ${conf.n_wrong} of them wrong): every CI is wide. ` +
+        `This was look number ${C.test_look || "?"} at the test split.`),
+      h("li", {}, "Replayed from real outcome-matrix answers; costs are estimated at reference prices (billed $0)."),
+      h("li", {}, `${C.confidence_label || "learned confidence, calibrated on dev"}. "live" = only evidence the running system has; ` +
+        `"full" adds the verifier verdict and a second small answer (${C.second_samples} test questions).`))),
+    table(["strategy (λ chosen on dev)", "accuracy", "est. cost / question", "escalated", "vs v1 fixed (paired bootstrap)"], rows, [1, 2, 3, 4]),
+    h("p", { class: "nr-caption" }, `λ = ${fmt.num(C.lambda, 0)} per USD for learned + VoC, ${fmt.num(C.lambda_v1_voc, 0)} for v1 + VoC (both chosen on dev). `,
+      `Where the learned+VoC policy and v1's fixed rule disagreed: VoC skipped medium on ${n(dv.voc_skipped_medium)} question(s), ` +
+      `declined where v1 escalated on ${n(dv.voc_declined_where_v1_escalated)}, escalated where v1 did not on ${n(dv.voc_escalated_where_v1_did_not)}. ` +
+      `v1 + VoC escalated where v1 did not on ${n(dv1.voc_escalated_where_v1_did_not)} question(s). `, tag("real"), " ", tag("estimated")),
+    h("div", { class: "nr-chartgrid" },
+      add2(h("div", { class: "nr-chartcard" }, h("h3", { class: "nr-h3" }, "Risk-coverage: ", h("em", {}, "accept the surest answers first")),
+        rc.svg, rc.legend, h("p", { class: "nr-caption" }, "A good confidence keeps the line low on the left. AURC = average height (lower is better). ",
+          "The dashed line = the error rate when everything is accepted. ", tag("real")))),
+      add2(h("div", { class: "nr-chartcard" }, h("h3", { class: "nr-h3" }, "Can it tell ", h("em", {}, "right from wrong?")),
+        table(["confidence", "AUROC", "95% CI", "vs v1 (CI)", "ECE", "AURC"], confRows, [1, 2, 3, 4, 5]),
+        h("p", { class: "nr-caption" }, "AUROC = chance a right answer scores above a wrong one (0.5 = a coin). Paired bootstrap over questions, 10,000 resamples. ", tag("real"))))),
+  ];
+}
+
 // the router-2 / router-1 switch (only when both runs are on the server)
 function routerSwitch(box, data) {
   const names = data.routers_available || [];
@@ -303,6 +391,8 @@ export async function renderProof(box, router = null) {
   }
   if (F1) out.push(...final1Part(F1));
   else out.push(h("p", { class: "nr-hint" }, "The final benchmark summary (results/final-1) is not on this server."));
+  if (data.cascade) out.push(...cascadePart(data.cascade));
+  else out.push(h("p", { class: "nr-hint" }, "The confidence + escalation results (results/cascade-1) are not on this server."));
   if (data.note) out.push(h("p", { class: "nr-caption" }, data.note));
   box.replaceChildren(...out);
   return true;

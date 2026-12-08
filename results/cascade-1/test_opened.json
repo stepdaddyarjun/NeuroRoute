@@ -1,0 +1,20 @@
+{
+ "opened_utc": "2026-12-07T23:54:16+00:00",
+ "model_file": "models/confidence/confidence-011e828e9760.json",
+ "router_file": "models/router/router-a69ddbf9c2a1.json",
+ "selection_sha256": "7eca5bb2f5dce979c2fa697e73b7d4ca9f13f52229e67eda05f50fb0634211b4",
+ "earlier_test_reads": [
+  {
+   "run": "router-1",
+   "opened_utc": "2026-12-06T21:36:40+00:00",
+   "model_file": "models/router/router-7636d394939f.json"
+  },
+  {
+   "run": "router-2",
+   "opened_utc": "2026-12-07T22:57:17+00:00",
+   "model_file": "models/router/router-a69ddbf9c2a1.json"
+  }
+ ],
+ "look": 3,
+ "note": "written BEFORE the test split was read; this folder reads the test split exactly once"
+}

@@ -337,3 +337,21 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; background: v
 @media (prefers-reduced-motion: reduce) {
   .nr-flow .node.running .ring { animation: none !important; opacity: 0.9; }
 }
+
+/* ---------------------------------------------------------------- Final Prompt 6: learned confidence + VoC */
+.nr-learnedconf, .nr-voc { border: 1.5px solid var(--line); background: var(--bg2); padding: 16px 20px; margin-top: 22px;
+  animation: nr-fadeup 500ms var(--ease) both; }
+.nr-learnedconf .hd, .nr-voc .hd { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+.nr-learnedconf .big { display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; }
+.nr-learnedconf .big strong { font-family: var(--serif-display); font-size: 54px; line-height: 1; color: var(--ink); }
+.nr-learnedconf .big span { font-family: var(--serif-body); font-size: 16px; color: var(--ink2); }
+.nr-reasons { display: flex; flex-direction: column; gap: 4px; margin: 12px 0 8px 0; }
+.nr-reason { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 12px; align-items: baseline;
+  font-family: var(--mono); font-size: 12.5px; color: var(--ink); }
+.nr-reason .d { font-weight: 700; text-align: right; }
+.nr-reason.up .d { color: var(--c-ok); }
+.nr-reason.down .d { color: var(--c-fail); }
+.nr-voc .sentence { font-family: var(--serif-body); font-size: 17px; color: var(--ink); margin: 12px 0 6px 0; }
+.nr-voctable tr.chosen td { font-weight: 700; }
+.nr-voctable td.pos { color: var(--c-ok); }
+.nr-voctable td.neg { color: var(--c-fail); }
