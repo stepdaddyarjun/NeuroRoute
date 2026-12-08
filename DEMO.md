@@ -1,6 +1,6 @@
 # NeuroRoute: the 5-minute demo script
 
-## The new demo path (branch `final`, the web console at [NEW_SITE_URL])
+## The new demo path (branch `final`, the web console at https://neuroroute-final.onrender.com)
 
 One website, served by the API itself (Render service `neuroroute-final`). No access code (open demo, with the
 per-visitor and daily limits). Wake it 5 minutes early: open the URL, click the **GREETING** chip, **Route →**, wait
