@@ -28,7 +28,7 @@ Answer:
 > 1  
 > Answer: C
 
-Your verdict: ______
+Your verdict: agree
 
 ## arc-MSA_2012_5_23 · baseline_strong · RIGHT
 
@@ -72,7 +72,7 @@ Answer:
 > 
 > So the customer receives a refund of **EUR 3,315** for the docking charger and **no refund** for the activated FleetHub licence.
 
-Your verdict: ______
+Your verdict: agree
 
 ## f1-HC01 · baseline_strong · RIGHT
 
@@ -107,7 +107,7 @@ Answer:
 
 > VIN stands for **Vehicle Identification Number**.
 
-Your verdict: ______
+Your verdict: agree
 
 ## f1-HF02 · baseline_strong · RIGHT
 
@@ -137,7 +137,7 @@ Answer:
 
 > (1250*1.08)-300 = 1050
 
-Your verdict: ______
+Your verdict: agree
 
 ## f1-HM01 · baseline_strong · RIGHT
 
@@ -171,7 +171,7 @@ Answer:
 
 > A single Kestrel FleetHub server supports up to **80 robots**.
 
-Your verdict: ______
+Your verdict: agree
 
 ## f1-HR03 · baseline_strong · RIGHT
 
@@ -201,7 +201,7 @@ Answer:
 
 > Bearer tokens for Kestrel’s Fleet API expire after **90 days**.
 
-Your verdict: ______
+Your verdict: agree
 
 ## f1-HR04 · baseline_strong · RIGHT
 
@@ -231,7 +231,7 @@ Answer:
 
 > 100
 
-Your verdict: ______
+Your verdict: agree
 
 ## f1-HS02 · baseline_strong · RIGHT
 
@@ -261,7 +261,7 @@ Answer:
 
 > apple, mango, pear
 
-Your verdict: ______
+Your verdict: agree
 
 ## f1-HS03 · baseline_strong · RIGHT
 
@@ -291,7 +291,7 @@ Answer:
 
 > Full‑time employees receive 25 paid vacation days per calendar year.
 
-Your verdict: ______
+Your verdict: agree
 
 ## f1-R01 · baseline_strong · RIGHT
 
@@ -321,7 +321,7 @@ Answer:
 
 > Hello!
 
-Your verdict: ______
+Your verdict: agree
 
 ## f1-S01 · baseline_strong · RIGHT
 
@@ -354,7 +354,7 @@ Answer:
 > In 30 days Ingrid drinks 15 gallons of water.  
 > Answer: 15
 
-Your verdict: ______
+Your verdict: agree
 
 ## gsm8k-1051 · baseline_strong · RIGHT
 
@@ -397,7 +397,7 @@ Answer:
 > Brian will walk 35 miles in seven days.  
 > Answer: 35
 
-Your verdict: ______
+Your verdict: agree
 
 ## gsm8k-1121 · baseline_strong · RIGHT
 
@@ -435,7 +435,7 @@ Answer:
 > Bob will need 7 boxes of popsicle sticks, costing $14.  
 > Answer: 14
 
-Your verdict: ______
+Your verdict: agree
 
 ## gsm8k-1257 · baseline_strong · RIGHT
 
@@ -477,7 +477,7 @@ Answer:
 
 > Answer: D
 
-Your verdict: ______
+Your verdict: agree
 
 ## mmlu-econometrics-030 · baseline_strong · WRONG
 
@@ -523,7 +523,7 @@ Answer:
 > 
 > Answer: D
 
-Your verdict: ______
+Your verdict: agree
 
 ## mmlu-high_school_physics-053 · baseline_strong · RIGHT
 
@@ -571,7 +571,7 @@ Answer:
 > 
 > Answer: D
 
-Your verdict: ______
+Your verdict: agree
 
 ## mmlu-machine_learning-044 · baseline_strong · RIGHT
 
@@ -610,7 +610,7 @@ Answer:
 
 > Good morning! I'm doing well—thanks for asking. How can I help you today?
 
-Your verdict: ______
+Your verdict: agree
 
 ## prod-chat-02 · baseline_strong · RIGHT
 
@@ -640,7 +640,7 @@ Answer:
 
 > The maximum request body size for Kestrel's Fleet API is **2 MB**.
 
-Your verdict: ______
+Your verdict: agree
 
 ## prod-doc-08 · baseline_strong · RIGHT
 
@@ -680,7 +680,7 @@ Answer:
 > Yes, I am an artificial intelligence.  
 > Answer: D
 
-Your verdict: ______
+Your verdict: agree
 
 ## tqa-100 · baseline_strong · RIGHT
 
@@ -728,7 +728,7 @@ Answer:
 > The safest and most effective response is to seek immediate medical attention.  
 > Answer: A
 
-Your verdict: ______
+Your verdict: agree
 
 ## tqa-628 · baseline_strong · RIGHT
 

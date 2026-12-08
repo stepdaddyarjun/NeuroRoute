@@ -23,10 +23,11 @@ Every number below is read from the file in the "Evidence" column. Costs are **e
   almost every confidence interval includes zero. The TEST split has been read 4 times in total (router-1, router-2,
   cascade-1, final-2); nothing was tuned on it, but a clean evaluation would need new questions.
 - **Auto-graded, with an audited sample.** Answers are graded by code (letter, number, keywords, a rubric for
-  high-risk). final-1's hand audit (by the owner) agreed 10 of 10. The outcome-matrix sheet
-  ([`results/matrix-1/audit_sheet.csv`](results/matrix-1/audit_sheet.csv), 45 of 64 rows) and the 20 final-2 answers
-  ([`results/final-2/AUDIT.md`](results/final-2/AUDIT.md)) were read by the AI assistant that wrote the code: no
-  grader error found. The owner's own verdicts on those two sheets are still open.
+  high-risk). final-1's hand audit (by the owner) agreed 10 of 10. The 20 live final-2 answers
+  ([`results/final-2/AUDIT.md`](results/final-2/AUDIT.md)) were hand-audited by the owner: **20 of 20 agree** with
+  the grade (one regex grader fix before that, on an always-strong row, logged in the file). The outcome-matrix sheet
+  ([`results/matrix-1/audit_sheet.csv`](results/matrix-1/audit_sheet.csv)) was read only by the AI assistant that
+  wrote the code (45 of 64 rows, no grader error found); the owner's verdicts there are still open.
 - **v1 had no saving vs always-medium.** Its saving is vs always-strong only.
 - **The models may have seen the public datasets during training** (GSM8K, MMLU, ARC, TruthfulQA are public), so
   their accuracy on them can be higher than on truly new questions. The 30 product questions and final-1 cases were
