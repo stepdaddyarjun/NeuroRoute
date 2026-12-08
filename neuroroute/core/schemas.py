@@ -8,7 +8,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 
 class Strict(BaseModel):
@@ -264,6 +264,9 @@ class FeatureHit(Strict):
     name: str
     weight: float
     evidence: str
+    # Final Prompt 3: character [start, end) of the words that fired this feature (filled by /plan/live only;
+    # default [] so old traces still load).
+    spans: list[tuple[int, int]] = Field(default_factory=list)
 
 
 class ComplexityEstimate(Strict):
@@ -415,6 +418,26 @@ class MemoryInfluence(Strict):
     reason: str
 
 
+class LearnedInfluence(Strict):
+    """What the learned router (policy "learned", Final Prompt 2) saw and chose for one plan. p_t is a model
+    estimate of P(correct | question, tier); c_t is the estimated cost at reference prices (USD)."""
+    policy: str = "learned"
+    model_id: str                           # data hash prefix of the router model file
+    cost_penalty: float                     # lambda (per USD): LOW = willing to pay more
+    lambda_source: str                      # "preset normal" | "request"
+    applied: bool                           # False = a rule decided (image, bare arithmetic)
+    rule_tier: str | None = None            # v1's tier for the answering step
+    learned_tier: str | None = None         # argmax_t p_t - lambda * c_t
+    guarded_tier: str | None = None         # after the guardrails (high_risk -> strong, code floor)
+    planned_tier: str | None = None         # in the final plan (after the budget fit, which has the last word)
+    p: dict[str, float] = Field(default_factory=dict)
+    c: dict[str, float] = Field(default_factory=dict)
+    neighbours: list[str] = Field(default_factory=list)          # ids of the (at most 5) nearest training questions
+    neighbour_similarity: list[float] = Field(default_factory=list)
+    cost_source: str = ""                   # knn | category | global
+    reason: str
+
+
 def topological_order(nodes: list[PlanNode]) -> list[str]:
     """Kahn's algorithm. Keeps the plan's listed order among ready nodes. Raises on cycles."""
     ids = [n.id for n in nodes]
@@ -468,6 +491,8 @@ class ExecutionPlan(Strict):
     overrides: dict[str, str | float] = Field(default_factory=dict)
     stopping_conditions: list[StoppingCondition] = Field(min_length=1)
     memory: MemoryInfluence | None = None   # P10: None = memory was not consulted for this plan
+    policy: str = "v1"                      # Final Prompt 2: v1 (rules) | learned
+    learned: LearnedInfluence | None = None   # policy "learned" only
 
     @model_validator(mode="after")
     def _validate_graph(self) -> "ExecutionPlan":
@@ -538,6 +563,8 @@ class TerminationReason(StrEnum):
     unrecoverable_error = "unrecoverable_error"
     baseline_complete = "baseline_complete"   # fixed pipelines have no confidence loop
     no_fix_available = "no_fix_available"     # low confidence, but no escalation step could change anything
+    not_worth_escalating = "not_worth_escalating"   # Final Prompt 6 (policy learned+voc): VoC said a higher tier
+                                                    # would not raise the chance of a right answer enough for its cost
     empty_transcript = "empty_transcript"     # Session 2: the recording had no speech; no model ran after it
     audio_too_long = "audio_too_long"         # Session 2: a non-WAV recording turned out longer than allowed
 
@@ -559,6 +586,14 @@ class RouteRequest(Strict):
     request_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
     use_memory: bool | None = None   # P10: None = settings memory.enabled; false = neither read nor write memory
     no_cache: bool = False           # reliability session: skip the API's answer cache ("Run fresh")
+    # Final Prompt 2: lambda for policy "learned" (per USD; low = pay more for accuracy). Range checked against
+    # config router.cost_penalty_min/max; ignored under policy v1 (recorded in overrides).
+    # Final Prompt 3: "lambda" is accepted as another name for cost_penalty.
+    cost_penalty: float | None = Field(default=None, ge=0.0, le=1e6,
+                                       validation_alias=AliasChoices("cost_penalty", "lambda"))
+    # Final Prompt 3 knobs: the effective budget is the SMALLER of the preset and the knob (a knob only tightens).
+    max_cost_usd: float | None = Field(default=None, ge=0.0001, le=0.01)
+    deadline_ms: int | None = Field(default=None, ge=1000, le=60000)
 
     @model_validator(mode="after")
     def _not_empty(self) -> "RouteRequest":
@@ -631,6 +666,29 @@ class EscalationRecord(Strict):
     budget_problems: list[str] = Field(default_factory=list)
 
 
+# ---------------------------------------------------------------- stop ledger (Final Prompt 3)
+
+class StopRule(StrEnum):
+    confident_enough = "confident_enough"
+    verified = "verified"
+    max_escalations_reached = "max_escalations_reached"
+    budget_exhausted = "budget_exhausted"
+    deadline_reached = "deadline_reached"
+    no_better_option = "no_better_option"
+    error = "error"
+    fixed_pipeline = "fixed_pipeline"       # baselines: one fixed plan, no confidence check (approved addition)
+    not_worth_it = "not_worth_it"           # Final Prompt 6: value of computation said stop (policy learned+voc)
+
+
+class StopDecision(Strict):
+    """Why the run stopped, in one plain sentence plus the numbers behind it. Computed from the existing
+    termination logic after the fact; it never changes a decision."""
+    rule: StopRule
+    termination_reason: str
+    sentence: str
+    numbers: dict[str, float | int | str | None] = Field(default_factory=dict)
+
+
 # ---------------------------------------------------------------- confidence (P4)
 
 CONFIDENCE_LABEL = "heuristic confidence (not a calibrated probability)"
@@ -653,6 +711,53 @@ class SignalResult(Strict):
     detail: str = ""
 
 
+LEARNED_CONFIDENCE_LABEL = "learned confidence, calibrated on dev"
+
+
+class ConfidenceReason(Strict):
+    """One piece of evidence and how much it moved the learned confidence (vs its training average)."""
+    group: str
+    label: str
+    delta: float
+
+
+class LearnedConfidence(Strict):
+    """Final Prompt 6: P(correct | evidence) for this answer from the learned confidence model."""
+    label: str = LEARNED_CONFIDENCE_LABEL
+    model_id: str                         # data hash prefix of the confidence model file
+    variant: str                          # "live": only evidence the running system has
+    tier: str                             # small | medium | strong (the answering tier)
+    probability: float = Field(ge=0.0, le=1.0)
+    prior_p: float = Field(ge=0.0, le=1.0)   # the learned router's pre-answer p_t for this tier
+    reasons: list[ConfidenceReason] = Field(default_factory=list)   # top 3 by size
+    decides: bool = False                 # True only under policy learned+voc; otherwise information
+
+
+class VoCCandidateRecord(Strict):
+    tier: str
+    p_right_if_right: float
+    p_right_if_wrong: float
+    p_u: float                            # chance the higher tier's answer is right
+    gain: float                           # p_u - q
+    cost: float                           # estimated USD at reference prices
+    penalty: float                        # lambda * cost
+    net: float                            # gain - penalty
+
+
+class VoCRecord(Strict):
+    """Final Prompt 6: the value-of-computation arithmetic after one answer."""
+    from_tier: str
+    q: float
+    cost_penalty: float                   # lambda, per USD
+    lambda_source: str
+    choice: str | None = None             # tier to escalate to; None = stop
+    escalate: bool = False
+    sentence: str
+    neighbours: int = 0
+    candidates: list[VoCCandidateRecord] = Field(default_factory=list)
+    decides: bool = False                 # True only under policy learned+voc (and VoC applies to this plan)
+
+
 class ConfidenceReport(Strict):
     label: str = CONFIDENCE_LABEL
     plan_id: str
@@ -663,6 +768,8 @@ class ConfidenceReport(Strict):
     failed_signals: list[str]
     blocking_failures: list[str]
     reason: str
+    learned: LearnedConfidence | None = None   # Final Prompt 6 (None: no model file, or not a text-tier answer)
+    voc: VoCRecord | None = None               # Final Prompt 6 (None: VoC does not apply to this answer)
 
 
 class AttemptRecord(Strict):
@@ -718,6 +825,9 @@ class Trace(Strict):
     cached: bool = False                    # this request was answered from the API's answer cache (0 calls, $0)
     cached_from_request_id: str | None = None
     cached_age_s: float | None = None
+    # Final Prompt 3.
+    stop_decision: StopDecision | None = None
+    view_token_sha256: str | None = None    # hash of the response's view_token (the token itself is never stored)
 
 
 InputAnalysis.model_rebuild()

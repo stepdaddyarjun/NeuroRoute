@@ -48,6 +48,10 @@ class ErrorType(StrEnum):
     demo_busy = "demo_busy"                # the demo's per-minute limit (all visitors together)
     demo_daily_limit = "demo_daily_limit"  # the demo's per-day limit (all visitors together)
     demo_admin_off = "demo_admin_off"      # an admin endpoint (e.g. /memory/reset) in the public demo
+    client_busy = "client_busy"            # Final Prompt 3: this visitor's per-minute limit (public API)
+    client_daily_limit = "client_daily_limit"  # Final Prompt 3: this visitor's per-day limit (public API)
+    too_fast = "too_fast"                  # Final Prompt 3: /plan/live called more than 15 times a second
+    access_code_required = "access_code_required"  # Final Prompt 4: DEMO_REQUIRE_ACCESS and no / a wrong X-Demo-Code
     unknown = "unknown"
 
 
@@ -174,6 +178,22 @@ CATALOGUE: dict[ErrorType, tuple[str, str, str]] = {
         "This action is turned off in the public demo.",
         "It would change the demo for every visitor.",
         "Run NeuroRoute on your own computer to use it."),
+    ErrorType.client_busy: (
+        "You're asking questions quickly.",
+        "To keep the free demo fair, each visitor can ask only a few questions per minute.",
+        "Try again in {n} s."),
+    ErrorType.client_daily_limit: (
+        "You've reached today's limit for this demo.",
+        "To keep the free demo fair, each visitor has a daily question limit.",
+        "Come back tomorrow, or run NeuroRoute on your own computer."),
+    ErrorType.too_fast: (
+        "The live preview is being asked too often.",
+        "The preview allows a limited number of updates per second per visitor.",
+        "Slow down a little; the preview catches up on the next keystroke."),
+    ErrorType.access_code_required: (
+        "This demo needs an access code to run questions.",
+        "Running a question calls real AI models, so the public link asks for the code the team shared.",
+        "Type the access code in the box above the question. The live preview, Benchmark, Traces and Ops pages work without it."),
     ErrorType.unknown: (
         "Something unexpected went wrong.",
         "The details are below.",

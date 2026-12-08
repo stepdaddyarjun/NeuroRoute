@@ -1,0 +1,53 @@
+{
+  "batches": [
+    {
+      "started_utc": "2026-12-06T20:02:16+00:00",
+      "pilot": true,
+      "max_questions": null
+    },
+    {
+      "started_utc": "2026-12-06T20:04:38+00:00",
+      "pilot": false,
+      "max_questions": null
+    },
+    {
+      "started_utc": "2026-12-07T22:42:54+00:00",
+      "pilot": false,
+      "max_questions": null
+    }
+  ],
+  "run_id": "matrix-1",
+  "protocol": "forced_tier_v1",
+  "mock": false,
+  "roles": {
+    "small": {
+      "model": "openai/gpt-oss-20b",
+      "reasoning_effort": "low"
+    },
+    "medium": {
+      "model": "openai/gpt-oss-120b",
+      "reasoning_effort": "low"
+    },
+    "strong": {
+      "model": "openai/gpt-oss-120b",
+      "reasoning_effort": "medium"
+    },
+    "verifier": {
+      "model": "qwen/qwen3.8-27b",
+      "reasoning_effort": "none"
+    }
+  },
+  "max_tokens_by_role": {
+    "small": 512,
+    "medium": 1024,
+    "strong": 4096,
+    "vision": 512,
+    "verifier": 512
+  },
+  "fallback": false,
+  "cache": false,
+  "memory": false,
+  "escalation": false,
+  "limits_source": "https://console.groq.com/docs/rate-limits (read 2026-12-07)",
+  "notes": "v1 plan, tools kept (retrieval once per question), every model step forced to the tier, verification off, verifier verdict on the SMALL answer only"
+}

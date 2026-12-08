@@ -1,0 +1,14 @@
+{
+ "opened_utc": "2026-12-07T22:57:17+00:00",
+ "model_file": "models/router/router-a69ddbf9c2a1.json",
+ "selection_sha256": "f160cfe8714d00e100918b53343f56fdf86005ff911d7a321483a133863a2c11",
+ "earlier_test_reads": [
+  {
+   "run": "router-1",
+   "opened_utc": "2026-12-06T21:36:40+00:00",
+   "model_file": "models/router/router-7636d394939f.json",
+   "n_questions": 45
+  }
+ ],
+ "note": "written BEFORE the test split was read; this folder reads the test split exactly once"
+}

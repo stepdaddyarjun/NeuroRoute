@@ -31,6 +31,9 @@ SECRETS = {"GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_COMPATIBLE_API_KEY", "DEMO_
 # render.yaml may differ from .env.example only here (your Session 4 decision: the benchmark's effort)
 RENDER_OVERRIDES = {"STRONG_LLM_REASONING_EFFORT": "high", "NEUROROUTE_MOCK": "false", "NEUROROUTE_PUBLIC_DEMO": "true"}
 # ... and the Gemini backups (your decision after Session 5: backups on for the public demo)
+# ... and Final Prompt 4: render.yaml on branch final describes the SECOND service (one process, public API)
+RENDER_OVERRIDES |= {"NEUROROUTE_UI": "console", "NEUROROUTE_PUBLIC_API": "true", "NEUROROUTE_TRUST_PROXY": "true",
+                     "DEMO_REQUIRE_ACCESS": "false"}
 RENDER_OVERRIDES |= {f"{r}_LLM_FALLBACK_{k}": v for r in ("SMALL", "MEDIUM", "STRONG", "VISION", "VERIFIER")
                      for k, v in (("PROVIDER", "gemini"), ("MODEL", "gemini-3-flash-preview"))}
 
@@ -93,7 +96,8 @@ def test_render_yaml_is_one_free_python_web_service():
     assert (s["type"], s["runtime"], s["plan"]) == ("web", "python", "free")
     assert s["buildCommand"] == "pip install -r requirements.txt"
     assert s["startCommand"] == "python scripts/start_hosted.py"
-    assert s["healthCheckPath"] == "/_stcore/health"
+    # Final Prompt 4: this file (branch final) is the second service: API + web console in one process
+    assert (s["name"], s["branch"], s["healthCheckPath"]) == ("neuroroute-final", "final", "/health")
 
 
 def test_render_python_version_is_fully_qualified_and_ours():
@@ -114,8 +118,11 @@ def test_render_vars_exist_in_env_example_with_the_same_values():
 
 def test_render_has_no_secret_values():
     by_key = {v["key"]: v for v in _render_vars()}
-    for key in ("GROQ_API_KEY", "GEMINI_API_KEY", "DEMO_ACCESS_CODE"):
+    for key in ("GROQ_API_KEY", "GEMINI_API_KEY"):
         assert by_key[key] == {"key": key, "sync": False}
+    # neuroroute-final is an open demo (2026-12-08): no access code entry; if one is ever added, it has no value
+    assert by_key.get("DEMO_ACCESS_CODE", {"key": "DEMO_ACCESS_CODE", "sync": False}) == {"key": "DEMO_ACCESS_CODE",
+                                                                                        "sync": False}
     for v in _render_vars():
         if v["key"] in SECRETS or re.search(r"KEY|SECRET|TOKEN|PASSWORD|CODE", v["key"]):
             assert "value" not in v, f"{v['key']} must not have a value in render.yaml"

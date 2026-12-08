@@ -48,13 +48,19 @@ _SENSITIVE_KEY = re.compile(
     r"(?i)^(?:.*[_\-])?(api[_\-]?key|authorization|token|access[_\-]?token|auth[_\-]?token|secret|password)$")
 
 
+# Final Prompt 3: the per-response view token is MEANT for the client (it only opens that one trace); it is not a
+# provider credential. Exactly this key name is exempt from the whole-value rule (its text is still scanned).
+_NOT_SENSITIVE_KEYS = frozenset({"view_token"})
+
+
 def redact_obj(obj: Any) -> Any:
     """Recursively redact strings inside dicts / lists / tuples.
     Values under sensitive-looking keys (api_key, token, ...) are always fully redacted."""
     if isinstance(obj, str):
         return redact(obj)
     if isinstance(obj, dict):
-        return {k: (REDACTED if isinstance(k, str) and _SENSITIVE_KEY.search(k) and v not in (None, "")
+        return {k: (REDACTED if isinstance(k, str) and k not in _NOT_SENSITIVE_KEYS and _SENSITIVE_KEY.search(k)
+                    and v not in (None, "")
                     else redact_obj(v)) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         return type(obj)(redact_obj(v) for v in obj)

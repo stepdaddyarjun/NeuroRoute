@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import email.utils
+import logging
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -39,6 +40,8 @@ from neuroroute.core.errors import ErrorType
 from neuroroute.core.redact import redact
 from neuroroute.core.schemas import (EMPTY_ANSWER_ERROR, RETRIED_EMPTY_AFTER_REASONING, CallStatus, EffortAttempt,
                                      LLMCallResult, ModelRole, TranscriptionResult)
+
+log = logging.getLogger(__name__)
 
 
 def _status_code(exc: Exception) -> int | None:
@@ -270,10 +273,19 @@ class OpenAICompatAdapter:
                 return None, attempts, {"error": message, "error_type": kind.value,
                                         "retry_after_s": round(retry_after, 1) if retry_after is not None else None}
 
+    # Final sessions (outcome matrix): an optional listener for the provider's rate-limit headers (the collector's
+    # quota guard records x-ratelimit-reset-requests etc.). None = nothing extra happens (normal routing).
+    header_hook: Callable[[str, Any], None] | None = None
+
     def _note_headers(self, headers: Any) -> None:
         left = remaining_requests(headers)
         if left is not None:
             self.throttle.note_requests_left(self.model, left)
+        if self.header_hook is not None and headers:
+            try:
+                self.header_hook(self.model, headers)
+            except Exception as exc:  # noqa: BLE001 - a listener must never break a model call
+                log.warning("header hook failed: %s", exc)
 
     def _chat_call(self, kwargs: dict[str, Any]) -> Callable[[], Any]:
         """The SDK call. With the real SDK the raw response is read so the rate-limit header can be recorded;

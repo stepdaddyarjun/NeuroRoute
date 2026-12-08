@@ -1,5 +1,40 @@
 # NeuroRoute
 
+## What's new (branch `final`, 2026-12-08)
+
+**New website: [NEW_SITE_URL]** (the Render service `neuroroute-final`; the first load can take ~1 minute). The
+original submission (`v1`, tag `v1-submitted`) stays below under [For judges](#for-judges); its numbers are marked
+**v1**.
+
+Every number below is read from the file in the "Evidence" column. Costs are **estimated at reference prices**
+(`config/pricing.yaml`); everything ran on free tiers and **$0 was billed**.
+
+| Capability | See it in 10 seconds on the new site | Evidence | Caveat |
+|---|---|---|---|
+| **Learned router** (kNN + prior over the outcome matrix, cost penalty λ). **Not promoted:** the promotion rule was written before training and failed twice, so the rules (`v1`) stay the default and the learned router is an experimental policy. | **BENCHMARK** → chapter 06 "READ THIS FIRST" (switch router-2 / router-1); **ROUTE** → type a question → the learned-router card shows its p(correct) per tier, "information only" | [`results/router-2/metrics.json`](results/router-2/metrics.json): on 59 TEST questions learned 89.8% vs v1 88.1% (+1.7 points, 95% CI −3.4 .. +8.5) at about **60% more cost** ($0.0002240 vs $0.0001399 per question) | It is not better than simply always using medium (91.5% at $0.0002088). The test split had been looked at once before (router-1). |
+| **Frontier vs fixed pipelines** (accuracy vs cost of every router on the same TEST questions) | **STORY** → chapter 03 "Why it is hard" (the frontier draws itself) | [`results/router-2/frontier.json`](results/router-2/frontier.json), [chart](results/router-2/charts/): always-small 86.4% · $0.0001058, always-medium 91.5% · $0.0002088, always-strong 91.5% · $0.0003551, v1 rules 88.1% · $0.0001399, oracle (hindsight) 93.2% · $0.0001106 | v1 is the cheapest router after always-small, but 3.4 points below always-medium (= 2 of 59 questions). |
+| **Learning curve** (does more training data help?) | **STORY** → chapter 07 "Does it work?" | [`results/router-2/metrics.json`](results/router-2/metrics.json): regret at the chosen λ with 29 / 58 / 87 / 116 training questions = 0.072 / 0.054 / 0.065 / 0.062 (mean of 5 seeds) | **Flat:** more data did not clearly help at this size. |
+| **Confidence quality** (does the system know when it is wrong?) and value-of-computation escalation | **BENCHMARK** → chapter 10; **ROUTE** → run a question → the CONFIDENCE card | [`results/cascade-1/metrics.json`](results/cascade-1/metrics.json): AUROC of the v1 heuristic 0.732 vs learned confidence 0.732 (same), calibration error (ECE) 0.105 vs **0.049**; learned+VoC escalation 88.1% vs v1's fixed escalation 89.8% | The learned confidence is better calibrated but **not better at telling right from wrong**; learned+VoC was **not promoted**. Third look at the test split. |
+| **Live end-to-end check** (does the replay predict the real system?) | Not on the site: open [`results/final-2/COMPARE.md`](results/final-2/COMPARE.md) | [`results/final-2/compare.json`](results/final-2/compare.json): 20 TEST questions through the full live system (default policy) = **19 of 20 correct**, the **same 19 the replay predicted**; $0.0000968 vs replay $0.0000883 per question (+9.7%); always-strong live 19 of 20 at $0.0001972. 45 real calls, 0 failed | 20 questions, none high-risk (the verifier did not run). The first always-strong run used effort **medium** (the local `.env`), the replay **high**. Re-run at **high** ([`results/final-2-strong-high/COMPARE.md`](results/final-2-strong-high/COMPARE.md), 20 calls): 20 of 20 at $0.0003578 (+21% vs the replay; on the 9 final-1 questions, same prompts, −8%; on the other 11 the replay's strong row used the v1 plan's prompts). One grader fix (Unicode hyphen), logged in [`results/final-2/AUDIT.md`](results/final-2/AUDIT.md). |
+| **v1 results** (the original submission, `results/final-1`) — **v1** | **BENCHMARK** → the final-1 charts and table | [`results/final-1/summary.json`](results/final-1/summary.json): **v1** vs always-strong −31.4% cost (dev, 42/44 vs 41/44 correct) and −28.8% (held-out, 19/20 vs 19/20) | **v1 had no saving vs always-medium** (−0.3% / −2.1% cost, same accuracy). |
+
+**Caveats (read these with the numbers):**
+- **Small test set.** TEST has 59 text questions (1 question = 1.7 points) and the live check 20 (1 = 5 points);
+  almost every confidence interval includes zero. The TEST split has been read 4 times in total (router-1, router-2,
+  cascade-1, final-2); nothing was tuned on it, but a clean evaluation would need new questions.
+- **Auto-graded, with an audited sample.** Answers are graded by code (letter, number, keywords, a rubric for
+  high-risk). final-1's hand audit (by the owner) agreed 10 of 10. The outcome-matrix sheet
+  ([`results/matrix-1/audit_sheet.csv`](results/matrix-1/audit_sheet.csv), 45 of 64 rows) and the 20 final-2 answers
+  ([`results/final-2/AUDIT.md`](results/final-2/AUDIT.md)) were read by the AI assistant that wrote the code: no
+  grader error found. The owner's own verdicts on those two sheets are still open.
+- **v1 had no saving vs always-medium.** Its saving is vs always-strong only.
+- **The models may have seen the public datasets during training** (GSM8K, MMLU, ARC, TruthfulQA are public), so
+  their accuracy on them can be higher than on truly new questions. The 30 product questions and final-1 cases were
+  written for this project.
+- The learned router, learned confidence and VoC escalation are **experimental** policies (`NEUROROUTE_POLICY`);
+  none was promoted, and routing under the default policy is unchanged (`scripts/routing_diff.py --policy v1
+  --expect-zero`: 0 of 64 plans changed).
+
 ## For judges
 
 **Live demo: https://neuroroute-ym1l.onrender.com · Demo video: [VIDEO_URL] · Slides: [SLIDES_URL]**
@@ -85,6 +120,39 @@ Dashboard sections are those of the Route page (01 Request … 07 Node details) 
   forced off in the benchmark and text routing is unchanged.
 
 More in [Limitations](#limitations).
+
+### For teams
+
+**What would it do with YOUR traffic? ($0, no model call.)** Drop a CSV (column `prompt`) or JSONL file of up to
+2,000 prompts on the **YOUR TRAFFIC** page (or `POST /replay/estimate`). Every prompt is planned by the same $0
+planner as the live preview, and you get the tier mix, the tools it would use, the high-risk prompts with the words
+that triggered them, and an **estimated** bill per 1,000 requests and per month vs always-small / -medium / -strong
+(10th-90th percentile band from the real token spread in the outcome matrix), plus a **predicted** accuracy from the
+learned router's p_t. The file is processed in memory only: never written to disk, traces or logs. The page opens with a
+built-in **example** (12 synthetic questions: each one's route, then the bill scaled to your monthly volume), and
+two more **synthetic example** files are one click away. On the synthetic support-desk sample it projects NeuroRoute cheaper than
+always-strong but MORE expensive than always-small and always-medium (the verifier on high-risk prompts is most of the
+difference). Evidence: [`neuroroute/api/replay.py`](neuroroute/api/replay.py),
+[`tests/test_replay.py`](tests/test_replay.py), [samples](neuroroute/web/samples/).
+
+**One-line integration.** Any OpenAI client works: change `base_url` and use model `neuroroute-auto`
+([`examples/openai_client.py`](examples/openai_client.py)):
+```python
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="your-access-code-or-anything-locally")
+reply = client.chat.completions.create(model="neuroroute-auto", messages=[{"role": "user", "content": "What is 18% of 2,450?"}])
+```
+Text only, no streaming (`stream=true` -> 400). Response headers `X-NeuroRoute-Route`, `-Cost-USD` (estimated),
+`-P-Correct`, `-Request-Id`; optional request header `X-NeuroRoute-Lambda`. Same limits, caps, traces and redaction
+as `/route`; on the public demo the access code is the API key. Tested with the official SDK:
+[`tests/test_openai_endpoint.py`](tests/test_openai_endpoint.py).
+
+**Load numbers (MOCK providers sleeping 300 +/- 100 ms, one local process, this laptop; not real latencies).** 0
+errors at 1, 10 and 50 concurrent clients; router overhead (end to end minus time in providers) p50 78 ms at 1
+client and 128 ms at 10; at 50 clients the single process saturates at ~10.6 requests/s and requests queue (overhead
+p50 3.1 s). Groq's free tier, throttled at 25 requests/minute, allows about 0.42 requests/s even at one call per
+request: provider quotas are the bottleneck, not the router. Learned-router kNN at 100,000 synthetic records: p50
+1.6 ms; routing-memory lookup at 100,000: p50 1.3 s (the live store is capped at 5,000). Evidence:
+[`results/load-1/REPORT.md`](results/load-1/REPORT.md), [`scripts/load_test.py`](scripts/load_test.py).
 
 ---
 
@@ -371,6 +439,23 @@ answer after a failed call and never switches to mock on its own.
 - Optional `DEMO_ACCESS_CODE`: visitors type it once before routing; the Benchmark page stays open.
 - All these counts live in memory: a server restart forgets them.
 
+### The web console (branch `final`)
+
+The dashboard's design, live, served by the API itself (plain HTML, CSS and JavaScript in `neuroroute/web/`, no
+build step). Start the API as above and open <http://127.0.0.1:8000/>:
+
+- **Route**: the same hero, input and TRY chips as the dashboard. As you type, chapter 00 shows the plan for $0
+  (no model is called): the PATHWAY, the words that triggered each rule, the estimate, the cost vs always-strong and
+  the learned router's view. **Route →** (or Ctrl+Enter) streams the run: each step lights up, then chapters 01-07.
+  **Compare with fixed pipeline** runs both at the same moment, side by side.
+- **Benchmark**: the dashboard's charts, tables and cases, then the proof (caveats first, learned router vs fixed
+  pipelines). Nothing is re-run.
+- **Traces**: recorded runs, replayed. **Ops**: this server's totals since its last restart.
+
+Every number says whether it is real, estimated or mock. The Streamlit dashboard still works as before. The page's
+HTML comes from the dashboard's own code (`dashboard/web_render.py`); after changing `dashboard/assets` or the
+colours in `dashboard/components/brand.py`, run `.\.venv\Scripts\python.exe scripts\build_web_brand.py`.
+
 ### Deploy (Render free tier)
 
 The public demo runs as **one** free Render web service. `scripts/start_hosted.py` starts the API on
@@ -411,6 +496,18 @@ Good to know:
   $env:NEUROROUTE_MOCK = "true"; $env:PORT = "8601"; .\.venv\Scripts\python.exe scripts\start_hosted.py
   ```
   then open <http://localhost:8601>; Ctrl+C stops both processes.
+
+**Second service (branch `final`): `neuroroute-final`.** On branch `final`, `render.yaml` describes a second
+service that runs ONE process (`NEUROROUTE_UI=console`: uvicorn on the public port, API + web console, no
+Streamlit), with the public-safe API on (`NEUROROUTE_PUBLIC_API=true`, `NEUROROUTE_TRUST_PROXY=true`) and
+`DEMO_REQUIRE_ACCESS=false`: an open demo (the hackathon is online), so anyone with the link can run questions
+within the per-visitor and daily limits. Create it with **New → Blueprint → this repository → branch `final`**;
+Render then asks for two secrets: `GROQ_API_KEY` and `GEMINI_API_KEY`. (To require a code again: set
+`DEMO_REQUIRE_ACCESS=true` and add a `DEMO_ACCESS_CODE` secret.)
+The first service keeps using `main`'s `render.yaml` and is not affected. To rehearse it on your laptop ($0, mock):
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; $env:NEUROROUTE_PUBLIC_DEMO="true"; $env:NEUROROUTE_UI="console"; $env:NEUROROUTE_PUBLIC_API="true"; $env:DEMO_REQUIRE_ACCESS="true"; $env:DEMO_ACCESS_CODE="pick-one"; $env:PORT="8601"; .\.venv\Scripts\python.exe scripts\start_hosted.py
+```
 
 Other tools: `scripts\plan_demo.py` (plans for 8 sample requests, no model call),
 `scripts\make_test_images.py` (regenerates `data/images/`).
@@ -584,3 +681,8 @@ was $0** (`total_billed_usd = 0` above). Free tiers have limits (on Groq, per mo
   fallback off, and text routing is unchanged.
 - **The hosted demo runs STRONG at effort `high`** (as in final-1); `.env.example` defaults to `medium` locally.
 - Mock mode (`[MOCK]` answers) exists for tests and offline demos only; mock results are never used in any claim.
+
+## License
+
+MIT, see [`LICENSE`](LICENSE). Third-party question sets in `data/matrix/questions/` keep their own licences (listed
+with sources in [`data/matrix/SOURCES.md`](data/matrix/SOURCES.md); ARC-Challenge is CC BY-SA 4.0).

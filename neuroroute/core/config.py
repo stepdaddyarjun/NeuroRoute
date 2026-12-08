@@ -13,6 +13,11 @@ Design rules:
   (in mock mode too: setting AUDIO_* is how voice input is switched on).
 - Session 3: NEUROROUTE_PUBLIC_DEMO=true turns on the public-link protection (global per-minute / per-day request
   limits, smaller input caps, admin endpoints off). Locally it stays false and nothing changes.
+- Final Prompt 3: NEUROROUTE_PUBLIC_API=true = the API itself faces the internet (the website talks to FastAPI
+  directly). It switches on everything NEUROROUTE_PUBLIC_DEMO does PLUS per-client limits (DEMO_CLIENT_PER_MINUTE /
+  DEMO_CLIENT_PER_DAY; client = socket address, or the first X-Forwarded-For value only when
+  NEUROROUTE_TRUST_PROXY=true), view tokens for traces, no /docs, no trace list. DEMO_ACCESS_CODE (a secret,
+  redacted) in the X-Demo-Code header lifts ONLY the per-client limits. DEMO_MAX_STREAMS caps open streams.
 """
 from __future__ import annotations
 
@@ -22,7 +27,7 @@ from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from neuroroute.core.redact import register_secret
 from neuroroute.core.schemas import CHAT_ROLES, ComplexityCategory, ModelRole, NodeType
@@ -247,6 +252,28 @@ class MemorySettings(_Strict):
     idf_prior_records: int = Field(default=100, ge=0)   # IDF smoothing: background of N pseudo-records
 
 
+POLICIES = ("v1", "learned", "learned+voc")   # Final Prompt 6: learned+voc = learned tier + VoC escalation
+
+
+class RouterSettings(_Strict):
+    """Final Prompt 2: the learned routing layer. Policy "v1" (the rules) is unchanged and stays available."""
+    default_policy: str = "v1"           # NEUROROUTE_POLICY overrides; v1 | learned
+    model_file: str = ""                 # models/router/router-<data hash>.json (JSON only, never pickle)
+    # Final Prompt 6: the learned confidence (+ the VoC lambda presets): models/confidence/confidence-<hash>.json.
+    # Policy "learned+voc" decides with it; under the other policies it is shown as information when the file exists.
+    confidence_model_file: str = ""
+    cost_penalty_min: float = Field(default=0.0, ge=0)        # a request's cost_penalty (lambda) must be in this
+    cost_penalty_max: float = Field(default=100000.0, ge=0)   # range (USD^-1); presets come from the model file
+
+    @model_validator(mode="after")
+    def _check(self) -> "RouterSettings":
+        if self.default_policy not in POLICIES:
+            raise ValueError(f"router.default_policy must be one of {POLICIES}")
+        if self.cost_penalty_min > self.cost_penalty_max:
+            raise ValueError("router.cost_penalty_min must be <= cost_penalty_max")
+        return self
+
+
 class ConfidenceSettings(_Strict):
     """config/confidence.yaml - heuristic confidence (not a calibrated probability)."""
     threshold: dict[str, float]
@@ -276,6 +303,7 @@ class AppSettings(_Strict):
     calculator: CalculatorSettings = CalculatorSettings()
     escalation: EscalationSettings = EscalationSettings()
     memory: MemorySettings = MemorySettings()
+    router: RouterSettings = RouterSettings()
     audio: AudioSettings = AudioSettings()
     confidence: ConfidenceSettings
 
@@ -289,6 +317,16 @@ class PublicDemoSettings(_Strict):
     max_image_mb: float = 3
     max_audio_mb: float = 5
     max_audio_seconds: float = 60
+    # Final Prompt 3: the public-safe API
+    public_api: bool = False                                 # NEUROROUTE_PUBLIC_API (implies enabled)
+    trust_proxy: bool = False                                # NEUROROUTE_TRUST_PROXY
+    client_per_minute: int = Field(default=4, ge=1)          # DEMO_CLIENT_PER_MINUTE
+    client_per_day: int = Field(default=40, ge=1)            # DEMO_CLIENT_PER_DAY
+    max_streams: int = Field(default=4, ge=1)                # DEMO_MAX_STREAMS (open /route/stream connections)
+    access_code: SecretStr | None = None                     # DEMO_ACCESS_CODE (lifts per-client limits only)
+    # Final Prompt 4: DEMO_REQUIRE_ACCESS (public API only): model-calling requests need the right X-Demo-Code. With no
+    # code configured, every model-calling request is refused (fails closed).
+    require_code: bool = False
 
 
 # ---------------------------------------------------------------- top-level
@@ -301,6 +339,7 @@ class Settings(_Strict):
     default_budget_preset: str
     pricing_path: Path
     fallback_enabled: bool = True     # NEUROROUTE_FALLBACK; the benchmark always runs with it OFF
+    policy: str = "v1"                # NEUROROUTE_POLICY (Final Prompt 2): v1 = rules | learned = learned tier
     public_demo: PublicDemoSettings = PublicDemoSettings()
 
     def fallback_problems(self, role: ModelRole) -> list[str]:
@@ -475,10 +514,33 @@ def load_settings(env: Mapping[str, str] | None = None, *,
         raise ConfigError(f"NEUROROUTE_BUDGET_PRESET={preset!r} is not one of {sorted(app.budgets)}")
 
     fallback_raw = get("NEUROROUTE_FALLBACK")
-    public = PublicDemoSettings(enabled=_truthy(get("NEUROROUTE_PUBLIC_DEMO")),
+    policy = (get("NEUROROUTE_POLICY") or app.router.default_policy).lower()
+    if policy not in POLICIES:
+        raise ConfigError(f"NEUROROUTE_POLICY={policy!r} is not one of {', '.join(POLICIES)}")
+    if policy in ("learned", "learned+voc"):
+        mf = app.router.model_file
+        if not mf or not (ROOT / mf).is_file():
+            raise ConfigError(f"NEUROROUTE_POLICY={policy} needs the router model file (config/settings.yaml "
+                              f"router.model_file = {mf!r} not found); build it with scripts/train_router.py")
+    if policy == "learned+voc":
+        cf = app.router.confidence_model_file
+        if not cf or not (ROOT / cf).is_file():
+            raise ConfigError(f"NEUROROUTE_POLICY=learned+voc needs the confidence model file (config/settings.yaml "
+                              f"router.confidence_model_file = {cf!r} not found); build it with "
+                              "scripts/train_confidence.py")
+    public_api = _truthy(get("NEUROROUTE_PUBLIC_API"))
+    code = get("DEMO_ACCESS_CODE")
+    register_secret(code)
+    public = PublicDemoSettings(enabled=_truthy(get("NEUROROUTE_PUBLIC_DEMO")) or public_api,
                                 max_requests_per_minute=_int_env(get, "DEMO_MAX_REQUESTS_PER_MINUTE", 6),
-                                max_requests_per_day=_int_env(get, "DEMO_MAX_REQUESTS_PER_DAY", 300))
+                                max_requests_per_day=_int_env(get, "DEMO_MAX_REQUESTS_PER_DAY", 300),
+                                public_api=public_api, trust_proxy=_truthy(get("NEUROROUTE_TRUST_PROXY")),
+                                client_per_minute=_int_env(get, "DEMO_CLIENT_PER_MINUTE", 4),
+                                client_per_day=_int_env(get, "DEMO_CLIENT_PER_DAY", 40),
+                                max_streams=_int_env(get, "DEMO_MAX_STREAMS", 4),
+                                access_code=SecretStr(code) if code else None,
+                                require_code=public_api and _truthy(get("DEMO_REQUIRE_ACCESS")))
     return Settings(mock=_truthy(get("NEUROROUTE_MOCK")), roles=roles, providers=providers, app=app,
                     default_budget_preset=preset, pricing_path=pricing_path,
                     fallback_enabled=True if fallback_raw is None else _truthy(fallback_raw),
-                    public_demo=public)
+                    policy=policy, public_demo=public)

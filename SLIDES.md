@@ -1,5 +1,21 @@
 # NeuroRoute: slide content (5 slides)
 
+## Final update (branch `final`, 2026-12-08): exactly which slides change
+
+**Slides link:** [SLIDES_URL] · **Video:** [VIDEO_URL] · **New site:** [NEW_SITE_URL]
+
+| slide | change? | what to change, with the new numbers (file) |
+|---|---|---|
+| 1 The problem | **no change** | – |
+| 2 How it works | **one line** | Add: "Policies: `v1` rules (default) · `learned` · `learned+voc` (experimental, not promoted)." The model/effort line stays (strong = gpt-oss-120b · high on the hosted site). |
+| 3 What's new | **replace** | Title: **"We measured what each model gets right, then tried to learn the routing."** Bullets: (1) outcome matrix: 216 questions × small/medium/strong, real answers, graded ([`results/matrix-1/summary.json`](results/matrix-1/summary.json)): small 88.0%, medium 90.7%, strong 92.6%, the cheapest-right-tier oracle 95.4%. (2) learned router (kNN + prior, cost penalty λ) and learned confidence + value-of-computation escalation, each with a promotion rule written BEFORE training. (3) Both **failed their rule**, so the rules stay the default. Visual: 📷 STORY chapter 03 (the frontier). Keep pathway repair and memory as one line: "v1 features: pathway repair, label-free memory (changed 0 of 64 plans)". |
+| 4 Results | **add, keep v1** | Keep the table, retitle it **"v1 (results/final-1)"**. Add a second small table, TEST 59 questions ([`results/router-2/metrics.json`](results/router-2/metrics.json)): always-small 86.4% · $0.0001058; always-medium 91.5% · $0.0002088; always-strong 91.5% · $0.0003551; **v1 rules 88.1% · $0.0001399**; learned 89.8% · $0.0002240 (+1.7 pts, 95% CI −3.4 .. +8.5, 60% more cost); oracle 93.2% · $0.0001106. Add one line: **live end-to-end check** ([`results/final-2/COMPARE.md`](results/final-2/COMPARE.md)): 20 TEST questions through the real system = 19 correct, the same 19 the replay predicted, cost within 9.7% of the replay. Replace the AUROC 0.91 line with: "Confidence on TEST: AUROC 0.73 for both the heuristic and the learned confidence; the learned one is better calibrated (ECE 0.049 vs 0.105)" ([`results/cascade-1/metrics.json`](results/cascade-1/metrics.json)). |
+| 5 Trust and scale | **edit** | Live link → [NEW_SITE_URL]. Add: "Promotion rules written before training, applied unchanged: not promoted (twice)". Add the caveats in the same text size: small test set (59; the test split was read 4 times), auto-graded with an audited sample, v1 had no saving vs always-medium, the models may have seen the public datasets. Router overhead: add "load test (MOCK providers): 0 errors at 1/10/50 clients; router overhead p50 78 ms at 1 client" ([`results/load-1/REPORT.md`](results/load-1/REPORT.md)). |
+
+Everything below this line is the **v1** deck text (unchanged).
+
+---
+
 Numbers are copied from `results/final-1/summary.csv` (real run 2026-12-05 UTC, Groq free tier, $0 billed; regraded
 2026-12-06 after the HC03 grader fix, no model calls) and `results/overhead.json`. Cost always means **estimated
 cost at reference prices** (real Groq prices). Confidence is a **heuristic, not a calibrated probability**.

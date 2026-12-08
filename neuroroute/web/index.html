@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeuroRoute</title>
+  <meta name="description" content="NeuroRoute: an adaptive inference router. Every input gets its own pathway.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/brand.css">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/flow.css">
+  <link rel="stylesheet" href="/web.css">
+  <link rel="stylesheet" href="/story/story.css">
+  <noscript><link rel="stylesheet" href="/story/noscript.css"></noscript>
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+<a class="nr-skip" href="#main">Skip to content</a>
+<!-- the one hatch pattern every pathway's FAILED nodes use (flow.css: fill url(#hatch)) -->
+<div class="nr-flow nr-defs" aria-hidden="true"><svg width="0" height="0" focusable="false"><defs>
+  <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="6" height="6" class="hatch-bg"/><line x1="0" y1="0" x2="0" y2="6" class="hatch-ln"/></pattern>
+</defs></svg></div>
+
+<div class="nr-page">
+  <header class="nr-topbar">
+    <a class="nr-brand" href="#route" aria-label="NeuroRoute, home"><span class="nr-logo" role="img" aria-label="NeuroRoute logo"></span><span class="nr-word">Neuro<em>Route</em></span></a>
+    <div class="nr-topright">
+      <nav class="nr-nav" aria-label="Pages">
+        <a href="#story" data-page="story">STORY</a>
+        <a href="#route" data-page="route">ROUTE</a>
+        <a href="#benchmark" data-page="benchmark">BENCHMARK</a>
+        <a href="#traces" data-page="traces">TRACES</a>
+        <a href="#ops" data-page="ops">OPS</a>
+        <a href="#traffic" data-page="traffic">YOUR TRAFFIC</a>
+      </nav>
+      <span class="nr-chip" id="api-chip"><span class="nr-dot off"></span>CONNECTING</span>
+      <button class="nr-btn nr-small" id="theme-btn" type="button" title="Switch between day and night mode">☾ Night</button>
+    </div>
+  </header>
+  <div class="nr-mockbar" id="mockbar" hidden>■ MOCK MODE: SIMULATED OUTPUTS, EXCLUDED FROM BENCHMARK CLAIMS</div>
+  <div id="sr-live" class="nr-sr" aria-live="polite"></div>
+
+  <main id="main" tabindex="-1">
+    <!-- ============================================================ STORY (Prompt 4b) -->
+    <!-- Every number here is a .stat filled from /story/facts.json (scripts/build_story_facts.py); none is typed in. -->
+    <section id="page-story" data-page="story" hidden>
+      <div class="st-layout">
+        <nav class="st-rail" aria-label="Story chapters">
+          <div class="st-rail-in">
+            <span class="st-rail-k">The story</span>
+            <div class="st-progress" aria-hidden="true"><i id="st-progress"></i></div>
+            <ol>
+              <li><a href="#story/hero" data-ch="hero"><b>01</b>Not every question</a></li>
+              <li><a href="#story/problem" data-ch="problem"><b>02</b>The problem</a></li>
+              <li><a href="#story/hard" data-ch="hard"><b>03</b>Why it is hard</a></li>
+              <li><a href="#story/built" data-ch="built"><b>04</b>What we built</a></li>
+              <li><a href="#story/think" data-ch="think"><b>05</b>Watch it think</a></li>
+              <li><a href="#story/decides" data-ch="decides"><b>06</b>How it decides</a></li>
+              <li><a href="#story/proof" data-ch="proof"><b>07</b>Does it work?</a></li>
+              <li><a href="#story/ideas" data-ch="ideas"><b>08</b>Where the ideas came from</a></li>
+              <li><a href="#story/engineering" data-ch="engineering"><b>09</b>Engineering and scale</a></li>
+              <li><a href="#story/impact" data-ch="impact"><b>10</b>Impact and limits</a></li>
+            </ol>
+          </div>
+        </nav>
+
+        <article class="st-article">
+          <!-- 01 ------------------------------------------------------------------------------------------- -->
+          <section class="st-ch st-hero" id="story-hero" data-ch="hero" aria-labelledby="st-h-hero">
+            <span class="st-kick"><b>01</b> The story · about 6 minutes</span>
+            <h1 class="st-h1" id="st-h-hero">Not every question deserves <em>the biggest model.</em></h1>
+            <p class="st-p st-lede">Say “hi” to most AI apps and the same large, slow, expensive model wakes up as for a
+              legal question. NeuroRoute looks at each request first, then builds a small plan just for it: which
+              <dfn class="st-term" tabindex="0" data-def="A program that reads text and writes an answer. Bigger models are usually better and always cost more.">model</dfn>,
+              which tools, and whether to double-check the answer.</p>
+            <noscript><p class="st-p st-warn">JavaScript is off: the text below is complete, but the numbers (read from
+              the result files) and the animated exhibits need JavaScript. Each number shows as “–”.</p></noscript>
+            <figure class="st-ex st-reveal" id="st-ex-hero">
+              <div class="st-ex-body" id="st-hero-svg"></div>
+              <figcaption><span id="st-hero-cap">Three plans NeuroRoute really made in our benchmark.</span></figcaption>
+            </figure>
+            <ul class="st-strip st-reveal">
+              <li class="st-unit"><span class="st-big"><span class="stat" data-fact="f1.saving_vs_strong" data-source="results/final-1/summary.json" data-fmt="pct"></span></span><span class="st-cap">lower cost than always using the strong model, estimated at reference prices</span></li>
+              <li class="st-unit"><span class="st-big"><span class="stat" data-fact="f1.acc.adaptive" data-source="results/final-1/summary.json" data-fmt="pct"></span></span><span class="st-cap">accuracy, vs <span class="stat" data-fact="f1.acc.strong" data-source="results/final-1/summary.json" data-fmt="pct"></span> for always-strong, on <span class="stat" data-fact="f1.cases" data-source="results/final-1/summary.json" data-fmt="int"></span> real questions</span></li>
+              <li class="st-unit"><span class="st-big"><span class="stat" data-fact="f1.calls" data-source="results/final-1/summary.json" data-fmt="dec2"></span></span><span class="st-cap">model calls per request on average</span></li>
+            </ul>
+            <p class="st-scroll" aria-hidden="true">Scroll ↓</p>
+          </section>
+
+          <!-- 02 ------------------------------------------------------------------------------------------- -->
+          <section class="st-ch" id="story-problem" data-ch="problem" aria-labelledby="st-h-problem">
+            <span class="st-kick"><b>02</b> The problem, from first principles</span>
+            <h2 class="st-h2" id="st-h-problem">A fixed pipeline spends the same on “hi” as on a lawsuit.</h2>
+            <p class="st-p">Most AI products are wired the same way: <span class="st-mono">Input → Model → Output</span>.
+              One model answers everything. If it is small, hard questions fail. If it is large, every easy question
+              pays the large price, in money and in waiting time.</p>
+            <p class="st-p">You pay per <dfn class="st-term" tabindex="0" data-def="A small piece of text, about three quarters of a word. Models are billed per token read and written.">token</dfn>.
+              So the waste is not a rounding error: it is on every single request.</p>
+            <p class="st-p st-aside">Hospitals solved this long ago. A triage nurse looks first; most patients see a
+              general doctor, and only a few go to the surgeon.</p>
+            <figure class="st-ex st-reveal" id="st-ex-cards">
+              <div class="st-ex-body st-cards" id="st-cards"></div>
+              <figcaption>20 real questions from our benchmark (final-1). Left: all go to the strong model. Right:
+                NeuroRoute’s real route for each. The meters fill to final-1’s average cost per question × 20,
+                estimated at reference prices.
+                <span class="st-unit">These exact 20 questions: <span class="stat" data-fact="cards.sum.adaptive" data-source="results/final-1/raw/results.jsonl" data-fmt="usd"></span>
+                with NeuroRoute vs <span class="stat" data-fact="cards.sum.strong" data-source="results/final-1/raw/results.jsonl" data-fmt="usd"></span>
+                always-strong (images cost the same on both sides).</span></figcaption>
+            </figure>
+          </section>
+
+          <!-- 03 ------------------------------------------------------------------------------------------- -->
+          <section class="st-ch" id="story-hard" data-ch="hard" aria-labelledby="st-h-hard">
+            <span class="st-kick"><b>03</b> Why it is hard</span>
+            <h2 class="st-h2" id="st-h-hard">You must choose before you see the answer.</h2>
+            <p class="st-p">A <dfn class="st-term" tabindex="0" data-def="The part that decides, for each request, which models and tools to use.">router</dfn>
+              only has the question. It cannot know whether the small model will get it right until it has paid
+              for the small model. Guess too low and the answer is wrong. Guess too high and you paid for nothing.</p>
+            <p class="st-p">Three things pull against each other: cost, quality and waiting time. Every fixed pipeline
+              is one point on a chart. The <dfn class="st-term" tabindex="0" data-def="An imaginary router that knows in hindsight which model was the cheapest one to answer correctly. A ceiling, not a real system.">oracle</dfn>
+              is the ceiling: it knows afterwards which choice was cheapest and right. A router is a curve: you slide
+              along it by saying how much accuracy is worth to you. The best curves form the
+              <dfn class="st-term" tabindex="0" data-def="The line of best trade-offs: no other option is both cheaper and more accurate.">frontier</dfn>.</p>
+            <figure class="st-ex st-reveal" id="st-ex-frontier">
+              <div class="st-ex-body" id="st-frontier"></div>
+              <figcaption>TEST split, <span class="stat" data-fact="r.test_n" data-source="results/router-2/metrics.json" data-fmt="int"></span>
+                questions never used for training. Accuracy is graded; cost is per question, estimated at reference
+                prices. The learned curve is the router’s sweep over lambda (a hindsight view).</figcaption>
+            </figure>
+          </section>
+
+          <!-- 04 ------------------------------------------------------------------------------------------- -->
+          <section class="st-ch" id="story-built" data-ch="built" aria-labelledby="st-h-built">
+            <span class="st-kick"><b>04</b> What we built</span>
+            <h2 class="st-h2" id="st-h-built">Six stages, each small enough to check.</h2>
+            <p class="st-p">The brief asked for six stages. Each one is a separate module with its own tests, and each
+              one writes what it decided into a trace you can read later. Click a stage.</p>
+            <figure class="st-ex st-reveal" id="st-ex-stages">
+              <div class="st-stages" role="tablist" aria-label="The six stages">
+                <button type="button" role="tab" class="st-stage" data-stage="input" aria-selected="true"><b>1</b>Input</button>
+                <button type="button" role="tab" class="st-stage" data-stage="estimate" aria-selected="false"><b>2</b>Complexity estimator</button>
+                <button type="button" role="tab" class="st-stage" data-stage="graph" aria-selected="false"><b>3</b>Graph generation</button>
+                <button type="button" role="tab" class="st-stage" data-stage="execute" aria-selected="false"><b>4</b>Execution</button>
+                <button type="button" role="tab" class="st-stage" data-stage="confidence" aria-selected="false"><b>5</b>Confidence check</button>
+                <button type="button" role="tab" class="st-stage" data-stage="escalate" aria-selected="false"><b>6</b>Escalation / termination</button>
+              </div>
+              <div class="st-panels">
+                <div class="st-panel" data-stage="input" role="tabpanel"><h3>1 · Input</h3><p>Finds out what came in: text, an image or a voice recording, and what kind of task it is (chat, fact, math, documents, code).</p><code>neuroroute/analysis/analyzer.py</code></div>
+                <div class="st-panel" data-stage="estimate" role="tabpanel"><h3>2 · Complexity estimator</h3><p>Scores the request from 0 to 1 with plain rules (no model call) and says why: the trigger words, the sub-questions, the risk words.</p><code>neuroroute/analysis/estimator.py</code></div>
+                <div class="st-panel" data-stage="graph" role="tabpanel"><h3>3 · Graph generation</h3><p>Builds a small graph of steps from a fixed list of <span class="stat" data-fact="code.node_types" data-source="neuroroute/core/schemas.py" data-fmt="int"></span> node types; a strict schema rejects anything unknown, any loop and any missing step.</p><code>neuroroute/planning/planner.py</code></div>
+                <div class="st-panel" data-stage="execute" role="tabpanel"><h3>4 · Execution</h3><p>Runs the graph step by step, checking the budget before every model call, and records each step’s model, tokens, time and cost.</p><code>neuroroute/execution/executor.py · graph.py</code></div>
+                <div class="st-panel" data-stage="confidence" role="tabpanel"><h3>5 · Confidence check</h3><p>Scores the answer from several signals; for risky questions a <dfn class="st-term" tabindex="0" data-def="A second model, from a different family, that checks whether the answer is supported.">verifier</dfn> from another model family checks it.</p><code>neuroroute/evaluation/confidence.py · verifier.py</code></div>
+                <div class="st-panel" data-stage="escalate" role="tabpanel"><h3>6 · Escalation / termination</h3><p>Not confident? Try once more with a stronger plan, if the budget allows; otherwise stop and say why. At most <span class="stat" data-fact="cfg.max_escalations" data-source="config/settings.yaml" data-fmt="int"></span> <dfn class="st-term" tabindex="0" data-def="Trying again with a stronger model or plan because the first answer did not look reliable.">escalation</dfn>.</p><code>neuroroute/evaluation/escalation.py</code></div>
+              </div>
+            </figure>
+          </section>
+
+          <!-- 05 ------------------------------------------------------------------------------------------- -->
+          <section class="st-ch" id="story-think" data-ch="think" aria-labelledby="st-h-think">
+            <span class="st-kick"><b>05</b> Watch it think · live, $0</span>
+            <h2 class="st-h2" id="st-h-think">This part is live, and it costs nothing.</h2>
+            <p class="st-p">The box below talks to the real server. For each question it runs the estimator, the
+              planner and the learned router, and shows the plan, the words that triggered it and the predicted
+              chance of a correct answer per model. It never calls a model, so it costs $0.</p>
+            <figure class="st-ex st-reveal" id="st-ex-xray">
+              <div class="st-ex-body" id="st-xray"><p class="st-ex-fallback">The live preview needs JavaScript and the server.</p></div>
+              <figcaption>Live from <span class="st-mono">POST /plan/live</span>. P(correct) is the learned router’s
+                estimate, not a calibrated probability.</figcaption>
+            </figure>
+          </section>
+
+          <!-- 06 ------------------------------------------------------------------------------------------- -->
+          <section class="st-ch" id="story-decides" data-ch="decides" aria-labelledby="st-h-decides">
+            <span class="st-kick"><b>06</b> How it decides</span>
+            <h2 class="st-h2" id="st-h-decides">Rules where safety matters, learning where data helps.</h2>
+            <ol class="st-steps">
+              <li><b>Features.</b> The estimator reads the question for signals: length (a weak hint only), numbers,
+                sub-questions, words like “compare” or “prove”, risk words like “lawsuit” or “dose”, and whether our
+                documents look relevant (<dfn class="st-term" tabindex="0" data-def="Retrieval-augmented generation: first search your own documents, then give the best passages to the model with the question.">RAG</dfn>).</li>
+              <li><b>A strict plan.</b> The planner turns that into a graph of steps. Unknown steps, loops and missing
+                inputs are rejected before anything runs.</li>
+              <li><b>The learned router.</b> For each tier it predicts P(correct) from the most similar questions in
+                a table of real outcomes (every tier answered every question), blended with a rule-based prior for
+                questions it has never seen. It picks the tier with the best
+                <span class="st-mono">P(correct) − <dfn class="st-term" tabindex="0" data-def="Lambda: how much one dollar of cost counts against accuracy. High lambda = save money; low lambda = pay for accuracy.">λ</dfn> × cost</span>.</li>
+              <li><b>Guardrails stay rules.</b> High-risk questions always get the strong model plus a verifier.
+                Images go only to the vision model. Bare arithmetic goes to the calculator.</li>
+              <li><b>Confidence and escalation.</b> After the answer, a confidence check decides: accept, escalate
+                once, or stop and say why.</li>
+            </ol>
+            <figure class="st-ex st-reveal st-unit" id="st-ex-lambda">
+              <div class="st-ex-body" id="st-lambda"><p class="st-ex-fallback">The lambda slider needs JavaScript.</p></div>
+              <figcaption>Real values for one question from the learned router (p = model estimate, cost = estimated
+                at reference prices). The rules (“v1”) are still the default; the learned router is experimental
+                because it did not pass our promotion rule (chapter 07).</figcaption>
+            </figure>
+          </section>
+
+          <!-- 07 ------------------------------------------------------------------------------------------- -->
+          <section class="st-ch" id="story-proof" data-ch="proof" aria-labelledby="st-h-proof">
+            <span class="st-kick"><b>07</b> Does it work?</span>
+            <h2 class="st-h2" id="st-h-proof">What the numbers say, and what they don’t.</h2>
+            <p class="st-p">All numbers below are read from result files. Accuracy is graded; costs are estimated at
+              reference prices (we really paid $0 on free tiers). When we compare two systems we give a 95%
+              <dfn class="st-term" tabindex="0" data-def="The range the true difference probably lies in. If it includes zero, the data cannot tell the two systems apart.">confidence interval</dfn>,
+              because a few questions can swing a small test set.</p>
+            <div class="st-tiles st-reveal">
+              <div class="st-tile st-unit"><span class="st-tk">Saving vs always-strong</span><span class="st-tv"><span class="stat" data-fact="f1.saving_vs_strong" data-source="results/final-1/summary.json" data-fmt="pct"></span></span><span class="st-ts">estimated · <span class="stat" data-fact="f1.cases" data-source="results/final-1/summary.json" data-fmt="int"></span> questions</span></div>
+              <div class="st-tile st-unit"><span class="st-tk">Accuracy, NeuroRoute</span><span class="st-tv"><span class="stat" data-fact="f1.acc.adaptive" data-source="results/final-1/summary.json" data-fmt="pct"></span></span><span class="st-ts">always-strong <span class="stat" data-fact="f1.acc.strong" data-source="results/final-1/summary.json" data-fmt="pct"></span></span></div>
+              <div class="st-tile st-unit"><span class="st-tk">Held-out (frozen) set</span><span class="st-tv"><span class="stat" data-fact="f1.heldout.acc.adaptive" data-source="results/final-1/summary.json" data-fmt="pct"></span></span><span class="st-ts">vs <span class="stat" data-fact="f1.heldout.acc.strong" data-source="results/final-1/summary.json" data-fmt="pct"></span> always-strong · <span class="stat" data-fact="f1.heldout.saving_vs_strong" data-source="results/final-1/summary.json" data-fmt="pct"></span> cheaper · <span class="stat" data-fact="f1.heldout.cases" data-source="results/final-1/summary.json" data-fmt="int"></span> questions</span></div>
+              <div class="st-tile st-unit"><span class="st-tk">Learned router vs rules</span><span class="st-tv"><span class="stat" data-fact="r.diff" data-source="results/router-2/metrics.json" data-fmt="pts"></span></span><span class="st-ts">points · 95% CI <span class="stat" data-fact="r.ci_lo" data-source="results/router-2/metrics.json" data-fmt="pts"></span> to <span class="stat" data-fact="r.ci_hi" data-source="results/router-2/metrics.json" data-fmt="pts"></span></span></div>
+            </div>
+            <div class="st-two st-reveal">
+              <figure class="st-ex st-unit" id="st-ex-curve">
+                <div class="st-ex-body" id="st-curve"></div>
+                <figcaption>Learning curve: the learned router’s TEST accuracy as it sees more training questions
+                  (5 random draws per size, averaged).</figcaption>
+              </figure>
+              <div class="st-gap">
+                <p class="st-p st-unit">Gap to the oracle closed on TEST: rules <span class="stat" data-fact="r.gap.v1" data-source="results/router-2/metrics.json" data-fmt="pct0"></span>,
+                  learned router <span class="stat" data-fact="r.gap.learned" data-source="results/router-2/metrics.json" data-fmt="pct0"></span>.</p>
+                <p class="st-p st-unit">The outcome matrix behind it: <span class="stat" data-fact="mx.rows" data-source="results/matrix-1/summary.json" data-fmt="int"></span> graded answers to
+                  <span class="stat" data-fact="mx.questions" data-source="results/matrix-1/summary.json" data-fmt="int"></span> questions. The small model was wrong where the strong one was right on
+                  <span class="stat" data-fact="mx.small_only_wrong" data-source="results/matrix-1/summary.json" data-fmt="pct"></span> of them, and the reverse happened on
+                  <span class="stat" data-fact="mx.small_right_strong_wrong" data-source="results/matrix-1/summary.json" data-fmt="pct"></span>.</p>
+              </div>
+            </div>
+            <h3 class="st-h3">The caveats, in the same size</h3>
+            <ul class="st-caveats">
+              <li>The test sets are small: <span class="stat" data-fact="f1.cases" data-source="results/final-1/summary.json" data-fmt="int"></span> benchmark questions,
+                <span class="stat" data-fact="f1.heldout.cases" data-source="results/final-1/summary.json" data-fmt="int"></span> of them frozen held-out, and
+                <span class="stat" data-fact="r.test_n" data-source="results/router-2/metrics.json" data-fmt="int"></span> TEST questions for the learned router. A few questions move the percentages a lot.</li>
+              <li>Answers are graded automatically (string rules and, for a few, a model judge); we checked a sample by hand, not every answer.</li>
+              <li>No real saving against always-medium: <span class="stat" data-fact="f1.saving_vs_medium" data-source="results/final-1/summary.json" data-fmt="pct"></span> cheaper, at the same accuracy (<span class="stat" data-fact="f1.acc.medium" data-source="results/final-1/summary.json" data-fmt="pct"></span>). In final-1 the medium tier is the strong model at a lower reasoning effort.</li>
+              <li>On the held-out set NeuroRoute was cheaper than always-strong but not more accurate.</li>
+              <li>The learned router was not promoted: its CI lower bound (<span class="stat" data-fact="r.ci_lo" data-source="results/router-2/metrics.json" data-fmt="pts"></span> points) is below our −2 rule, and it costs more than the rules. Learned confidence with value-of-computation escalation was not promoted either: <span class="stat" data-fact="c.acc.learned_voc" data-source="results/cascade-1/metrics.json" data-fmt="pct"></span> accuracy, vs <span class="stat" data-fact="c.acc.v1_fixed" data-source="results/cascade-1/metrics.json" data-fmt="pct"></span> for the rules with their fixed escalation.</li>
+              <li>Costs are estimates at reference prices; the real bill was $0 on free tiers.</li>
+              <li>A high-risk question costs more than always-strong (strong model plus a verifier). Traffic with many of them can cost more overall.</li>
+            </ul>
+          </section>
+
+          <!-- 08 ------------------------------------------------------------------------------------------- -->
+          <section class="st-ch" id="story-ideas" data-ch="ideas" aria-labelledby="st-h-ideas">
+            <span class="st-kick"><b>08</b> Innovation, and where the ideas came from</span>
+            <h2 class="st-h2" id="st-h-ideas">We stand on nine papers. Here is what we took.</h2>
+            <p class="st-p">Routing between language models is an active research field. We read the papers, kept
+              the ideas that fit a small, honest system, and changed what did not.</p>
+            <ol class="st-timeline">
+              <li class="st-reveal"><span class="st-yr">2023</span><div><a href="https://arxiv.org/abs/2305.05176" rel="noopener" target="_blank">FrugalGPT</a><p>Ask cheap models first and stop as soon as a scorer trusts the answer.</p><p class="st-took"><b>We took</b> the cascade with a stop check. <b>We changed</b> it to at most one step up, budget-checked.</p></div></li>
+              <li class="st-reveal"><span class="st-yr">2023</span><div><a href="https://arxiv.org/abs/2310.12963" rel="noopener" target="_blank">AutoMix</a><p>Let a small model judge its own answer and hand over to a bigger one when unsure.</p><p class="st-took"><b>We took</b> confidence-driven escalation. <b>We changed</b> the checker: risky answers are checked by a model from a different family.</p></div></li>
+              <li class="st-reveal"><span class="st-yr">2024</span><div><a href="https://arxiv.org/abs/2403.12031" rel="noopener" target="_blank">RouterBench</a><p>Judge routers on a big table of what each model really answered.</p><p class="st-took"><b>We took</b> the outcome matrix: every tier answers every question. <b>We changed</b> the scale: a small matrix we collected and graded ourselves.</p></div></li>
+              <li class="st-reveal"><span class="st-yr">2024</span><div><a href="https://arxiv.org/abs/2404.14618" rel="noopener" target="_blank">Hybrid LLM</a><p>Predict how hard a query is and send it to a small or large model, with a quality knob.</p><p class="st-took"><b>We took</b> the knob (our λ). <b>We changed</b> two models into three tiers plus tools.</p></div></li>
+              <li class="st-reveal"><span class="st-yr">2024</span><div><a href="https://arxiv.org/abs/2406.18665" rel="noopener" target="_blank">RouteLLM</a><p>Train a router from human preference data to pick a strong or weak model.</p><p class="st-took"><b>We took</b> evaluation on cost–accuracy curves. <b>We changed</b> the signal: graded outcomes instead of preferences.</p></div></li>
+              <li class="st-reveal"><span class="st-yr">2024</span><div><a href="https://arxiv.org/abs/2410.10347" rel="noopener" target="_blank">A Unified Approach to Routing and Cascading for LLMs</a><p>Routing and cascading are one decision; good quality estimates matter most.</p><p class="st-took"><b>We took</b> “route, then decide whether more computation is worth it”. <b>We changed</b> it to one step, replayed on real answers.</p></div></li>
+              <li class="st-reveal"><span class="st-yr">2025</span><div><a href="https://arxiv.org/abs/2505.12601" rel="noopener" target="_blank">Rethinking Predictive Modeling for LLM Routing: When Simple kNN Beats Complex Learned Routers</a><p>A well-tuned nearest-neighbour router matches far more complex ones.</p><p class="st-took"><b>We took</b> kNN over real outcomes as the core. <b>We changed</b> the cold start: it blends with a rule-based prior.</p></div></li>
+              <li class="st-reveal"><span class="st-yr">2026</span><div><a href="https://arxiv.org/abs/2601.07206" rel="noopener" target="_blank">LLMRouterBench</a><p>A very large re-test finds many routers do not beat simple baselines.</p><p class="st-took"><b>We took</b> the habit of comparing against every fixed pipeline. <b>We report</b> it when ours does not win.</p></div></li>
+              <li class="st-reveal"><span class="st-yr">2026</span><div><a href="https://arxiv.org/abs/2606.07587" rel="noopener" target="_blank">The Routing Plateau</a><p>Router accuracy tends to stall well below the oracle.</p><p class="st-took"><b>We took</b> the oracle gap as a headline metric. <b>We show</b> how much of it we close (chapter 07).</p></div></li>
+            </ol>
+            <div class="st-new st-reveal">
+              <h3 class="st-h3">What is new in NeuroRoute</h3>
+              <ul>
+                <li><b>Routing across more than text models.</b> One plan can mix document search, a calculator, a vision model, speech-to-text and a verifier.</li>
+                <li><b>A budget and a λ per request.</b> You can cap cost and time, and say how much accuracy is worth.</li>
+                <li><b>A $0 live preview.</b> You see the plan, the trigger words and the predicted accuracy before anything is paid for.</li>
+                <li><b>Learned routing with explicit guardrails.</b> Safety rules are never learned away.</li>
+                <li><b>Reported like a paper.</b> Pre-registered promotion rules, held-out data, confidence intervals, and what did not improve.</li>
+              </ul>
+            </div>
+          </section>
+
+          <!-- 09 ------------------------------------------------------------------------------------------- -->
+          <section class="st-ch" id="story-engineering" data-ch="engineering" aria-labelledby="st-h-engineering">
+            <span class="st-kick"><b>09</b> Engineering depth and scale</span>
+            <h2 class="st-h2" id="st-h-engineering">The router is not the bottleneck.</h2>
+            <div class="st-tiles six st-reveal">
+              <div class="st-tile st-unit"><span class="st-tk">Automated tests</span><span class="st-tv"><span class="stat" data-fact="code.tests" data-source="pytest --collect-only" data-fmt="int"></span></span><span class="st-ts">mock mode, no network</span></div>
+              <div class="st-tile st-unit"><span class="st-tk">Node types</span><span class="st-tv"><span class="stat" data-fact="code.node_types" data-source="neuroroute/core/schemas.py" data-fmt="int"></span></span><span class="st-ts">strict schema, nothing else can run</span></div>
+              <div class="st-tile st-unit"><span class="st-tk">Router decision</span><span class="st-tv"><span class="stat" data-fact="oh.p50" data-source="results/overhead.json" data-fmt="ms"></span></span><span class="st-ts">p50 · p95 <span class="stat" data-fact="oh.p95" data-source="results/overhead.json" data-fmt="ms"></span> · no model call</span></div>
+              <div class="st-tile st-unit"><span class="st-tk">Decisions per second</span><span class="st-tv"><span class="stat" data-fact="oh.dps" data-source="results/overhead.json" data-fmt="int"></span></span><span class="st-ts">one core</span></div>
+              <div class="st-tile st-unit"><span class="st-tk">Load test</span><span class="st-tv"><span class="stat" data-fact="load.errors" data-source="results/load-1/summary.json" data-fmt="int"></span></span><span class="st-ts">errors in <span class="stat" data-fact="load.requests" data-source="results/load-1/summary.json" data-fmt="int"></span> requests, up to <span class="stat" data-fact="load.max_clients" data-source="results/load-1/summary.json" data-fmt="int"></span> clients · simulated models</span></div>
+              <div class="st-tile st-unit"><span class="st-tk">Throughput, one process</span><span class="st-tv"><span class="stat" data-fact="load.max_rps" data-source="results/load-1/summary.json" data-fmt="dec1"></span></span><span class="st-ts">requests/s · simulated models</span></div>
+            </div>
+            <ul class="st-facts st-reveal">
+              <li class="st-unit"><b>Budgets.</b> <span class="stat" data-fact="cfg.budgets" data-source="config/settings.yaml" data-fmt="int"></span> presets; the normal one allows <span class="stat" data-fact="cfg.max_calls" data-source="config/settings.yaml" data-fmt="int"></span> model calls and <span class="stat" data-fact="cfg.max_escalations" data-source="config/settings.yaml" data-fmt="int"></span> escalation. A budget is checked before every call.</li>
+              <li class="st-unit"><b>Retries.</b> <span class="stat" data-fact="cfg.retries" data-source="config/settings.yaml" data-fmt="int"></span> on rate limits and server errors, with backoff that honours Retry-After; <span class="stat" data-fact="cfg.timeout" data-source="config/settings.yaml" data-fmt="int"></span> s timeout per call.</li>
+              <li><b>Fallbacks.</b> Each role can name a backup model, used only when the provider is busy or down, and labelled in the trace. A failed call is never replaced by an invented answer.</li>
+              <li><b>Strict schemas.</b> Every request, plan and trace is a strict Pydantic model: unknown fields are rejected.</li>
+              <li><b>Redaction.</b> Key-like strings are removed from logs, traces and API responses.</li>
+              <li class="st-unit"><b>Public-demo protection.</b> <span class="stat" data-fact="demo.per_minute" data-source="neuroroute/core/config.py" data-fmt="int"></span> requests per minute and <span class="stat" data-fact="demo.per_day" data-source="neuroroute/core/config.py" data-fmt="int"></span> per day for everyone, <span class="stat" data-fact="demo.client_per_day" data-source="neuroroute/core/config.py" data-fmt="int"></span> per visitor per day, questions up to <span class="stat" data-fact="demo.max_chars" data-source="neuroroute/core/config.py" data-fmt="int"></span> characters, an optional access code, a self-only content security policy.</li>
+            </ul>
+            <figure class="st-ex st-reveal" id="st-ex-arch">
+              <div class="st-ex-body" id="st-arch"></div>
+              <figcaption>The architecture. Every request leaves one line in a trace file.</figcaption>
+            </figure>
+            <p class="st-p st-unit">Why it scales: one routing decision takes about <span class="stat" data-fact="oh.p50" data-source="results/overhead.json" data-fmt="ms"></span>
+              on one core, and the learned router’s lookup over 100,000 records takes about
+              <span class="stat" data-fact="load.knn_100k_p50" data-source="results/load-1/summary.json" data-fmt="ms"></span>.
+              The slow part is the model provider: free tiers allow a few dozen requests per minute. Provider quotas
+              are the limit, not the router. At 50 clients our single process did queue up; more worker processes
+              would spread that (not measured).</p>
+            <p class="st-p">Existing apps can use it without changing code: NeuroRoute also speaks the OpenAI
+              chat-completions format (<span class="st-mono">POST /v1/chat/completions</span>, model
+              <span class="st-mono">neuroroute-auto</span>), so a client only changes its base URL.</p>
+          </section>
+
+          <!-- 10 ------------------------------------------------------------------------------------------- -->
+          <section class="st-ch" id="story-impact" data-ch="impact" aria-labelledby="st-h-impact">
+            <span class="st-kick"><b>10</b> Impact and what is next</span>
+            <h2 class="st-h2" id="st-h-impact">Anyone who pays per token pays for this waste.</h2>
+            <p class="st-p">Startups, schools and support desks send thousands of mostly simple questions a day. Each
+              one priced like the hardest is money they do not have. Routing per request keeps the strong model for
+              the questions that need it.</p>
+            <figure class="st-ex st-reveal" id="st-ex-bill">
+              <div class="st-ex-body" id="st-bill"></div>
+              <figcaption>Cost per 1,000 requests, estimated at reference prices from final-1’s real per-request
+                averages. Your own mix of questions changes this; the YOUR TRAFFIC page projects it for a file of
+                your prompts.</figcaption>
+            </figure>
+            <h3 class="st-h3">Honest limits</h3>
+            <ul class="st-caveats">
+              <li>Small test sets; numbers can move by several points with a few questions.</li>
+              <li>No saving against always-medium yet; the saving is against always-strong.</li>
+              <li>The learned router and learned confidence are experimental: they did not beat the rules on our
+                pre-registered test.</li>
+              <li>Benchmarked on one provider’s free tier, with the strong and medium tiers on the same model family.</li>
+              <li>Next: more and harder questions in the outcome matrix, more providers, and a promotion test with
+                enough data to be decisive.</li>
+            </ul>
+            <div class="st-cta">
+              <a class="nr-btn primary" href="#route">Try it →</a>
+              <a class="nr-btn" href="#benchmark">See the proof</a>
+              <a class="nr-btn" href="https://github.com/stepdaddyarjun/NeuroRoute" rel="noopener" target="_blank">Read the code</a>
+            </div>
+          </section>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============================================================ ROUTE -->
+    <section id="page-route" data-page="route" hidden>
+      <div class="nr-heroblock nr-fade" id="hero">
+        <div>
+          <span class="nr-kicker">Adaptive inference router</span>
+          <h1 class="nr-hero">Every input gets <em>its own pathway.</em></h1>
+          <p class="nr-lede">NeuroRoute <b>estimates</b> how hard a request is, <b>plans</b> a small graph of models and tools, <b>checks</b> its confidence and <b>escalates</b> only when it must.</p>
+          <div class="nr-steps"><span>Estimate</span><span class="arrow">→</span><span>Plan</span><span class="arrow">→</span><span>Execute</span><span class="arrow">→</span><span>Check</span><span class="arrow">→</span><span>Escalate</span></div>
+          <a class="st-newhere" href="#story">New here? Read the story →</a>
+        </div>
+        <div class="nr-art">
+          <div class="bar"><i class="dot-r"></i><i class="dot-y"></i><i class="dot-g"></i><span class="t">neuroroute.route(x)</span></div>
+          <img id="hero-img" src="/hero-light.svg" alt="animated network: the router sends each input to one of three model tiers">
+          <div class="foot"><span><b class="bg-small"></b>small</span><span><b class="bg-medium"></b>medium</span><span><b class="bg-strong"></b>strong</span><span class="r">the three model tiers</span></div>
+        </div>
+      </div>
+
+      <div id="offline"></div>
+      <div id="status-strip"></div>
+
+      <div id="access-gate" hidden>
+        <p class="nr-body nr-gap">This demo asks for an access code before it routes questions. The live preview, Benchmark, Traces and Ops pages work without one.</p>
+        <form class="nr-row-form" id="access-form" autocomplete="off">
+          <label class="nr-field"><span class="nr-flabel">Access code</span><input id="access-code" type="password" maxlength="200" autocomplete="off"></label>
+          <button class="nr-btn primary" type="submit">Unlock</button>
+        </form>
+        <div class="nr-hint" id="access-hint" role="status"></div>
+      </div>
+
+      <div id="input-area" class="nr-gap">
+        <label class="nr-sr" for="prompt">Your question</label>
+        <textarea id="prompt" class="nr-input" placeholder="Ask anything…" rows="2" maxlength="2000"></textarea>
+        <div class="nr-controls">
+          <div class="nr-attach" id="image-attach" hidden><img id="image-thumb" alt="attached image"><button class="nr-link" type="button" id="rm-image">× Remove image</button></div>
+          <details class="nr-pop" id="image-pop">
+            <summary class="nr-btn">+ Image</summary>
+            <div class="nr-popbody">
+              <label class="nr-flabel" for="image-file">Image (PNG, JPG, WEBP, GIF · max <span id="image-max">3</span> MB)</label>
+              <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+            </div>
+          </details>
+          <div class="nr-attach" id="audio-attach" hidden><audio id="audio-player" controls></audio><button class="nr-link" type="button" id="rm-audio">× Remove audio</button></div>
+          <details class="nr-pop" id="audio-pop">
+            <summary class="nr-btn">+ Audio</summary>
+            <div class="nr-popbody">
+              <span class="nr-flabel">Record a question</span>
+              <div class="nr-rowflex"><button class="nr-btn" type="button" id="rec-btn">● Record</button><span class="nr-caption nr-nomargin" id="rec-state">max 60 s</span></div>
+              <label class="nr-flabel" for="audio-file">Or upload (MP3, WAV, M4A, OGG, WEBM, FLAC, MP4 · max 5 MB, 60 s)</label>
+              <input id="audio-file" type="file" accept="audio/*,video/mp4,video/webm">
+              <div class="nr-hint" id="audio-off" hidden>Voice input is not set up on this server.</div>
+            </div>
+          </details>
+          <details class="nr-pop" id="settings-pop">
+            <summary class="nr-btn">Settings</summary>
+            <div class="nr-popbody wide">
+              <span class="nr-flabel">Budget preset</span>
+              <div class="nr-seg" id="preset-seg" role="group" aria-label="Budget preset"></div>
+              <label class="nr-flabel" for="threshold">Confidence threshold <b id="threshold-val">0.60</b></label>
+              <input id="threshold" type="range" min="0.30" max="0.95" step="0.05" value="0.60">
+              <div class="nr-caption" id="threshold-cap"></div>
+              <label class="nr-toggle"><input id="use-memory" type="checkbox" checked><span>Use routing memory</span></label>
+              <div class="nr-caption">ON: SIMILAR PAST REQUESTS MAY MOVE THE STARTING TIER ONE STEP, AND THIS REQUEST IS REMEMBERED. OFF: NEITHER READ NOR WRITTEN.</div>
+              <div class="nr-twofields">
+                <label class="nr-field"><span class="nr-flabel">Max $ per question</span><input id="max-cost" type="number" min="0.0001" max="0.01" step="0.0001" placeholder="preset"></label>
+                <label class="nr-field"><span class="nr-flabel">Deadline, seconds</span><input id="deadline" type="number" min="1" max="60" step="1" placeholder="preset"></label>
+              </div>
+              <div class="nr-caption" id="knob-msg"></div>
+            </div>
+          </details>
+          <span class="nr-spacer"></span>
+          <button class="nr-btn" type="button" id="go-compare">Compare with fixed pipeline</button>
+          <button class="nr-btn primary" type="button" id="go-route" title="Ctrl+Enter">Route →</button>
+        </div>
+        <div class="nr-caption" id="limits-cap"></div>
+        <div class="nr-hint" id="input-hint" role="status"></div>
+        <div class="nr-chips" id="chips"><span class="nr-label accent">Try →</span></div>
+      </div>
+
+      <div id="preview" aria-live="off"></div>
+      <div id="run-live"></div>
+      <div id="error-block"></div>
+      <div id="result"></div>
+    </section>
+
+    <!-- ============================================================ BENCHMARK -->
+    <section id="page-benchmark" data-page="benchmark" hidden>
+      <div class="nr-runpick" id="bench-pick">
+        <label class="nr-field"><span class="nr-flabel">Results folder</span><select id="bench-run"></select></label>
+        <div class="nr-field" id="bench-split-wrap" hidden><span class="nr-flabel">Cases</span><div class="nr-seg" id="bench-split" role="group" aria-label="Cases"></div></div>
+      </div>
+      <div id="bench-body"></div>
+      <div id="proof-body"></div>
+      <div id="bench-foot"></div>
+    </section>
+
+    <!-- ============================================================ TRACES -->
+    <section id="page-traces" data-page="traces" hidden>
+      <div id="traces-head"></div>
+      <div id="traces-search-wrap" class="nr-tracesearch" hidden><label class="nr-sr" for="traces-search">Search</label><input id="traces-search" type="search" maxlength="200" placeholder="Search request text, id, mode or model…"></div>
+      <div id="traces-list"></div>
+      <div id="trace-open"></div>
+    </section>
+
+    <!-- ============================================================ OPS -->
+    <section id="page-ops" data-page="ops" hidden>
+      <div id="ops-body"></div>
+    </section>
+
+    <!-- ============================================================ YOUR TRAFFIC (Final Prompt 7) -->
+    <section id="page-traffic" data-page="traffic" hidden>
+      <div id="traffic-body"></div>
+    </section>
+  </main>
+
+  <footer class="nr-foot nr-sitefoot">
+    <p><b>How it works:</b> a rule-based estimator scores each request (no model call), a planner builds a small graph of models and tools for it, the executor runs it, a heuristic confidence check decides whether to accept the answer, and at most one escalation tries a stronger plan if the budget allows. Every run is written to a trace.</p>
+    <p>Numbers are labelled: REAL = measured on a real call, ESTIMATED = a prediction or a reference price, MOCK = mock mode (not real). Cost = estimated cost at reference prices; free-tier calls are billed $0.</p>
+    <p><a href="https://github.com/stepdaddyarjun/NeuroRoute#readme" rel="noopener">README</a> · <a href="https://github.com/stepdaddyarjun/NeuroRoute" rel="noopener">Source code</a></p>
+  </footer>
+</div>
+</body>
+</html>

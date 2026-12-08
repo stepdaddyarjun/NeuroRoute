@@ -49,6 +49,7 @@ from neuroroute.components.calculator import make_component as make_calculator
 from neuroroute.components.retrieval import Retriever
 from neuroroute.core.config import ConfigError, Settings, short_model_name
 from neuroroute.core.errors import (FALLBACK_WHY, ErrorType, NoteType, error_info, note, provider_name)
+from neuroroute.core.events import NULL_EMITTER, EventEmitter, EventType, OnEvent
 from neuroroute.core.redact import redact
 from neuroroute.core.pricing import PriceTable
 from neuroroute.core.schemas import (CONFIDENCE_LABEL, LLM_NODE_TYPES, RETRIED_EMPTY_AFTER_REASONING,
@@ -56,14 +57,17 @@ from neuroroute.core.schemas import (CONFIDENCE_LABEL, LLM_NODE_TYPES, RETRIED_E
                                      BudgetSnapshot, CallStatus, ComplexityEstimate, ConfidenceReport, Condition,
                                      ErrorInfo, EscalationRecord, ExecutionPlan, InputAnalysis, LLMTask, Mode,
                                      ModelRole, Note, NodeResult, NodeStatus, NodeType, PlanComplexity, PlanEstimate,
-                                     RouteRequest, RoutingDecision, StoppingCondition, TerminationReason, Trace)
+                                     RouteRequest, RoutingDecision, StopDecision, StopRule, StoppingCondition,
+                                     TerminationReason, Trace)
 from neuroroute.evaluation.confidence import ConfidenceEvaluator
 from neuroroute.evaluation.escalation import HARD_MAX_ESCALATIONS, EscalationController
 from neuroroute.execution.executor import AdapterFactory, ExecutionResult, Executor
+from neuroroute.learning.live_confidence import LiveScorer, voc_applies
 from neuroroute.learning.memory import RoutingMemory
 from neuroroute.observability.tracing import TraceLogger
 from neuroroute.planning.budget import BudgetManager
-from neuroroute.planning.planner import Planner, _Builder, audio_decision, transcribe_node
+from neuroroute.planning.planner import (Planner, _Builder, audio_decision, effective_allocation, knob_overrides,
+                                         transcribe_node)
 from neuroroute.planning.registry import spec
 
 
@@ -82,6 +86,7 @@ KEEP_TRANSCRIBE_ERRORS = {ErrorType.rate_limited.value, ErrorType.quota_exhauste
 ABSTAIN_HINT_DEFAULT = "please try again or raise the budget"
 log = logging.getLogger(__name__)
 RECURSION_LIMIT = 25      # LangGraph safety net on top of the 1-escalation cap
+_TIER_NODE = {"small": NodeType.llm_small, "medium": NodeType.llm_medium, "strong": NodeType.llm_strong}
 # Fixed pipelines: always retrieve -> this answer node (VISION_LLM for images).
 BASELINE_NODE = {Mode.baseline_strong: NodeType.llm_strong, Mode.baseline_medium: NodeType.llm_medium,
                  Mode.baseline_small: NodeType.llm_small}
@@ -106,6 +111,8 @@ class RouteState(TypedDict, total=False):
     memory: RoutingMemory | None               # P10: None = memory off for this request (no read, no write)
     notes: list[Note]                          # reliability: e.g. "routing memory was unavailable"
     audio_stop: TerminationReason | None       # Session 2: nothing usable was heard -> stop after n0
+    emit: EventEmitter                         # Final Prompt 3: live run events (the null emitter = off)
+    view_token_sha256: str | None              # Final Prompt 3: hash of the response's view token (public API)
     trace: Trace
 
 
@@ -130,6 +137,76 @@ def failure_info(node_results: list[NodeResult], reason: TerminationReason, budg
     return error_info(ErrorType.unknown, error or reason.value)
 
 
+def _steps(n: int) -> str:
+    return f"{n} step" if n == 1 else f"{n} steps"
+
+
+def _bar(score: float | None, threshold: float) -> str:
+    if score is None:
+        return f"there is no answer to score against the {threshold:.2f} bar"
+    word = "above" if score > threshold else ("at" if score == threshold else "below")
+    return f"confidence {score:.2f} is {word} the {threshold:.2f} bar"
+
+
+def stop_decision(reason: TerminationReason, *, adaptive: bool, score: float | None, threshold: float | None,
+                  verdict: str | None, steps: int, escalations: int, max_escalations: int,
+                  budget: BudgetSnapshot | None, budget_problems: list[str],
+                  voc_sentence: str | None = None) -> StopDecision:
+    """Final Prompt 3 stop ledger: the termination reason the existing logic already chose, explained with the
+    numbers behind it. Pure bookkeeping: it never changes what the router did."""
+    th = threshold if threshold is not None else 0.0
+    nums: dict = {"confidence": score, "threshold": threshold, "steps": steps, "escalations": escalations,
+                  "max_escalations": max_escalations, "verifier_verdict": verdict}
+    if budget is not None:
+        a = budget.allocation
+        nums.update({"estimated_cost_usd": budget.estimated_cost_usd, "max_cost_usd": a.max_cost_usd,
+                     "model_calls_used": budget.model_calls_used, "max_model_calls": a.max_model_calls,
+                     "elapsed_ms": round(budget.elapsed_ms, 1), "deadline_ms": a.latency_deadline_ms})
+    R = TerminationReason
+    if reason == R.confidence_met:
+        if verdict == "supported":
+            rule = StopRule.verified
+            text = f"Stopped: the verifier supported the answer and {_bar(score, th)} after {_steps(steps)}."
+        else:
+            rule = StopRule.confident_enough
+            text = f"Stopped: {_bar(score, th)} after {_steps(steps)}."
+    elif reason == R.max_escalations_reached:
+        rule = StopRule.max_escalations_reached
+        plural = "escalation was" if max_escalations == 1 else "escalations were"
+        text = (f"Stopped: {_bar(score, th)}, and the {max_escalations} allowed {plural} already used "
+                f"({_steps(steps)}).")
+    elif reason == R.budget_exhausted:
+        rule = StopRule.budget_exhausted
+        why = "; ".join(budget_problems) if budget_problems else "no budget left"
+        used = (f"; ${budget.estimated_cost_usd:.6f} of ${budget.allocation.max_cost_usd:g} and "
+                f"{budget.model_calls_used} of {budget.allocation.max_model_calls} model calls used"
+                if budget is not None else "")
+        text = f"Stopped: the budget could not pay for the next step ({why}){used}."
+    elif reason == R.deadline_exceeded:
+        rule = StopRule.deadline_reached
+        text = (f"Stopped: the time limit of {budget.allocation.latency_deadline_ms / 1000:.1f} s was reached "
+                f"({budget.elapsed_ms / 1000:.1f} s used)." if budget is not None
+                else "Stopped: the time limit was reached.")
+    elif reason == R.not_worth_escalating:          # Final Prompt 6 (policy learned+voc)
+        rule = StopRule.not_worth_it
+        text = f"Stopped: {voc_sentence or 'a higher tier would not be worth its cost at this setting.'}"
+    elif reason == R.no_fix_available:
+        rule = StopRule.no_better_option
+        text = f"Stopped: {_bar(score, th)}, but no escalation step could change anything."
+    elif reason == R.baseline_complete:
+        rule = StopRule.fixed_pipeline
+        text = "Stopped: the fixed pipeline ran its one plan; it has no confidence check."
+    else:
+        rule = StopRule.error
+        text = {R.unrecoverable_error: "Stopped: every model call failed, so there is no answer (see the error).",
+                R.empty_transcript: "Stopped: no speech was heard in the recording, so no model ran after it.",
+                R.audio_too_long: "Stopped: the recording is longer than allowed, so no model ran after it.",
+                }.get(reason, f"Stopped: {reason.value.replace('_', ' ')}.")
+    if not adaptive and rule in (StopRule.confident_enough, StopRule.verified):
+        rule = StopRule.fixed_pipeline       # defensive: baselines never use the confidence rules
+    return StopDecision(rule=rule, termination_reason=reason.value, sentence=text, numbers=nums)
+
+
 class NeuroRouter:
     def __init__(self, settings: Settings, *, prices: PriceTable | None = None,
                  trace_logger: TraceLogger | None = None, adapter_factory: AdapterFactory = create_adapter,
@@ -151,6 +228,7 @@ class NeuroRouter:
         self.executor = Executor(settings, self.prices, adapter_factory, components)
         self.evaluator = ConfidenceEvaluator(settings.app.confidence)
         self.escalator = EscalationController(settings, self.planner)
+        self.scorer = LiveScorer(settings, self.planner, self.retriever)    # Final Prompt 6
         self.graph = self._build_graph()
 
     # ------------------------------------------------------------ graph wiring
@@ -175,14 +253,26 @@ class NeuroRouter:
         """The escalation edge: escalate only when the answer was not accepted AND escalation is still possible.
         Budget is NOT checked here - the escalate node prices the amended plan and refuses if it can't pay."""
         report = state["evaluations"][-1]
-        if report.accepted or state.get("audio_stop") is not None:
-            return "finalize"
-        if not self.settings.app.escalation.enabled:
-            return "finalize"
-        if state["executions"][-1].stopped_reason:            # budget/deadline ran out mid-plan
-            return "finalize"
+        emit = state.get("emit") or NULL_EMITTER
         cap = min(HARD_MAX_ESCALATIONS, state["initial_plan"].budget.max_escalations)
-        if state.get("escalation_count", 0) >= cap:
+        why = None
+        voc = report.voc if report.voc is not None and report.voc.decides else None   # Final Prompt 6
+        if voc is None and report.accepted:
+            why = "answer accepted"
+        elif voc is not None and not voc.escalate:
+            why = f"value of computation: {voc.sentence}"
+        elif state.get("audio_stop") is not None:
+            why = "nothing usable was heard in the recording"
+        elif not self.settings.app.escalation.enabled:
+            why = "escalation is switched off in the settings"
+        elif state["executions"][-1].stopped_reason:            # budget/deadline ran out mid-plan
+            why = f"execution stopped early: {state['executions'][-1].stopped_reason}"
+        elif state.get("escalation_count", 0) >= cap:
+            why = f"the {cap} allowed escalation(s) already used"
+        if why is not None:
+            emit(EventType.escalation_decision, {"escalate": False, "reason": why,
+                                                 "escalations_used": state.get("escalation_count", 0),
+                                                 "max_escalations": cap})
             return "finalize"
         return "escalate"
 
@@ -199,16 +289,36 @@ class NeuroRouter:
     def _analyze(self, state: RouteState) -> dict:
         req = state["request"]
         if req.audio_b64:
-            return self._analyze_audio(req)
-        a = analyze(req.text, req.image_b64, settings=self.settings.app.analyzer)
-        return {"analysis": a, "estimate": estimate(a, self.settings.app.estimator, self.probe)}
+            out = self._analyze_audio(req)
+        else:
+            a = analyze(req.text, req.image_b64, settings=self.settings.app.analyzer)
+            out = {"analysis": a, "estimate": estimate(a, self.settings.app.estimator, self.probe)}
+        self._emit_analysis(state.get("emit") or NULL_EMITTER, out["analysis"], out["estimate"])
+        return out
+
+    @staticmethod
+    def _emit_analysis(emit: EventEmitter, a: InputAnalysis, est: ComplexityEstimate) -> None:
+        """Counts and categories only: never the prompt text."""
+        if not emit.active:
+            return
+        emit(EventType.analysis, {"modalities": [m.value for m in a.modalities], "has_image": a.has_image,
+                                  "has_audio": a.has_audio, "word_count": a.word_count,
+                                  "sub_question_count": a.sub_question_count,
+                                  "transcribed": a.transcription is not None})
+        emit(EventType.estimate, {"score": est.score, "category": est.category.value,
+                                  "task_type": est.task_type.value, "needs_retrieval": est.needs_retrieval,
+                                  "needs_tool": est.needs_tool, "needs_verification": est.needs_verification,
+                                  "retrieval_probe": est.retrieval_probe,
+                                  "features": [{"name": f.name, "weight": f.weight} for f in est.features],
+                                  "reasons": est.reasons})
 
     def allocation(self, req: RouteRequest) -> BudgetAllocation:
         cfg = self.settings.app
         preset = req.budget_preset or self.settings.default_budget_preset
         if preset not in cfg.budgets:
             raise ConfigError(f"unknown budget preset {preset!r}; use one of {sorted(cfg.budgets)}")
-        return BudgetAllocation(preset=preset, **cfg.budgets[preset].model_dump())
+        return effective_allocation(BudgetAllocation(preset=preset, **cfg.budgets[preset].model_dump()),
+                                    req.max_cost_usd, req.deadline_ms)
 
     def _analyze_audio(self, req: RouteRequest) -> dict:
         """Session 2: check -> budget check -> transcribe -> analyze the text. Returns the analysis, the estimate,
@@ -303,7 +413,8 @@ class NeuroRouter:
         def make(mem: RoutingMemory | None) -> ExecutionPlan:
             return self.planner.plan(state["analysis"], state["estimate"], request_id=req.request_id,
                                      budget_preset=req.budget_preset, confidence_threshold=req.confidence_threshold,
-                                     memory=mem, use_memory_override=req.use_memory)
+                                     memory=mem, use_memory_override=req.use_memory, cost_penalty=req.cost_penalty,
+                                     max_cost_usd=req.max_cost_usd, deadline_ms=req.deadline_ms)
         try:
             plan = make(memory)
         except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -315,23 +426,65 @@ class NeuroRouter:
             memory = None
             plan = make(None)
         self._preflight(plan)
+        (state.get("emit") or NULL_EMITTER)(EventType.plan, {"plan": plan.model_dump(mode="json")})
         budget = state.get("budget") or BudgetManager(plan.budget, self.prices)   # audio: transcription charged
         return {"plan": plan, "initial_plan": plan, "amended_plan": None, "memory": memory, "notes": notes,
                 "budget": budget, "executions": [], "evaluations": [],
                 "escalation_count": 0, "escalations": [], "stop": None}
 
     def _execute(self, state: RouteState) -> dict:
-        result = self.executor.run(state["plan"], state["analysis"], state["budget"])
+        result = self.executor.run(state["plan"], state["analysis"], state["budget"], state.get("emit"))
         return {"executions": [*state.get("executions", []), result]}
 
     def _evaluate(self, state: RouteState) -> dict:
         report = self.evaluator.evaluate(state["plan"], state["executions"][-1], state["analysis"].text)
+        report = self._with_learned(state, report)
+        (state.get("emit") or NULL_EMITTER)(EventType.confidence, {
+            "plan_id": report.plan_id, "score": report.score, "threshold": report.threshold,
+            "accepted": report.accepted, "failed_signals": report.failed_signals,
+            "blocking_failures": report.blocking_failures, "label": report.label,
+            "learned": report.learned.model_dump(mode="json") if report.learned else None,
+            "voc": report.voc.model_dump(mode="json") if report.voc else None})
         return {"evaluations": [*state.get("evaluations", []), report]}
 
+    def _with_learned(self, state: RouteState, report: ConfidenceReport) -> ConfidenceReport:
+        """Final Prompt 6: attach the learned confidence (and, when an escalation is still possible, the VoC
+        arithmetic) to the v1 report. Policy learned+voc: they DECIDE (high_risk, images and bare arithmetic keep
+        the v1 rules). Other policies: information only, and only when the model file exists; a failure there is
+        logged and ignored, so it can never block an answer."""
+        decides = self.settings.policy == "learned+voc"
+        if not decides and not self.planner.has_confidence_model():
+            return report
+        if state.get("mode", Mode.adaptive) != Mode.adaptive or state.get("audio_stop") is not None:
+            return report
+        try:
+            from neuroroute.components.calculator import bare_expression
+            plan, ex, analysis = state["plan"], state["executions"][-1], state["analysis"]
+            applies, _ = voc_applies(plan, analysis, bare_expression(analysis.text) is not None)
+            lc, pred, tier = self.scorer.score(plan, ex, analysis, state["estimate"], decides=decides and applies)
+            if lc is None:
+                return report
+            cap = min(HARD_MAX_ESCALATIONS, state["initial_plan"].budget.max_escalations)
+            voc = None
+            if applies and state.get("escalation_count", 0) < cap:
+                voc = self.scorer.voc(analysis, tier, lc.probability, pred, preset=plan.budget.preset,
+                                      requested=state["request"].cost_penalty, decides=decides)
+            return report.model_copy(update={"learned": lc, "voc": voc})
+        except Exception as exc:   # noqa: BLE001 - information only under v1 / learned
+            if decides:
+                raise
+            log.warning("learned confidence (information only) failed: %s: %s", type(exc).__name__, exc)
+            return report
+
     def _escalate(self, state: RouteState) -> dict:
+        voc = state["evaluations"][-1].voc
+        target = (_TIER_NODE[voc.choice] if voc is not None and voc.decides and voc.choice else None)
         decision = self.escalator.decide(state["plan"], state["executions"][-1], state["evaluations"][-1],
-                                         state["budget"], state.get("escalation_count", 0))
+                                         state["budget"], state.get("escalation_count", 0), target_tier=target)
         update: dict[str, Any] = {"escalations": [*state.get("escalations", []), decision.record]}
+        (state.get("emit") or NULL_EMITTER)(EventType.escalation_decision, {
+            "escalate": decision.amended_plan is not None, **decision.record.model_dump(mode="json"),
+            "amended_plan": decision.amended_plan.model_dump(mode="json") if decision.amended_plan else None})
         if decision.amended_plan is None:
             update["stop"] = decision.termination
             return update
@@ -346,6 +499,9 @@ class NeuroRouter:
         scored = [(i, r) for i, (e, r) in enumerate(zip(execs, reports)) if e.answer is not None]
         if not scored:
             return None
+        if reports and reports[0].voc is not None and reports[0].voc.decides:
+            # Final Prompt 6 (learned+voc): the answer with the higher learned confidence (ties: the later one)
+            return max(scored, key=lambda ir: (ir[1].learned.probability if ir[1].learned else -1.0, ir[0]))[0]
         return max(scored, key=lambda ir: (ir[1].accepted, ir[1].score or 0.0, ir[0]))[0]
 
     @staticmethod
@@ -354,6 +510,10 @@ class NeuroRouter:
         reports = state.get("evaluations", [])
         if state.get("audio_stop") is not None:
             return state["audio_stop"]
+        first_voc = reports[0].voc if reports else None
+        if (best is not None and first_voc is not None and first_voc.decides and not first_voc.escalate
+                and state.get("escalation_count", 0) == 0 and not (execs and execs[-1].stopped_reason)):
+            return TerminationReason.not_worth_escalating       # Final Prompt 6: VoC (not the heuristic) said stop
         if best is not None and reports and reports[best].accepted:
             return TerminationReason.confidence_met
         if execs and execs[-1].stopped_reason:
@@ -424,6 +584,9 @@ class NeuroRouter:
             chosen = execs[best] if best is not None else None
             report = reports[best] if best is not None else (reports[-1] if reports else None)
             accepted = bool(report and report.accepted)
+            if reports and reports[0].voc is not None and reports[0].voc.decides and report and report.learned:
+                # Final Prompt 6 (learned+voc): "low confidence" = the deciding (learned) confidence is under the bar
+                accepted = report.learned.probability >= report.threshold and not report.blocking_failures
         else:
             chosen = execs[-1] if execs else None
             report = None
@@ -483,6 +646,24 @@ class NeuroRouter:
             prefix = "" if i == 0 else f"{e.plan_id}:"     # amended-plan nodes are prefixed with their plan id
             executed += [prefix + r.node_id for r in e.node_results if r.status == NodeStatus.executed]
 
+        best_i = next((i for i, e in enumerate(execs) if e is chosen), None)
+        if adaptive:
+            problems = list(state["escalations"][-1].budget_problems) if state.get("escalations") else []
+        else:
+            problems = []
+        if not problems:
+            problems = list(snap.exhausted_reasons) or ([chosen.stopped_reason] if chosen and chosen.stopped_reason
+                                                        else [])
+        decision = stop_decision(
+            reason, adaptive=adaptive, score=report.score if report else None,
+            threshold=report.threshold if report else None,
+            verdict=attempts[best_i].verifier_verdict if best_i is not None else None, steps=len(execs),
+            escalations=state.get("escalation_count", 0),
+            max_escalations=min(HARD_MAX_ESCALATIONS, state["initial_plan"].budget.max_escalations),
+            budget=snap, budget_problems=problems,
+            voc_sentence=reports[0].voc.sentence if adaptive and reports and reports[0].voc else None)
+        (state.get("emit") or NULL_EMITTER)(EventType.stop, decision.model_dump(mode="json"))
+
         trace = Trace(
             request_id=state["initial_plan"].request_id,
             timestamp=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
@@ -505,6 +686,7 @@ class NeuroRouter:
             error_info=failure_info(node_results, reason, snap, error) if chosen is None or chosen.answer is None
             else None,
             notes=self._notes(state, chosen, reason),
+            stop_decision=decision, view_token_sha256=state.get("view_token_sha256"),
         )
         try:
             self.tracer.write(trace)
@@ -526,11 +708,22 @@ class NeuroRouter:
         use = req.use_memory if req.use_memory is not None else self.settings.app.memory.enabled
         return (memory or self.memory) if use else None
 
-    def route(self, req: RouteRequest, *, memory: RoutingMemory | None = None) -> Trace:
-        """Adaptive routing. `memory` replaces the default store (the benchmark's per-run file)."""
-        state = self.graph.invoke({"request": req, "mode": Mode.adaptive, "started": time.perf_counter(),
-                                   "memory": self.memory_for(req, memory)},
-                                  config={"recursion_limit": RECURSION_LIMIT})
+    def route(self, req: RouteRequest, *, memory: RoutingMemory | None = None,
+              on_event: OnEvent | None = None, view_token_sha256: str | None = None) -> Trace:
+        """Adaptive routing. `memory` replaces the default store (the benchmark's per-run file).
+        on_event (Final Prompt 3, optional): receives the run's RunEvents live; None = nothing changes."""
+        started = time.perf_counter()
+        emit = EventEmitter(on_event, started=started)
+        emit(EventType.run_started, {"mode": Mode.adaptive.value, "request_id": req.request_id,
+                                     "mock": self.settings.mock, "policy": self.settings.policy})
+        try:
+            state = self.graph.invoke({"request": req, "mode": Mode.adaptive, "started": started,
+                                       "memory": self.memory_for(req, memory), "emit": emit,
+                                       "view_token_sha256": view_token_sha256},
+                                      config={"recursion_limit": RECURSION_LIMIT})
+        except Exception as exc:
+            emit(EventType.error, {"error_type": type(exc).__name__, "detail": redact(str(exc))[:500]})
+            raise
         return state["trace"]
 
     def baseline_plan(self, mode: Mode, analysis: InputAnalysis, est: ComplexityEstimate, req: RouteRequest) -> ExecutionPlan:
@@ -562,17 +755,33 @@ class NeuroRouter:
             routing_decisions=decisions, nodes=nodes, answer_node=answer, budget=budget,
             estimate=self.planner.estimate_nodes(nodes), verification_required=False,
             confidence_threshold=cfg.confidence.threshold_for("default"),
-            overrides={"budget_preset": req.budget_preset} if req.budget_preset else {},
+            overrides={**({"budget_preset": req.budget_preset} if req.budget_preset else {}),
+                       **knob_overrides(req.max_cost_usd, req.deadline_ms)},
             stopping_conditions=[StoppingCondition.budget_exhausted, StoppingCondition.unrecoverable_error],
         )
 
-    def baseline(self, req: RouteRequest, mode: Mode) -> Trace:
+    def baseline(self, req: RouteRequest, mode: Mode, *, on_event: OnEvent | None = None,
+                 view_token_sha256: str | None = None) -> Trace:
         if mode in (Mode.adaptive, Mode.adaptive_memory):
             raise ValueError("baseline mode must be one of " + ", ".join(m.value for m in BASELINE_NODE))
-        state: RouteState = {"request": req, "mode": mode, "started": time.perf_counter()}
+        started = time.perf_counter()
+        emit = EventEmitter(on_event, started=started)
+        emit(EventType.run_started, {"mode": mode.value, "request_id": req.request_id, "mock": self.settings.mock,
+                                     "policy": "fixed pipeline"})
+        try:
+            return self._baseline(req, mode, started, emit, view_token_sha256)
+        except Exception as exc:
+            emit(EventType.error, {"error_type": type(exc).__name__, "detail": redact(str(exc))[:500]})
+            raise
+
+    def _baseline(self, req: RouteRequest, mode: Mode, started: float, emit: EventEmitter,
+                  view_token_sha256: str | None = None) -> Trace:
+        state: RouteState = {"request": req, "mode": mode, "started": started, "emit": emit,
+                             "view_token_sha256": view_token_sha256}
         state.update(self._analyze(state))
         plan = self.baseline_plan(mode, state["analysis"], state["estimate"], req)
         self._preflight(plan)
+        emit(EventType.plan, {"plan": plan.model_dump(mode="json")})
         state.update({"plan": plan, "initial_plan": plan, "amended_plan": None,
                       "budget": state.get("budget") or BudgetManager(plan.budget, self.prices), "executions": [],
                       "escalation_count": 0, "escalations": []})

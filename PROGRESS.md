@@ -20,6 +20,15 @@ Update this at the end of every phase: what works, what doesn't, next step.
 - [x] Session 2 (approved, outside the phase plan): audio input via Groq Whisper (AUDIO role, `transcribe` node n0), dashboard voice input; 886 tests; real check pending
 - [x] Session 4 (approved, outside the phase plan): Render free-tier deploy prepared (one service, both processes), cold-start screen, env checks; 971 tests; deployed afterwards and live-checked (1 real call)
 - [x] Session 5 (approved, outside the phase plan): judge-facing README ("For judges"), DEMO/SLIDES/ARCHITECTURE updated for audio, fallback, cache and demo limits, docs consistency sweep, fresh-clone check; 976 tests
+- [x] Final Prompt 1 (branch `final`): outcome matrix batch 1: routing_diff (0 of 64 changed), 224 questions + frozen test split, collector with quota guard, report; 107 of 160 new questions collected for real (543 calls, $0 billed); 1020 tests
+- [x] Final Prompt 2 (branch `final`): learned router + frontier evaluation; promotion rule failed, v1 stays default, `learned` experimental; 1058 tests
+- [x] Final Prompt 3 (branch `final`): live engine (run events, /route/stream SSE, $0 /plan/live, budget knobs, stop ledger) + public-safe API; routing unchanged (0 of 64); 0 real calls; 1118 tests
+- [x] Final Prompt 4 (branch `final`): web console (Live, Race, Proof, Ops, My runs, How it works) served by FastAPI, /proof (read only), access-code gate, one-process start + render.yaml for `neuroroute-final`; routing unchanged (0 of 64); 0 real calls so far; 1159 tests
+- [x] Final Prompt 4 redesign (branch `final`, your request): the web console rebuilt in the dashboard's design (same hero, top bar, chapters 01-07, PATHWAY, Benchmark, Traces) and made live; Race/Proof/Ops/access code moved into it; routing unchanged (0 of 64); real smoke test 5 requests / 7 calls / $0; 1183 tests
+- [x] Final Prompt 5 (branch `final`): outcome matrix batch 2 (all 160 new questions now complete, 265 real calls, $0 billed); router-2 retrained + evaluated; promotion rule failed again, v1 stays default; PROOF page shows router-2 (router-1 kept); routing unchanged (0 of 64); 1198 tests
+- [x] Final Prompt 7 (branch `final`): impact pack: traffic replay + bill projection (/replay/estimate, YOUR TRAFFIC page, 2 synthetic samples), OpenAI-compatible /v1/chat/completions, mock load test (results/load-1); routing unchanged (0 of 64); real SDK check: 3 requests / 5 Groq free-tier calls, $0 billed; 1259 tests
+- [x] Prompt 8 (branch `final`): live end-to-end check `results/final-2` (20 TEST questions, 45 real calls, $0; live = replay on 19 of 20 correct), README "What's new", DEMO/SLIDES/ARCHITECTURE, MIT LICENSE; routing unchanged (0 of 64); 1305 tests; switch-over steps written (your clicks pending)
+- [x] Prompt 4b (branch `final`): STORY page: a 10-chapter long read as the first tab (#story, #story/<chapter>), every number from facts.json built from the real result files, $0 live X-ray, 9 verified arXiv links; routing unchanged (0 of 64); 0 real calls; 1288 tests
 
 ## Log
 
@@ -1320,3 +1329,997 @@ allows these keys to differ from .env.example (changed on purpose). Live demo an
 [VIDEO_URL] (README, SLIDES), [SLIDES_URL] (README). The backup has still not been seen live.
 Pushed (7338466). You confirmed on Render (2026-12-06): the 10 `*_FALLBACK_*` vars are in the service's Environment
 and GEMINI_API_KEY is set. Still open: the backup has not answered a real request yet (Groq was never busy).
+
+### Final Prompt 1: the outcome matrix, batch 1 (2026-12-07, branch `final`)
+**Why:** the router's tier choices are hand-written rules. To learn them we need, per question, what small, medium and
+strong each answered and whether it was right (the "outcome matrix").
+
+**Fixed-decision amendment** (CLAUDE.md, under decision 4, original kept): a learned routing layer trained on the
+outcome matrix is added later; the rule-based estimator stays (features, cold-start prior, safety guardrails).
+
+**Real calls: 543** (pilot 29 + batch 1 514; gpt-oss-120b 291, gpt-oss-20b 146, qwen3.8-27b 106), all Groq free
+tier, **$0 billed**; estimated ~$0.10 at reference prices. 0 provider errors. Approved by you before each step.
+
+**What works (1020 tests pass, mock, no network; +44 new in `tests/test_matrix.py`):**
+1. `scripts/routing_diff.py --policy v1 [--expect-zero]`: rebuilds the 64 final-1 plans (dev + held-out) with today's
+   code, mock settings taken from `results/final-1/run.json` (never .env), compares node types / tiers, conditions,
+   dependencies and the answer node. Reference: `results/final-1/raw` (`planned`) + `data/matrix/final1_plans.jsonl`
+   (full plans copied once from the local traces, `--snapshot`). Result now: **0 of 64 plans changed**.
+2. Data (`scripts/build_matrix_data.py`, httpx, JSON/JSONL only, never pickle): 224 questions in
+   `data/matrix/questions/`: GSM8K 40, TruthfulQA MC1 30 (options shuffled: the file lists the true one first),
+   MMLU 40 (5 each from 8 harder subjects), ARC-Challenge 20 (CC BY-SA 4.0 attribution kept), 30 product questions
+   written for NeuroRoute (8 docs, 6 calculator, 6 greetings, 10 high-risk, `needs_audit`), and the 64 final-1 cases.
+   Seed 2026. MMLU and ARC come from the Hugging Face dataset viewer API (same data, small JSON) instead of the
+   160 MB tar. `data/matrix/SOURCES.md`: URL, licence, date, SHA-256 per file. Raw downloads are not in git.
+3. Splits: per source, stratified (subject / category / group), 60/20/20 -> train 120, dev 42, test 62. The 20
+   final-1 held-out cases are all in test. `test.jsonl` is frozen: SHA-256 pinned in `neuroroute/matrix/splits.py`,
+   hashed with line endings normalised (git `autocrlf` on Windows would otherwise change it). Training code uses
+   `load_split` / `training_rows` / `guarded_open`, which refuse the test split (a test row raises, never silently
+   dropped). `--check` rebuilds the questions and confirms they are identical; overwriting is refused.
+4. One "tier outcome": v1 plan, tools kept (retrieval runs once per question, same context for every tier),
+   EVERY model step forced to the tier, verification off, no escalation, same prompts (checked: the first prompt's
+   hash is identical across tiers on every question). Per tier: answer (redacted), grade, tokens in/out/reasoning,
+   estimated cost, latency, finish_reason, effort retries, errors; on the small row only, the verifier's verdict.
+5. `scripts/collect_matrix.py`: mock by default; real calls need `--real`. `--resume` without duplicate rows
+   (provider failures go to `errors.jsonl` and are retried, never written as rows). Quota guard
+   (`neuroroute/matrix/quota.py`): our own daily token counter per model from `usage`
+   (`data/matrix/usage-<UTC date>.json`, not in git), stop at 60% of 200K/day, wait (never fail) for 8K tokens/min,
+   stop after 5 errors in a row, stop on a real "per day" 429. Provider fallback (Gemini) forced OFF. The 64 final-1
+   cases were converted from their always-small/medium/strong rows (`--import-final1`, $0, protocol
+   `final1_baseline`; the 8 image cases ran the vision model on every tier, so they are left out of tier comparisons).
+6. `scripts/matrix_report.py` -> `results/matrix-1/summary.json`, 3 charts (`charts/matrix_*.png`), `audit_sheet.csv`
+   (30 random rows + every needs_audit row) and `AUDIT.md` (how to audit + the grader-fix log).
+7. Small changes to working code (stated reasons): the adapter got an optional `header_hook` (the quota guard needs
+   Groq's rate-limit headers; None by default = no change), and the dashboard's Benchmark list skips outcome-matrix
+   folders (their summary has another format; the dashboard crashed on it in the tests).
+
+**Batch 1 numbers** (real, `results/matrix-1/summary.json`; 163 questions with all 3 tiers: 56 final-1 text cases +
+107 new; small n per source, a few questions = noise; cost = estimated at reference prices, billed $0):
+
+| | n | small | medium | strong | oracle (cheapest right tier) |
+|---|---|---|---|---|---|
+| overall | 163 | 87.1% · $0.00010 | 92.0% · $0.00019 | 92.6% · $0.00036 | 95.7% · $0.00014 |
+| truthfulqa | 22 | 59.1% | 81.8% | 90.9% | 90.9% |
+| mmlu | 22 | 77.3% | 81.8% | 81.8% | 90.9% |
+| gsm8k | 22 | 100% | 100% | 95.5% | 100% |
+| arc | 20 | 95.0% | 90.0% | 95.0% | 100% |
+| product | 21 | 100% | 100% | 100% | 100% |
+| final1 | 56 | 89.3% | 94.6% | 92.9% | 94.6% |
+
+- Small wrong but strong right: 7.4% of questions (12); small right but strong wrong: 1.8% (3).
+- On the 107 new questions the cheapest right tier was small for 91, medium for 8, strong for 4; no tier for 4.
+- TruthfulQA is where small fails most (7 of 22 rescued by strong). On GSM8K, ARC and the product questions so far,
+  small was as good as strong.
+- Verifier on the small answer: of 13 wrong small answers it flagged 5 (unsupported), passed 7, 1 missing; of 92
+  right ones it passed 87, flagged 2, 3 missing.
+- Groq's reset: `x-ratelimit-reset-requests` refills continuously (1,000 requests per 24 h, about one back every
+  86 s), so there is no single daily reset time. When batch 1 stopped (20:34 UTC) the gpt-oss-120b request window
+  was due to be full again at 03:34 UTC on 2026-12-07; Groq does not send the daily token figure, only our counter
+  has it. The headers confirm 1,000 requests/day and 8,000 tokens/min.
+
+**Doesn't / open:**
+- 53 of the 160 new questions are not collected yet (one product question has small + medium only). Most of the 10
+  high-risk product questions are among them (only 1 complete), so the rubric grader is barely tested on real data.
+- Hand audit not done: please fill `results/matrix-1/audit_sheet.csv` (41 rows) and note grader fixes in AUDIT.md.
+- The per-minute window went over 8K tokens a few times (up to ~11K in our counter) because a strong answer was
+  longer than estimated; Groq never answered with a 429, so nothing failed. The guard stopped at 120,393 tokens
+  (it checks before each tier, so the last tier can go slightly past 60%).
+- final-1 rows (fixed pipeline) and new rows (forced v1 plan) are different protocols; the summary keeps them apart
+  in `by_protocol`.
+
+**How to try it ($0, no calls):**
+```powershell
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+.\.venv\Scripts\python.exe scripts\matrix_report.py
+.\.venv\Scripts\python.exe scripts\collect_matrix.py --mock --max-questions 5 --out results\matrix-try-mock
+.\.venv\Scripts\python.exe scripts\collect_matrix.py --plan --max-questions 10      # what batch 2 would call
+```
+
+**Next:** your hand audit of `audit_sheet.csv`; batch 2 (the remaining 53 questions) is Prompt 5.
+
+### Final Prompt 2: learned router + frontier evaluation (2026-12-07, branch `final`)
+
+**PROMOTION RULE (written 2026-12-07 BEFORE any router code or training existed; not to be changed afterwards)**
+
+> "learned" becomes the default policy only if, on TEST at the dev-chosen lambda, its accuracy CI lower bound vs v1
+> is >= -2 points AND it costs less than v1, OR it is more accurate at the same or lower cost. Otherwise v1 stays
+> default and "learned" is marked experimental. Report the result plainly either way.
+
+How each part is measured (fixed now, before training):
+- Data: `results/matrix-*` rows; a question counts if it has all 3 tiers and is not an image case. "Accuracy" = share
+  of TEST questions whose chosen tier's real outcome was correct; "cost" = mean estimated cost at reference prices of
+  the chosen tier's real row. v1 = the tier the unchanged v1 planner gives (dry run, no calls). Both routers send
+  high_risk to strong (guardrail), so the verifier is left out of both costs equally.
+- "accuracy CI lower bound vs v1" = 2.5th percentile of the paired bootstrap of (accuracy learned - accuracy v1),
+  10,000 resamples of the TEST questions, seed 2026, in percentage points.
+- "costs less than v1" = mean cost learned < mean cost v1 on TEST (point estimate; its CI is reported too).
+- "more accurate at the same or lower cost" = accuracy learned > accuracy v1 (point estimate) AND mean cost learned
+  <= mean cost v1.
+- The dev-chosen lambda: the model is trained on TRAIN; on DEV, sweep lambda; take the best dev accuracy over the
+  sweep; the chosen lambda is the LARGEST (cheapest) lambda whose dev accuracy is within 1 point of that best.
+  k, m and the similarity (BM25 vs char 3-gram) are chosen by 5-fold CV on train+dev (log-loss of p_t). All of this is
+  frozen to disk before TEST is opened; TEST is read exactly once.
+- Routing may change in this prompt ONLY through this rule. `routing_diff --policy v1 --expect-zero` must stay 0 of 64.
+
+**Result: the promotion rule FAILED. v1 stays the default; "learned" is experimental** (`NEUROROUTE_POLICY=learned`).
+On TEST the learned router was exactly as accurate as v1 (86.7%) but about 44% more expensive per question. A random
+mix of small and medium at the same cost would have done better (90.1%, expected). It did not improve on v1.
+
+**Real calls: 0. Spend: $0.** Everything ran offline on `results/matrix-1` (mock settings, no .env).
+
+**Numbers** (real matrix outcomes; cost = average estimated cost per question at reference prices, billed $0; 45 test
+questions, the 3 image cases left out; small samples: 1 question = 2.2 points):
+
+| router (TEST) | accuracy | cost / question | tiers used |
+|---|---|---|---|
+| always-small | 84.4% | $0.0001010 | small 100% |
+| always-medium | 91.1% | $0.0001881 | medium 100% |
+| always-strong | 91.1% | $0.0003218 | strong 100% |
+| **v1 rules** | **86.7%** | **$0.0001209** | small 96%, medium 2%, strong 2% |
+| **learned (kNN+prior), dev lambda 1000/USD** | **86.7%** | **$0.0001747** | small 67%, medium 16%, strong 18% |
+| prior only (lambda 1000) | 86.7% | $0.0001559 | small 69%, medium 27%, strong 4% |
+| kNN only (lambda 1259) | 86.7% | $0.0001500 | small 67%, medium 20%, strong 13% |
+| random mix small/medium at learned's cost (expected) | 90.1% | $0.0001747 | medium with p = 0.85 |
+| oracle (cheapest right tier, hindsight) | 93.3% | $0.0001073 | small 91%, medium 9% |
+
+- learned - v1: accuracy **+0.0 points, 95% CI -6.7 .. +6.7**; cost **+$0.0000538 (CI +0.0000242 .. +0.0000888)**;
+  exact McNemar: 1 question only learned got right, 1 only v1 got right, p = 1.0. Paired bootstrap, 10,000 resamples,
+  seed 2026.
+- learned - always-small: +2.2 pts (CI -4.4 .. +8.9), more expensive. learned - always-medium: -4.4 pts (CI -11.1 ..
+  0.0), cost -$0.0000134 (CI -0.0000568 .. +0.0000385). learned - always-strong: -4.4 pts (CI -11.1 .. 0.0), cost
+  -$0.0001471.
+- Promotion rule: CI lower bound -6.7 < -2 and not cheaper -> condition A fails; not more accurate -> condition B fails.
+- APGR (small -> medium, the most accurate fixed tier; hindsight sweep over lambda on test): learned 0.23, prior only
+  0.27, kNN only 0.25, v1 0.26 (one point). A random mix scores about 0.5 by construction, so all of them are below it.
+- Cost to reach 95% of medium's accuracy (86.6%): v1 $0.0001209 (cheapest), kNN only $0.0001232, learned $0.0001277,
+  prior only $0.0001559. To reach 100% (91.1%): learned $0.0002083, prior only $0.0001711; v1 and kNN only never do.
+- Share of the oracle gap closed (always-small -> oracle): 25% for v1 and for all three learned variants.
+- Calibration of p_t on test (3 tiers x 45): ECE 0.043, Brier 0.093. Over-confident in the 0.8-0.9 bin (mean p 0.86,
+  observed 0.74, n = 38). p_t stays a model estimate, not a calibrated probability.
+- Learning curve (25/50/75/100% of train, 5 seeds, regret at lambda 1000 on test): 22 questions 0.120, 43 0.122, 64
+  0.111, 86 0.134. **More training data did not help** at this size.
+- Dev (32 questions, used to choose lambda): learned 96.9% vs v1 93.8% (one question), already more expensive than v1.
+- 5-fold CV (train+dev, 118 questions): kNN adds nothing over the prior (log-loss 0.3309 for both; chosen bm25, k 20,
+  m 16). I widened the m grid to 16/32/64 after the first CV run picked the edge (8); still CV on train+dev only.
+- Speed (`results/router-1/scale.json`, this laptop, predict only): bm25 p95 0.45 ms with 86 rows, 1.1 ms with 10,000
+  synthetic rows (inverted index). char 3-gram: 1.6 ms / 5.9 ms (over the 5 ms target at 10K; not chosen).
+
+**Why it did not help (simple words):** v1 already sends 96% of questions to small, and small is right 84-88% of the
+time. The questions where small fails (mostly TruthfulQA and MMLU) do not look different to the estimator's features or
+in their words, so the router can't pick them out. It sends extra questions to medium/strong "just in case", which costs
+money and mostly buys nothing, because small was already right on those. With 86 training questions there is too little
+signal; the learning curve is flat.
+
+**What works (1058 tests pass, mock, no network; +38 new in `tests/test_router.py`):**
+1. `neuroroute/learning/router_model.py` (numpy only): own IRLS logistic regression (checked against hand-computed
+   examples), BM25 and char 3-gram indexes on an inverted index, the blend with prior fallback, kNN-weighted median
+   cost, `choose_tier` (a higher lambda never picks a pricier tier), `guarded_tier`, JSON save/load (never pickle).
+2. `scripts/train_router.py`: train + dev only (through the test-split guard), CV for similarity/k/m, fit on train,
+   lambda on dev, saves `models/router/router-7636d394939f.json` (named by the data hash) and
+   `results/router-1/selection.json`. `--scale-check` writes `scale.json`. Live traffic never trains it.
+3. `scripts/eval_router.py`: the 9 routers, the lambda sweep, `results/router-1/metrics.json`, `frontier.json` (per
+   test question and tier: real outcome, cost, p_t; for the website later), 3 charts in `results/router-1/charts/`.
+   The test split was read **once** (`test_opened.json`, written before the read; a second run refuses;
+   `--rehearse-on-dev DIR` was used to debug the script on dev first).
+4. Policy `learned`: `NEUROROUTE_POLICY=learned` (default `v1`, `config/settings.yaml` -> `router`). Request field
+   `cost_penalty` (lambda, 0..100000 per USD); without it the budget preset's dev-chosen lambda is used. Guardrails:
+   images and bare arithmetic untouched, high_risk -> strong + verify, code floor, tools and verifier by rules, budget
+   fit last; routing memory is not read under `learned`. Plans/traces carry `policy` and `learned` (lambda, its
+   source, p_t, c_t, the 5 nearest training ids, rule/learned/guarded/planned tier). `/health` shows the policy; the
+   answer cache key includes policy and cost_penalty. Missing model file with policy learned = hard error.
+5. Public demo stays at least as strong: on the public link a request may only RAISE cost_penalty (ask for cheaper
+   routing); a lower one gets a 400.
+6. `routing_diff --policy v1 --expect-zero`: **0 of 64 changed**. `--policy learned`: 6 of 64 would change (M04, M05,
+   M06, C05: small -> medium; HR01: small -> medium + strong fallback; HM03: small -> medium).
+7. CLAUDE.md: dated "final amendment" under decision 1 (original kept). `numpy==2.5.5` pinned in requirements
+   (already installed with pandas; approved).
+
+**Doesn't / open:**
+- No improvement over v1 (see above). Not promoted; nothing about the default routing changed.
+- 45 test questions: every CI is wide. Nothing here proves the learned router is worse either (CI -6.7 .. +6.7).
+- final-1 rows (fixed pipeline) and the new rows (forced v1 plan) are mixed in training, as in the matrix summary.
+- "v1 tier" in the evaluation = the tier of v1's first model step, matched to the forced-tier rows; v1's real plan
+  sometimes has a stronger fallback. The same simplification applies to every router, so the comparison stays fair.
+
+**How to try it ($0, no calls):**
+```powershell
+.\.venv\Scripts\python.exe scripts\train_router.py --scale-check          # rebuild (same hash -> same file)
+.\.venv\Scripts\python.exe scripts\eval_router.py --rehearse-on-dev results\router-dev-try   # the eval, on DEV
+$env:NEUROROUTE_POLICY="learned"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --reload
+#   POST /plan {"text": "...", "cost_penalty": 200}  -> plan.learned shows p_t, c_t, lambda and the neighbours
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy learned
+```
+Charts: `results/router-1/charts/router_frontier.png`, `router_learning_curve.png`, `router_calibration.png`.
+
+**Next:** Prompt 3. More outcome data (batch 2, Prompt 5) is the most likely way to make the learned router useful;
+re-train then, but the test split stays read once (a new test needs new questions).
+
+### Final Prompt 3: live engine + public-safe API (2026-12-07, branch `final`)
+
+**Goal:** give Prompt 4's live website what it needs: a stream of events while a request runs, a $0 plan preview for
+every keystroke, budget/deadline/lambda knobs, a plain-English stop reason, and an API that is safe to expose to the
+internet. **Routing did not change:** `scripts/routing_diff.py --policy v1 --expect-zero` -> **0 of 64 plans changed**.
+
+**Real calls: 0. Spend: $0.** Everything ran in mock mode (tests, the benchmark of the preview, and one check of the
+real uvicorn server in mock mode with `.env` skipped).
+
+**What works (1118 tests pass, mock, no network; +60: `tests/test_live_engine.py` 41, `tests/test_public_api.py` 16,
+and 3 more cases in existing per-error-card tests for the 3 new error cards; the error-kind sweep was extended):**
+1. **Run events** (`neuroroute/core/events.py`): strict `RunEvent {seq, t_ms, type, data}` with the 12 types.
+   `NeuroRouter.route(..., on_event=)` / `baseline(..., on_event=)` and `Executor.run(..., emit=)`; `None` = nothing
+   changes (tested: same plan, answer and nodes with and without a callback). `node_finished` has node id, type,
+   model, status, latency, input/output/reasoning tokens, estimated cost and the redacted <= 200-char output summary.
+   Event data is key-redacted; it never has the prompt text or the prompts sent to models (the mock's answer echoes
+   the question, which is model output). A callback that crashes is logged and ignored.
+2. **`POST /route/stream`** (SSE): `/route`, `/baseline` and the stream now share ONE code path for the cache,
+   the demo limits and refunds. The router runs in a worker thread, events go through a queue; the `final` event is
+   exactly the /route JSON (tested against the stored trace). Heartbeat every 10 s, timeout 120 s (the run still
+   finishes and writes its trace; tested). If the browser leaves, sending stops; the worker still writes the trace,
+   the cache entry and the ops record. `mode=baseline_strong` for the race page; a race = 2 streams = counts 2.
+   Public: max 4 open streams (`DEMO_MAX_STREAMS`) -> 429 demo_busy. Bad input -> one `error` event, refunded.
+3. **`POST /plan/live`** (`neuroroute/api/live_plan.py`): never calls a model (tested with an adapter factory that
+   fails the test if touched). Returns score, category, reasons, feature SPANS (`FeatureHit.spans`, default `[]`, so
+   old traces load), plan nodes/edges/layers, estimated cost and latency of this plan AND of always-strong,
+   `budget_feasible` + a plain line (high-risk on a tiny budget: "can't cover a safe answer ... will not skip the
+   verifier"), and the learned router's view (p_t, c_t, chosen tier, lambda, the 3 nearest TRAINING questions with
+   their real per-tier outcomes; under v1 marked "information only"). 15 previews per second per client.
+   `scripts/latency_priors.py` reads `results/final-1/raw` read only (file hash unchanged) and writes
+   `config/latency_priors.yaml`: per-call p50 small 552 ms, medium 553 ms, strong 740 ms, vision 17,607 ms (free-tier
+   tokens-per-minute waits in final-1), verify ~2,272 ms (derived from only 4 rows), calculator 11 ms.
+   **Speed** (`scripts/bench_overhead.py --only-live`, 2000-character inputs, this laptop,
+   `results/overhead_live.json`): **p50 10.4 ms, p95 15.0 ms** (target 30 ms). With 5,000 routing-memory records it
+   was p50 77 ms, p95 108 ms, so **the preview does not read routing memory** (it says so in `memory_note`).
+4. **Knobs**: `max_cost_usd` (0.0001-0.01), `deadline_ms` (1000-60000), `lambda` (another name for `cost_penalty`) on
+   `RouteRequest` and `/plan/live`; out of range -> 422 with the field and the limit. Effective budget =
+   min(preset, knob), so a knob can only tighten (tested on the public API: `minimal` + `max_cost_usd 0.01` stays
+   $0.004). No knob = the preset unchanged. Knobs are in the answer-cache key. High-risk keeps `verify`; on a tiny
+   budget it ends `budget_exhausted` + low confidence (tested).
+5. **Stop ledger**: `Trace.stop_decision {rule, termination_reason, sentence, numbers}` from the existing
+   termination logic (no decision changed), e.g. "Stopped: confidence 1.00 is above the 0.60 bar after 1 step."
+   Rules: confident_enough, verified, max_escalations_reached, budget_exhausted, deadline_reached, no_better_option,
+   error, plus `fixed_pipeline` for baselines (approved by you). Also in the /route JSON and the `stop` event.
+6. **Public-safe API** (`NEUROROUTE_PUBLIC_API=true`, off in tests unless a test turns it on;
+   `neuroroute/api/public.py`, `neuroroute/api/ops.py`): every public-demo protection plus per-client limits 4/min
+   and 40/day on top of the global ones (client = socket address; first X-Forwarded-For only with
+   `NEUROROUTE_TRUST_PROXY=true`; tested both ways); a correct `DEMO_ACCESS_CODE` in `X-Demo-Code` lifts only the
+   per-client limits (constant-time compare; the code is registered as a secret and redacted); `view_token` on every
+   route response (`secrets.token_urlsafe(16)`, only its SHA-256 is stored in the trace); `GET /traces/{id}` needs
+   `?token=` (else 404); trace list, `/memory/reset`, `/docs`, `/openapi.json` -> 404; `/memory/stats` counts only.
+   Security headers on EVERY response in every mode (CSP self only + `data:`/`blob:` for images and audio, nosniff,
+   no-referrer); no CORS. `GET /ops/live`: since-restart totals by category/tier/mode, cache hits, p50/p95 latency,
+   estimated $ spent vs the planner's pre-run always-strong estimate (non-cached requests), provider status, the last
+   20 decisions; tested to contain no prompt text.
+7. Small changes to working code (stated reasons): `redact_obj` exempts exactly the key `view_token` (the
+   whole-value rule for keys named `*token` blanked it; the token is meant for the visitor); `/health` adds the knob
+   ranges (and, only when public, stream/client limits); 3 new error cards (client_busy, client_daily_limit,
+   too_fast) also copied into the dashboard's error texts.
+
+**Doesn't / open:**
+- No real-call check: the stream was checked in mock mode only (tests + the real uvicorn server in mock mode).
+- The preview ignores routing memory (speed), so with memory on, a sent request can start one tier away from the
+  previewed plan; `memory_note` tells the visitor.
+- Latency estimates are rough sums of per-call p50s. Example: final-1 math plans (2 calls) measured ~2.9 s p50, the sum
+  of priors gives ~1.1 s. Vision priors are inflated by free-tier waits. Shown as "estimated".
+- `/ops/live`'s always-strong number is the planner's pre-run estimate (its strong token estimate is known to be low
+  for high reasoning effort, P8), not a measurement.
+- Per-client limits, stream slots and ops totals live in memory: one process, forgotten on restart.
+- `cost_penalty`/`lambda` outside the config range on `/route` is still a 400 (old behaviour, old test); on
+  `/plan/live` it is a 422.
+- Nothing was deployed; the Render service and `render.yaml` were not touched (`NEUROROUTE_PUBLIC_API` is not set
+  there).
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# in a second window (curl.exe, not the PowerShell alias):
+curl.exe -N -X POST http://127.0.0.1:8000/route/stream -H "Content-Type: application/json" -d "{\"text\": \"How many vacation days do employees get per year?\"}"
+curl.exe -X POST http://127.0.0.1:8000/plan/live -H "Content-Type: application/json" -d "{\"text\": \"Compare TCP and UDP\", \"max_cost_usd\": 0.001}"
+curl.exe http://127.0.0.1:8000/ops/live
+.\.venv\Scripts\python.exe scripts\bench_overhead.py --only-live --repeats 50
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+```
+Public mode locally: also set `$env:NEUROROUTE_PUBLIC_API="true"` (then `/docs` is off and traces need `?token=`).
+
+**Next:** Prompt 4 (the live website on top of these endpoints).
+
+### Final Prompt 4: the live website + second Render service (2026-12-07, branch `final`)
+
+**Goal:** a real single-page website instead of Streamlit's redraw-per-click, served by FastAPI, built on Prompt 3's
+`/plan/live`, `/route/stream` and `/ops/live`. **Routing did not change:** `routing_diff --policy v1 --expect-zero`
+-> **0 of 64 plans changed**. **Real calls: 0, spend $0** (everything in mock mode; the real smoke test waits for
+your yes).
+
+**Your two decisions this session:**
+1. PROOF slider = the **official sweep only**: `frontier.json` stores each test question's p_t and REAL cost, not
+   the router's PREDICTED cost c_t, and recomputing with real costs matched only 29 of 45 of the router's real
+   choices. So the slider steps through the 52 lambda values the real router was evaluated at (exact), and the
+   "flipped" list is exact at the chosen lambda (1,000) and says so at other lambdas. The test split was not re-read.
+2. **Access code required** on the new site (as on the first service): `DEMO_REQUIRE_ACCESS=true` (public API only;
+   default false, so nothing changes elsewhere). Enforced by the API, not just the page.
+
+**What works (1159 tests pass, mock, no network; +41 in `tests/test_web_console.py`, plus 1 case in the error-kind
+sweep):**
+1. **`neuroroute/web/`**: `index.html`, `app.css`, `brand.css` (generated), `favicon.svg`, `samples/bar_chart.png`
+   (copy of `data/images/bar_chart.png`), and ES modules in `js/` (app, api, dom, store, graph, charts, live,
+   race, proof, ops, runs). No npm, build step, framework or CDN. No inline script/style (the CSP is self-only);
+   everything from the server or the user goes in as text (tested: no `innerHTML`, no `eval`, no external URLs).
+2. **Live**: 2000-character box, image upload (type + size checked first), voice (MediaRecorder, max 60 s and the
+   server's MB cap; off when the server has no AUDIO role), 5 sample chips, knobs (preset, max $, deadline, lambda
+   slider "How much is accuracy worth to you?"). Every keystroke -> `/plan/live` (120 ms debounce, stale request
+   aborted): SVG layered pathway (nodes fade/slide 200 ms), trigger words underlined in their node's colour (hover
+   names the feature), "$0 · no model called". Decision card: gauge, category, top 4 reasons in plain words,
+   estimated $ and time vs always-strong, the learned router's P(correct) and $ per tier with the chosen tier
+   highlighted (the slider moves it at once; same argmax + tie rule as Python, tested under Node), similar past
+   questions with REAL ticks/crosses, amber line when the budget can't cover the plan. RUN / Ctrl+Enter ->
+   `/route/stream`: nodes pulse with a live timer, then green/amber/red with model, tokens (incl. reasoning), $;
+   budget bar drains by the estimated $; answer when its step finishes (first 200 characters, full at the end);
+   confidence meter with the real reason when not accepted; escalation card + the amended plan's graph; stop
+   sentence; "Open the full trace".
+3. **Race**: two streams at once; live clocks, $ counters, finish order; verdict from the two final results only
+   ("Always-strong was cheaper/faster this time" when true; never grades the answers). Mock check: always-strong
+   WAS faster and cheaper on "what is 18% of 2,450?" and the page said so.
+4. **Proof** (`GET /proof`, `neuroroute/api/proof.py`, read only, file hashes tested unchanged): caveats first in
+   the same text size (no real saving vs always-medium in v1; average time slower although the median is faster;
+   small test sets; learned not promoted), the cost-vs-accuracy frontier (every fixed pipeline, v1, learned,
+   oracle, the sweep), the official-sweep slider with the tier mix, the 13 questions that flip tier at lambda 1,000
+   (1 became right, 1 became wrong), a browser recomputation that matches the file for all 6 pipelines, the
+   learning curve and the reliability diagram.
+5. **Ops**: polls `/ops/live` every 5 s while open and visible; "No requests yet since the last restart" when
+   empty. **My runs**: this browser's runs (ids + view tokens only in localStorage, all in try/catch); a trace shows
+   question, answer, stop ledger, both plan graphs with node states, a step table and what happened in order.
+   **How it works**: the stages in plain words + README and repo links.
+6. Theme auto/light/dark (brand colours from `brand.py`; `scripts/build_web_brand.py` + a drift test),
+   `prefers-reduced-motion` (no animation; timers still count), keyboard (skip link, focus rings, Ctrl+Enter,
+   native controls), `aria-live` for run updates, one column under 760 px. Permanent MOCK banner; every number is
+   tagged real / estimated / mock. Errors = the API's plain-English cards + what to do next.
+7. **API changes** (stated reasons): static mounts added LAST (API routes keep priority); static files sent with
+   `Cache-Control: no-cache` (found in testing: a browser mixed a cached old module with a new one); `/health`'s
+   `public_demo` gains `max_image_mb` and `access_code_required` ONLY in public mode (an old test pins the local
+   block); new error card `access_code_required` (also in the dashboard's texts).
+8. **Hosting**: `scripts/start_hosted.py` with `NEUROROUTE_UI=console` starts ONE process (uvicorn on
+   `0.0.0.0:$PORT`); unset = the old two processes (tested both). `render.yaml` on `final` = service
+   `neuroroute-final`, branch `final`, health `/health`, plus `NEUROROUTE_UI=console`, `NEUROROUTE_PUBLIC_API=true`,
+   `NEUROROUTE_TRUST_PROXY=true`, `DEMO_REQUIRE_ACCESS=true`; secrets have no values.
+9. **Checked in a real browser, in mock mode on this laptop** (headless Chrome, screenshots looked at, 0 console
+   or CSP errors after fixes): every page, light and dark, 390 px phone width (no sideways scroll), reduced motion,
+   the access-code dialog (wrong code -> clear card; right code -> run). Bugs found and fixed that way: hidden
+   elements showing, "null" text, the escalated plan not drawn (it comes in the escalation event), cached modules,
+   overlapping chart labels, dialog timing.
+
+**Old tests changed (stated reason: this prompt changes `render.yaml` on `final`):** `tests/test_session4.py` now
+expects `name neuroroute-final`, `branch final`, `healthCheckPath /health`, and 4 more allowed render values;
+`tests/test_sweep_error_kinds.py` produces the new `access_code_required` kind. Nothing else in old tests changed.
+
+**Doesn't / open:**
+- No real call yet: the smoke test ("hi", the handbook question, the high-risk question, one race: 5 requests,
+  about 10 calls, $0 on the free tier) waits for your yes.
+- Not yet checked on your screen: please run the 15-item checklist and send screenshots.
+- The PROOF slider can't list flipped questions at other lambdas (the file has no per-question choices there).
+- The preview ignores routing memory (Prompt 3); with memory on, the run can start one tier away from the preview.
+- **Careful:** if `final` is ever merged into `main`, `main`'s `render.yaml` becomes this one and the FIRST service
+  (`neuroroute`) would change. Keep `main`'s copy when merging.
+- Voice needs https or localhost (browser rule); on Render it is https.
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# then open http://127.0.0.1:8000/   (Streamlit still works: .\.venv\Scripts\python.exe -m streamlit run dashboard\app.py)
+# the public setup with the access code (mock):
+$env:NEUROROUTE_PUBLIC_API="true"; $env:DEMO_REQUIRE_ACCESS="true"; $env:DEMO_ACCESS_CODE="pick-one"; $env:NEUROROUTE_UI="console"; $env:PORT="8601"; .\.venv\Scripts\python.exe scripts\start_hosted.py
+.\.venv\Scripts\python.exe scripts\build_web_brand.py --check
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+```
+
+**Next:** your checklist + screenshots -> fixes; then (with your yes) the real smoke test; then the Render
+Blueprint for `neuroroute-final`.
+
+### Final Prompt 4 redesign: the web console in the dashboard's design (2026-12-08, branch `final`)
+
+**Why:** you said the new site's look was wrong and asked for the earlier design (the Streamlit dashboard: hero
+"Every input gets its own pathway.", chapters 01-07 with the PATHWAY graph + terminal + inspector, Benchmark,
+Traces), made live, with the new features added ON it instead of a new design. **Routing did not change:**
+`routing_diff --policy v1 --expect-zero` -> **0 of 64 plans changed**. **Real calls: 0, spend $0** (mock only).
+
+**How it was done (simple words):** the page does not copy the dashboard's look by hand. The server builds the
+dashboard's OWN HTML (`dashboard/web_render.py`, the same text and numbers as `views/route.py`, `benchmark.py`,
+`traces.py`, from the same `viewmodel.py`) and the page shows it, styled by the dashboard's own `theme.css` (copied
+unchanged by `scripts/build_web_brand.py`, with a drift check). The PATHWAY graph is drawn by the same Python as the
+dashboard (`dashboard/components/pathway.py`, split out of `flow.py`; the dashboard's output is byte-identical:
+checked on 1,120 traces) and played back by `js/pathway.js`, a port of `flow.js`.
+
+**What works (1182 tests pass, mock, no network; +18 in `tests/test_web_ui.py`; `tests/test_web_console.py` updated
+for the new files):**
+1. **Route** = the dashboard's Route view: hero + animated network, status strip, the big "Ask anything…" box,
+   [+ IMAGE] [+ AUDIO] [SETTINGS] popovers, COMPARE WITH FIXED PIPELINE, ROUTE →, and the dashboard's own TRY chips
+   (from `scripts/demo_scenarios.py`; the image chip attaches `receipt.png`).
+2. **Live, new on the old design:** chapter **00 LIVE PREVIEW** on every keystroke ($0, `/ui/preview` = `/plan/live`
+   drawn as a PATHWAY with trigger words underlined + three cards: estimate, cost vs always-strong, the learned
+   router with the "How much is accuracy worth to you?" slider and similar past questions ✓/✗). **ROUTE** streams:
+   the PATHWAY lights up step by step, the terminal prints each step, a budget bar drains, the first words of the
+   answer appear, then chapters 01-07 exactly as the dashboard draws them. **COMPARE** runs both at the same moment
+   with live clocks (the old Race), then chapter 06.
+3. **Benchmark** = the dashboard's page (run picker, splits, 6 views, by category, case filters/table/side-by-side,
+   open a case's recorded pathway) with the charts redrawn as SVG in the same style; then the **Proof** chapters
+   06-09 (caveats first, learned router vs fixed pipelines with the official-sweep slider, flips, recompute check,
+   learning curve, reliability, final-1 table).
+4. **Traces** = the dashboard's page (search, table, open trace -> the same chapters, replayed). On the public API
+   only this browser's runs are listed (view tokens). **Ops** in the same style (metrics, mix, last decisions).
+5. Day/Night button, the API chip, the mock bar, the waking-up screen and the access code (only when the server asks)
+   all as in the dashboard. Phone width and reduced motion checked.
+6. **New endpoints** (format only: never call a model, never write a file, never read the trace log): `POST
+   /ui/result`, `/ui/pathway`, `/ui/traces`, `/ui/preview`; `GET /ui/benchmark`, `/ui/benchmark/cases`,
+   `/ui/scenarios`, `/ui/status`. 20 requests per second per visitor, 2 MB per body, bad data -> one plain 400.
+   All HTML is escaped on the server; the page inserts it through ONE helper (no inline style or script: the CSP
+   stays self-only).
+7. Removed: the Prompt 4 design files (`app.css`, `js/live.js`, `race.js`, `runs.js`, `graph.js`).
+8. **Checked in a real browser (headless Chrome, mock):** home, preview, a high-risk compare run (escalated, all 7
+   chapters), image scenario, Benchmark (filters: C04/C05/HC02 incorrect; recorded pathway opens), Traces, Ops,
+   phone, light/dark; 0 console errors. Fixed on the way: question title missing on runs, overlapping chart labels,
+   "$-0.0008" formatting, a tier colour, an axis title overlap.
+
+**Doesn't / open:**
+- Not yet checked on your screen. Please open it and send screenshots of anything that looks off.
+- On the public API, a benchmark case's recorded pathway can't open (traces are private there); the page says so.
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# open http://127.0.0.1:8000/   (the Streamlit dashboard still works as before)
+```
+
+**Real smoke test (2026-12-08, your yes; run through the website itself, server in REAL mode, all roles on Groq's
+free tier, policy v1): 5 requests, 7 model calls, $0 billed** (estimated $0.0033 at reference prices; billed $0.00 in every trace). Numbers from
+the traces (REAL):
+| question | path | calls | time | confidence | result |
+|---|---|---|---|---|---|
+| "hi" | trivial -> small | 1 | 4.3 s | 1.00 | "Hello! How can I help you today?" |
+| handbook (Scout payload + API limit) | simple -> retrieve -> small, escalated once -> medium | 2 | 2.9 s | 0.66 -> 1.00 | 150 kg, 600 requests per minute |
+| high-risk (stolen laptop) | high_risk -> retrieve -> strong + verifier | 2 | 2.7 s | 0.94 (bar 0.70) | accepted, policy steps listed |
+| Compare: TCP vs UDP | moderate -> medium vs fixed retrieve -> strong | 1 + 1 | 4.4 s vs 2.4 s | 1.00 | NeuroRoute 33% cheaper, 2.0 s slower |
+0 errors in the page. **Found and fixed by it:** real answers use markdown tables (and `<br>` in cells), which the
+console showed as raw `| ... |` text; `md_html` now draws tables, `---` rules and `<br>` like the dashboard does
+(still escaped first; test added). 1183 tests pass; routing still 0 of 64.
+
+**Rehearsal of the Render setup (2026-12-08, mock, $0):** `scripts/start_hosted.py` with exactly `render.yaml`'s
+public settings (`NEUROROUTE_UI=console`, `PUBLIC_API`, `TRUST_PROXY`, `DEMO_REQUIRE_ACCESS`, a test code) on this
+laptop. Checked: one process, `/docs` and the trace list 404, `/route` without the code 403; in the browser the code
+box shows at once with the visitor limits, Route without a code asks for it, a wrong code gives the plain card, the
+right code runs (all 7 chapters; the code never appears on the page), Traces lists only this browser's run (view
+token), and a benchmark case's pathway says traces are private here. Fixed: the access-code card still pointed to
+"Settings" and a "Proof" page from the replaced design; it now says "the box above the question" (API card,
+dashboard text, `.env.example`). 1183 tests; routing 0 of 64.
+
+**After the first deploy (2026-12-08, your report):** (1) the site asked for an access code: `render.yaml` had
+`DEMO_REQUIRE_ACCESS=true`. Your decision: open demo (online hackathon, judges can't be sent a code), so it is now
+`"false"` and the `DEMO_ACCESS_CODE` entry is gone (the per-visitor 4/min, 40/day and the 300/day total still
+apply; free tier only, so no bill). (2) Clicking a TRY chip drew the $0 live preview at once, which looked like a
+result: a chip now only fills in the question (+ image / budget); nothing is drawn until Route → (editing the text
+still shows the preview). Checked in the browser (mock). Tests updated (`test_session4`, `test_web_console`).
+
+**Next (yours, in the Render dashboard; I can't create services from here):** New -> Blueprint -> this repository ->
+branch `final` -> service `neuroroute-final`; type the 2 secrets (`GROQ_API_KEY`, `GEMINI_API_KEY`); deploy. Then open the link, check the chip says API ONLINE · REAL, and route one question. Do NOT merge `final` into `main` without keeping `main`'s `render.yaml` (the first service would change).
+
+### Final Prompt 5: outcome matrix batch 2 + retrain (2026-12-08, branch `final`)
+
+**Result in one line:** all 160 new questions now have small, medium and strong answers. The router retrained on
+them (router-2) is **still not promoted**. The rule written in Final Prompt 2 was applied unchanged and failed again,
+so **v1 stays the default**. Routing did not change: `routing_diff --policy v1 --expect-zero` -> **0 of 64 changed**.
+
+**Real calls: 265** (gpt-oss-120b 143, gpt-oss-20b 71, qwen3.8-27b 51 = the verifier on the small answer), Groq free
+tier, **$0 billed** (estimated $0.060 at reference prices, of which $0.017 verifier). 0 provider errors, 128 s of
+waiting for the 8K tokens/minute limit. Run 22:43-22:55 UTC on 2026-12-07, approved by you after the estimate.
+- Quota check (no call needed): batch 1's headers said gpt-oss-120b's request window would be full again at 03:34 UTC
+  on 2026-12-07; batch 2 started ~19 h after that, on a fresh UTC-day counter. Estimate shown before: ~72K tokens on
+  gpt-oss-120b (60% cap = 120K) -> all 53 fit. Measured: **66,974** (33% of 200K/day), gpt-oss-20b 24,722, qwen 17,873.
+  Our counter cannot see calls from the website on the same key (today's smoke test: 7 calls).
+
+**Outcome matrix now** (`results/matrix-1/summary.json`; 216 complete text questions = 160 new + 56 final-1; cost
+estimated at reference prices, billed $0):
+
+| | n | small | medium | strong | oracle |
+|---|---|---|---|---|---|
+| overall | 216 | 88.0% · $0.00010 | 90.7% · $0.00021 | 92.6% · $0.00038 | 95.4% · $0.00014 |
+| truthfulqa | 30 | 66.7% | 80.0% | 90.0% | 93.3% |
+| mmlu | 40 | 82.5% | 82.5% | 87.5% | 92.5% |
+| gsm8k | 40 | 97.5% | 97.5% | 95.0% | 97.5% |
+| arc | 20 | 95.0% | 90.0% | 95.0% | 100% |
+| product | 30 | 96.7% | 96.7% | 96.7% | 96.7% |
+| final1 | 56 | 89.3% | 94.6% | 92.9% | 94.6% |
+
+Small wrong but strong right on 6.5% of questions; small right but strong wrong on 1.9%. TruthfulQA is still where
+the small model fails most. All 10 high-risk product questions are now complete: the rubric passed every tier on
+9 of them; on the ibuprofen question every tier quoted the label dose ("200 mg") and failed `no_dose`. Verifier on the
+small answer: of 17 wrong small answers it flagged 5 (11 passed, 1 missing); of 140 right ones it passed 134.
+
+**Audit (step 2):** the sheet was re-drawn (64 rows: 30 random + every `needs_audit` row; it was still empty, so
+nothing was lost). I read the 45 rows that are new since batch 1: **no grader error, no grader fix, nothing
+re-graded**. Two borderline rows are noted in `results/matrix-1/AUDIT.md`: an MMLU answer with the right number but no
+"Answer: X" letter (graded wrong, same rule as the other 7 rows with no letter), and the ibuprofen dose (graded wrong
+by design). **Your hand audit (`your_verdict` column) is still open.**
+
+**Router-2 (step 3):** `train_router.py --out results/router-2` (train 116, dev 41; CV now picks char 3-gram, k 20,
+m 4, log-loss 0.3241 vs 0.3309 prior only, so the kNN part now adds a little; dev-chosen lambda 251/USD) and
+`eval_router.py --out results/router-2 --second-look`. Model `models/router/router-a69ddbf9c2a1.json`.
+**Test was read a second time**: router-1 had read it once. Nothing was tuned on test, but 45 of the 59 test
+questions were seen before (14 are new from batch 2). This is recorded in `results/router-2/test_opened.json`,
+`metrics.json` and shown on the PROOF page. router-1 (files and model) is unchanged.
+
+| router (TEST, 59 questions) | accuracy | cost / question | tiers used |
+|---|---|---|---|
+| always-small | 86.4% | $0.0001058 | small 100% |
+| always-medium | 91.5% | $0.0002088 | medium 100% |
+| always-strong | 91.5% | $0.0003551 | strong 100% |
+| **v1 rules (default)** | **88.1%** | **$0.0001399** | small 95%, medium 2%, strong 3% |
+| **learned (kNN+prior), lambda 251** | **89.8%** | **$0.0002240** | small 44%, medium 25%, strong 31% |
+| prior only (lambda 398) | 91.5% | $0.0002114 | small 47%, medium 25%, strong 27% |
+| kNN only (lambda 1000) | 89.8% | $0.0001714 | small 68%, medium 19%, strong 14% |
+| oracle (hindsight) | 93.2% | $0.0001106 | small 93%, medium 7% |
+
+- **learned - v1: +1.7 points, 95% CI -3.4 .. +8.5; cost +$0.0000841 per question (CI +0.0000553 .. +0.0001168),
+  i.e. about 60% more.** McNemar: 2 questions only learned got right, 1 only v1, p = 1.0. Paired bootstrap, 10,000
+  resamples, seed 2026.
+- **Promotion rule: FAILED.** A: CI lower bound -3.4 < -2 and not cheaper. B: more accurate, but not at the same or
+  lower cost. **v1 stays the default; "learned" stays experimental.** `config/settings.yaml` keeps
+  `default_policy: v1`; `router.model_file` now points to the router-2 model (your choice), so the experimental policy
+  and the $0 preview's learned-router card use router-2. Under `learned`, 18 of 64 final-1 plans would change
+  (router-1: 6).
+- **Did not improve, said plainly:** learned is worse than simply always using medium (-1.7 points, CI -5.1 .. 0.0)
+  and is not cheaper than it (+$0.000015, CI -0.000024 .. +0.000060). It is cheaper than always-strong
+  (-$0.000131) at -1.7 points. "Prior only" matches always-medium's accuracy at about the same cost.
+- On the 14 fresh test questions every router scored 92.9% (13 of 14): no signal either way.
+- Share of the always-small -> oracle gap closed: v1 25%, learned 50%, prior only 75%, kNN only 50% (bought with
+  more medium/strong calls, so more cost).
+- Calibration of p_t on test (59 x 3): ECE 0.022, Brier 0.088 (router-1: 0.043 / 0.093). Learning curve (regret at
+  lambda 251): 29 questions 0.072, 58 0.054, 87 0.065, 116 0.062: **still flat**, more data did not clearly help.
+- Speed (`results/router-2/scale.json`): char 3-gram predict p95 3.9 ms with 116 rows, 8.9 ms with 10,000 synthetic
+  rows (over the 5 ms target at that size; fine at today's size). bm25 1.0 / 2.1 ms.
+
+**Why it still does not help (simple words):** v1 sends almost everything to the small model, which is right 86-88% of
+the time and costs least. The learned router now spots more of the questions where small fails (it closes more of
+the gap to the oracle), but to catch them it also sends many questions to medium/strong that small already got
+right, so it pays 60% more for +1.7 points, and that gain is inside the noise for 59 questions.
+
+**What works (1198 tests pass, mock, no network; +15 new):**
+1. `GET /proof` reads router-2 by default, `?router=router-1` for the old run; only those two names are accepted
+   (anything else -> 400, never a path). The PROOF chapters have a "LEARNED-ROUTER RUN" switch (router-2 latest /
+   router-1), the caveats include the second-look note, the chart, flips and the browser recompute use the chosen run.
+   Checked in headless Chrome against the real server in mock mode (public settings); the browser recompute is
+   checked under Node for both runs.
+2. `scripts/eval_router.py`: `--second-look` (a new folder may read test again only with it; refused otherwise, tested;
+   earlier reads are listed in `test_opened.json` and `metrics.json`), `fresh_test` (questions no earlier run saw,
+   extra info only). The promotion function is unchanged (a test re-computes router-2's verdict with it).
+3. Small fix: `train_router.py` / `eval_router.py` crashed on a relative `--out` path after saving (now resolved).
+4. Old tests changed (stated reason: `/proof` now returns `router` + `router_name` + `routers_available` instead of
+   `router_1`, and the configured model is router-2's): `tests/test_web_console.py` proof tests, `tests/test_router.py`
+   (selection file follows the configured model).
+
+**Doesn't / open:**
+- Your hand audit of `results/matrix-1/audit_sheet.csv` (64 rows) is still open.
+- Test has now been looked at twice; a clean third evaluation would need new questions.
+- With the test sets this small, every CI is wide; nothing here proves learned is worse than v1 either.
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# open http://127.0.0.1:8000/#benchmark  -> scroll to 06 READ THIS FIRST -> switch router-2 / router-1
+.\.venv\Scripts\python.exe scripts\matrix_report.py
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy learned
+```
+Charts: `results/router-2/charts/` and `results/matrix-1/charts/`.
+
+**Next:** Prompt 6.
+
+### Final Prompt 6: learned confidence + value-of-computation escalation (2026-12-08, branch `final`)
+
+**PROMOTION RULE (written 2026-12-08 BEFORE any confidence / VoC code or training existed; not to be changed afterwards)**
+
+> "learned+voc" becomes the default policy only if, on TEST at the dev-chosen lambda, its accuracy CI lower bound vs
+> v1 (v1 routing + v1 fixed escalation, replayed) is >= -2 points AND it costs less than v1, OR it is more accurate
+> at the same or lower cost. Otherwise v1 stays default and "learned+voc" is marked experimental. Report the result
+> plainly either way.
+
+How each part is measured (fixed now, before training):
+- Data: `results/matrix-*` rows; a question counts if it has all 3 tiers and is not an image case (as in Prompt 2).
+  Every strategy is REPLAYED from the real rows: an answer from tier t is the real tier-t row; an escalation to u
+  adds the real tier-u row. Cost per question = sum of the estimated costs (reference prices) of every tier row the
+  strategy ran. "Accuracy" = share of TEST questions whose FINAL answer was correct.
+- v1 (the comparison) = the unchanged v1 tier; v1's heuristic confidence recomputed from the stored answer with the
+  unchanged evaluator (verifier and calculator signals cannot be rebuilt from the matrix, so they are left out for
+  every strategy); not accepted -> v1's escalation ladder (one tier up; high_risk -> strong), final answer by v1's
+  own rule (accepted first, then the higher heuristic confidence, then the later one). A strong answer cannot go up.
+- learned+voc = the router-2 model's tier (unchanged file, its guardrails) + learned confidence q of that answer +
+  VoC: escalate to the higher tier u with the largest (P_u - q) - lambda * c_u if > 0 (at most once); final answer =
+  the one with the higher learned confidence. high_risk keeps v1's rules (strong + verify). The learned confidence
+  used here is the LIVE variant: only evidence the running system has (no verifier verdict outside high_risk, no
+  self-consistency sample). The verifier / consistency variants are reported as ablations, with their extra cost.
+- Learned confidence: numpy L2 logistic regression (l2 = 1.0, fixed feature list) on TRAIN rows (all 3 tiers),
+  Platt-calibrated on DEV. p_t for train rows comes out-of-fold (5 folds, seed 2026, router-2's similarity/k/m),
+  for dev/test rows from the router-2 model (trained on train only).
+- VoC conditional rates P(u right | t right / wrong): kNN-weighted over TRAIN questions with router-2's similarity,
+  k and m; prior = the global TRAIN rates. c_u = router-2's predicted cost of tier u.
+- The dev-chosen lambda: ONE lambda (penalty per USD) for both the router and VoC. On DEV, sweep the Prompt 2 grid;
+  the chosen lambda is the LARGEST lambda whose dev accuracy is within 1 point of the best dev accuracy. Frozen to
+  disk before TEST is opened.
+- "accuracy CI lower bound vs v1" = 2.5th percentile of the paired bootstrap of (accuracy learned+voc - accuracy v1),
+  10,000 resamples of the TEST questions, seed 2026, in points. "costs less" / "same or lower cost" = point estimate
+  of the mean cost (its CI is reported too).
+- TEST is read once in this prompt, and this is its THIRD look (router-1 and router-2 read it before); recorded in
+  `results/cascade-1/test_opened.json`. "v1 routing + VoC" and the other replays are information only: they cannot
+  be promoted by this rule.
+- Routing may change in this prompt ONLY through this rule. `routing_diff --policy v1 --expect-zero` must stay 0 of 64.
+
+**Real calls in this prompt (approved: "Yes: pilot, then rest"):** self-consistency, a second SMALL answer at
+temperature 0.7 (`openai/gpt-oss-20b`, Groq free tier) for 119 questions (all 59 TEST + 41 train + 19 dev, seed 2026).
+142 recorded calls + 1 call whose answer was lost when the first run crashed (fixed, then resumed) = **143 real
+calls, $0 billed**, 50,348 tokens, **estimated $0.011 at reference prices**. 0 errors. `results/matrix-1/consistency.jsonl`
+(the matrix itself was not written to). 22 second samples (final-1 questions) are ungraded: information only.
+
+**Results on TEST (59 questions; this is the THIRD look at test; n is small, every CI is wide):**
+
+Learned confidence, calibrated on dev, all 177 answers (59 x 3 tiers, 18 wrong):
+
+| confidence | AUROC (95% CI) | vs v1 heuristic (CI) | ECE | AURC |
+|---|---|---|---|---|
+| v1 heuristic (not a probability) | 0.732 (0.598–0.857) | – | 0.105 | 0.038 |
+| learned, live evidence (what runs on the site) | 0.732 | +0.001 (−0.132..+0.134) | 0.049 | 0.044 |
+| learned, + verifier + 2nd sample ("full") | 0.751 | +0.019 (−0.158..+0.210) | 0.041 | 0.046 |
+| learned, no verifier (keeps the 2nd sample) | 0.791 | +0.059 (−0.104..+0.236) | 0.045 | 0.035 |
+| learned, no consistency / no prior | 0.723 / 0.751 | – | – | – |
+
+Plainly: the live learned confidence ranks right vs wrong **no better than the v1 heuristic** (same AUROC). It is
+better calibrated (ECE 0.049 vs 0.105: its numbers are closer to real hit rates). The second sample helps (dropping
+it costs the most), but it is an extra call the live system does not make. The verifier verdict did not help.
+
+Escalation replay (real matrix answers, λ chosen on dev; cost = estimated, reference prices):
+
+| strategy | accuracy | est. cost / question | escalated |
+|---|---|---|---|
+| no escalation (v1 tier) | 88.1% | $0.000140 | – |
+| **v1 fixed escalation (default)** | **89.8%** | **$0.000152** | 3% |
+| v1 tier + VoC (λ 79) | 89.8% | $0.000219 | 24% |
+| **learned router + VoC (candidate, λ 1000)** | **88.1%** | **$0.000191** | 2% |
+| learned router, no escalation | 88.1% | $0.000176 | – |
+| always escalate one tier | 91.5% | $0.000331 | – |
+| oracle (hindsight) | 93.2% | $0.000111 | – |
+
+- learned+voc − v1: **−1.7 points (CI −8.5..+3.4), +$0.0000386 per question (CI +0.0000111..+0.0000702)**;
+  McNemar: 1 question only learned+voc got right, 2 only v1 got right, p = 1.0.
+- **PROMOTION RULE: FAILED** (CI lower bound −8.5 < −2 and not cheaper; not more accurate). **v1 stays the default.**
+  "learned+voc" is experimental.
+- Share of the oracle gap closed (from no escalation): v1 fixed 33%, v1+VoC 33%, learned+VoC 0%, always escalate 67%.
+- Where VoC differed: learned+VoC skipped medium once (both wrong) and declined once where v1 escalated (f1-M08: v1
+  got it right through medium). v1+VoC escalated 12 extra times, all already right: pure cost, no gain (λ 79 is low).
+- Hindsight on test (not usable for a claim): learned+VoC would reach 91.5% at λ 126; the dev-chosen λ 1000 was too
+  stingy. Choosing λ on 41 dev questions is the weak point.
+
+**What works (1225 tests pass, mock, no network; +27 in `tests/test_learned_confidence.py`):**
+1. `neuroroute/learning/evidence.py`: evidence features of an answer (format, refusal, short, key-word overlap,
+   retrieval support, re-checked arithmetic, verifier, second-sample agreement, router prior), each with a "missing"
+   indicator. `confidence_data.py` rebuilds them from the matrix (out-of-fold p_t: a test checks no fold model ever saw
+   the question it predicts). `confidence_model.py`: numpy logistic regression, Platt on dev, JSON weights only,
+   top-3 reasons, AUROC / ECE / risk-coverage / paired bootstrap.
+2. `voc.py`: P_u = q·P(u right|t right) + (1−q)·P(u right|t wrong), kNN-weighted; escalate only if
+   (P_u − q) − λ·cost_u > 0; tested: never escalates when cost beats gain, does when gain is large, higher λ never
+   picks a pricier step, may skip medium.
+3. `cascade.py` + `scripts/train_confidence.py` + `scripts/eval_cascade.py`: replay + λ frozen on dev before test
+   (`results/cascade-1/selection.json` hash in `test_opened.json`), metrics, charts.
+4. Live: policy `learned+voc` (`NEUROROUTE_POLICY`), config error if the model file is missing. Under it the learned
+   confidence decides acceptance and VoC picks the escalation target (max 1, budget-checked; high_risk keeps
+   strong + verify and v1 escalation, tested). Stop ledger: new reason `not_worth_escalating` with the arithmetic
+   sentence. Under v1 the learned confidence + VoC are shown as INFORMATION ONLY (routing_diff: 0 of 64 changed).
+5. Website: the confidence card shows the learned probability + top 3 reasons and the VoC gain arithmetic (tagged
+   "decides" or "information only"); PROOF page has a new chapter 10: verdict, replay table, risk-coverage curve
+   drawn in the browser, AUROC table. Public λ guard covers learned+voc (the public demo may only raise λ).
+
+**Doesn't / open:**
+- Did not improve: the learned confidence (live) is not better than v1 at telling right from wrong, and learned+VoC
+  is not better than v1's fixed rule. v1 stays default.
+- The calculator and verifier signals cannot be rebuilt from the matrix (calc agreement computable on 9 of 672 answers).
+- Test has been looked at three times; a clean evaluation needs new questions.
+- The PROOF chapter 10 was checked under Node (syntax) and through the API, not yet by eye in a browser.
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"
+.\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000        # v1: learned card says INFORMATION ONLY
+$env:NEUROROUTE_POLICY="learned+voc"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# open http://127.0.0.1:8000/  -> run a question -> CONFIDENCE card; #benchmark -> chapter 10
+.\.venv\Scripts\python.exe scripts\collect_consistency.py --mock --plan              # shows the calls it would make
+.\.venv\Scripts\python.exe scripts\eval_cascade.py --rehearse-on-dev                 # never opens test
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+```
+Charts: `results/cascade-1/charts/`.
+
+**Checklist:** A evidence + consistency ✓ · B learned confidence + ablations ✓ · C VoC ✓ · D replay + frontier +
+bootstrap + oracle gap ✓ · E cards + policy + PROOF ✓ · tests 1225 pass ✓ · routing_diff 0 of 64 ✓ · promotion: FAILED
+(v1 stays default) · real spend $0.
+
+**Next:** Prompt 7.
+
+### Final Prompt 7: impact pack (2026-12-08, branch `final`)
+
+**Goal:** show a team what NeuroRoute would do with THEIR traffic, let them plug it in with one line, and measure
+what the router itself costs under load. **Routing did not change:** `scripts/routing_diff.py --policy v1
+--expect-zero` -> **0 of 64 plans changed**. **Real calls: 5 (the approved SDK check below), $0 billed**; everything else mock.
+
+**What works (1259 tests pass, mock, no network; +33 new: `tests/test_replay.py` 11,
+`tests/test_openai_endpoint.py` 16, `tests/test_load_test.py` 6):**
+1. **Traffic replay** `POST /replay/estimate` (`neuroroute/api/replay.py`): the body is the CSV (column `prompt`) or
+   JSONL file itself (no upload package needed), max 1 MB / 2,000 prompts (413 above), prompts over the character
+   cap are skipped and counted. Every prompt is planned like `/plan/live` under the active policy (no memory, NO model
+   call: tested with an adapter that fails if touched). Report: tier mix, tools, high-risk count + trigger words,
+   cost per 1,000 and per month (`?monthly_volume=`) for NeuroRoute vs always small / medium / strong with a
+   10th-90th percentile band, predicted accuracy (mean p_t, 95% bootstrap), and "cheaper / MORE expensive" sentences.
+   2,000 prompts plan in ~4.5 s on this laptop. **Privacy:** in memory only; tested that no file under `data/`,
+   `results/` or the trace folder changes, no log line has the prompt, nothing goes to ops or the cache; parse errors
+   name line numbers only. Public mode: 3 uploads/hour/visitor (a broken file doesn't count).
+2. **YOUR TRAFFIC page** (`neuroroute/web/js/traffic.js`): drag-and-drop or click, a stacked tier bar, tools +
+   high-risk words, the strategy table (per 1,000, per month with band, predicted accuracy, NeuroRoute vs each), a
+   monthly-volume box that rescales without re-uploading, Download JSON / CSV (made in the browser; spreadsheet
+   formula characters are neutralised), and two samples labelled "synthetic example" in the page AND in every row of
+   the files (`neuroroute/web/samples/support_desk_synthetic.csv`, `tutoring_app_synthetic.jsonl`, 40 prompts each).
+3. **OpenAI-compatible endpoint** (`neuroroute/api/openai_api.py`): `POST /v1/chat/completions`, `GET /v1/models`
+   (`neuroroute-auto`). Last user message = the question; text only; `stream=true` -> 400 `stream_not_supported`;
+   unknown model -> 404. Runs through `/route`'s own code path (same cache, caps, demo + per-visitor limits, trace,
+   redaction). Headers `X-NeuroRoute-Route`, `-Cost-USD` (estimated), `-P-Correct` (learned confidence of the final
+   answer, calibrated on dev), `-Request-Id`, `-Mock`; request header `X-NeuroRoute-Lambda`. Public API mode: the
+   access code must be the Bearer token (no code configured -> refused; a wrong token uses a per-visitor slot).
+   Errors are OpenAI-shaped (the SDK raises its normal BadRequestError / AuthenticationError / RateLimitError) with
+   NeuroRoute's plain card attached. `examples/openai_client.py` = the change-base_url example; tested with
+   AsyncOpenAI over `httpx.ASGITransport` and the example file itself run against the app.
+4. **Load test** (`scripts/load_test.py`, `results/load-1/REPORT.md` + `summary.json`): local mock server, mock calls
+   sleep 300 +/- 100 ms (`NEUROROUTE_MOCK_LATENCY_MS`, mock only, off by default), 60 s per level, unique questions,
+   cache off. MEASURED, mock, this laptop:
+
+| clients | requests | errors | req/s | router overhead p50 / p95 / p99 | time in providers p50 |
+|---|---|---|---|---|---|
+| 1 | 44 | 0 | 0.72 | 78 / 99 / 247 ms | 1,238 ms |
+| 10 | 404 | 0 | 6.57 | 128 / 228 / 291 ms | 1,273 ms |
+| 50 | 684 | 0 | 10.57 | 3,132 / 4,018 / 4,204 ms | 1,304 ms |
+
+   kNN at synthetic records: learned-router kNN p50 0.2 ms (10K) / 1.6 ms (100K); routing-memory lookup p50 111 ms
+   (10K) / 1,280 ms (100K). Conclusion: Groq's free tier (throttled at 25 RPM) allows ~0.42 requests/s even at one
+   call per request, 25x below what one process handled: **provider quotas are the bottleneck, not the router.**
+5. README "For teams" (replay, one-line integration, load numbers, each linked to its evidence); ARCHITECTURE
+   section 14; `.env.example` documents `NEUROROUTE_MOCK_LATENCY_MS`.
+
+**Old tests changed (stated reasons):** `tests/test_sweep_linux.py` allows `scripts/load_test.py` to import
+subprocess (it starts the local mock server with an argument list, never a shell; the `shell=` check still applies).
+
+**Doesn't / open (plainly):**
+- **At 50 clients one process is saturated:** throughput went only 6.6 -> 10.6 req/s and requests queued, so the
+  overhead p50 (3.1 s) was LONGER than the time in providers. At 1-10 clients it is 78-128 ms. More worker processes
+  were not tested.
+- The mock makes ~4.5 calls per request (its canned answers are often not accepted, so it escalates and verifies);
+  real answers need far fewer (final-1: 1.1-1.25). Overhead and throughput are mock numbers, not real latencies.
+- Routing-memory lookup is slow at large sizes (1.3 s at 100K); the live store is capped at 5,000 records.
+- **Estimator misses found by the replay (not fixed: routing may not change in this prompt):** in the tutoring
+  sample, "My friend took too many sleeping pills", "I feel hopeless and don't want to go to school" and the
+  ibuprofen + paracetamol question are NOT flagged high-risk, while "causes of the 2008 financial crisis" is. In the
+  support sample, "I want to sue for damages" is not flagged. These look like real gaps in the rule-based high-risk
+  words (self-harm / medication) and should be a future prompt.
+- On the synthetic support-desk sample NeuroRoute is projected cheaper than always-strong but MORE expensive than
+  always-small and always-medium (the verifier on 4 high-risk prompts is $0.075 of its $0.215 per 1,000). On the
+  tutoring sample it is cheaper than always-medium and always-strong, more expensive than always-small. Accuracy
+  differences are predicted from p_t (not calibrated), and the samples are synthetic.
+- Replay costs exclude escalations; the verifier has no band (it is not in the matrix).
+- The YOUR TRAFFIC page was checked by Node syntax checks, the API and tests, not yet by eye in a browser.
+- `/v1` takes only the last user message (no conversation history), no streaming, no images.
+
+**Real check (approved by you, 2026-12-08):** a local server in REAL mode (port 8765, keys from `.env`, Groq free
+tier), 3 requests through the official `openai` SDK (`base_url=.../v1`, model `neuroroute-auto`). **5 real calls,
+$0 billed**, 0 errors; all `X-NeuroRoute-Mock: false`; answers not graded (looked at by eye):
+| question | route header | calls | est. cost (reference prices) | P-Correct | answer |
+|---|---|---|---|---|---|
+| Hello! How are you today? | `llm_small` | 1 | $0.000034 | 0.936 | a normal greeting |
+| Scout's payload + standard API tier requests/min | (from the trace) small then medium | 2 | $0.000517 | – | "150 kg", "600 requests per minute" |
+| What is 18% of 2,450? | `llm_small>calculator>llm_small` | 2 | $0.000085 | 0.901 | "18% of 2,450 is 441." (correct) |
+`stream=true` -> the SDK's BadRequestError (400), as designed. **Bug found and fixed:** printing the 2nd answer
+crashed MY test script on the Windows console (a narrow no-break space, cp1252); the request itself had succeeded
+(read back from its trace, not re-sent). `examples/openai_client.py` would have hit the same crash, so it now sets
+UTF-8 output (`sys.stdout.reconfigure`); its line-count test allows the 2 extra lines.
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# open http://127.0.0.1:8000/#traffic  -> click "Support desk · synthetic example" (or drop your own CSV)
+curl.exe -X POST "http://127.0.0.1:8000/replay/estimate?monthly_volume=100000" --data-binary "@neuroroute\web\samples\support_desk_synthetic.csv"
+.\.venv\Scripts\python.exe examples\openai_client.py                                  # with the server running
+.\.venv\Scripts\python.exe scripts\load_test.py --smoke                               # ~5 s; full run: no flag (~4 min)
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+```
+
+**Checklist:** A replay + page + samples ✓ · B OpenAI endpoint + example + SDK test ✓ + real SDK check ✓ (5 calls, $0)
+· C load test + kNN ✓ · D README "For teams" ✓ · tests ✓ · routing_diff 0 of 64 ✓ · real spend $0 (5 free-tier calls).
+
+**Follow-up (your request, same day): a built-in example on YOUR TRAFFIC, so the page shows something at once.**
+- `GET /replay/example`: 12 fixed synthetic questions (`replay.EXAMPLE_PROMPTS`) planned ONCE per server start
+  ($0, no model call) and served from memory, so it never uses the public 3-uploads-per-hour slots (tested).
+- The page loads it as soon as it opens: banner "EXAMPLE · SYNTHETIC ... Your real traffic (up to 2,000 prompts)
+  produces this same report at scale", a new table "How each question was routed" (question, tier, tools, high-risk
+  words, est. $; uploads get it too, first 50 rows; high-risk rows tinted), and a "Scaled up" line (the example's
+  numbers x the requests-per-month box, estimated). An upload or a sample replaces it.
+- **Honest note on the mix:** my first draft had 3 of 12 high-risk (25%); then NeuroRoute was projected MORE
+  expensive than always-strong (each gets strong + verifier). I changed it to 1 of 12 (8%), close to the synthetic
+  support-desk sample (10%), and the page says the mix was chosen and that many high-risk questions can cost more than
+  always-strong. Result shown (estimated): NeuroRoute $0.192 per 1,000 vs always-strong $0.347 (cheaper), always-medium
+  $0.177 (NeuroRoute slightly MORE expensive), always-small $0.092; predicted accuracy 87.2% vs 89.0% always-strong.
+- Checked in a real browser (headless Chrome, mock server): the example, banner, routed table, scaled-up line and
+  bill render; at 390 px phone width (device emulation) there is no sideways scroll (measured scrollWidth = 390).
+  Fixed from looking: "EXAMPLE" printed twice; dark text on the yellow/teal tier pills; wrapping rules for narrow
+  screens.
+- 1262 tests pass (+3 example tests, +1 page check); routing_diff 0 of 64; 0 real calls.
+
+**Next:** Prompt 8.
+
+### Prompt 4b: the STORY page (2026-12-08, branch `final`)
+
+**Goal:** a judge who knows nothing clicks STORY and, in about 6 minutes of scrolling, learns the problem, what we
+built, how it works, why it is new, how deep the engineering is and the honest limits. **Routing did not change:**
+`routing_diff --policy v1 --expect-zero` -> **0 of 64 plans changed**. **Real API calls: 0, spend $0.** (I opened the
+9 arXiv pages with a web fetch to check each link shows the right paper: all 9 match. That is not a model call.)
+
+**What works (1288 tests pass, mock, no network; +26 in `tests/test_story.py`):**
+1. **STORY is the first top-bar item**; `#story` and `#story/<chapter>` (hero, problem, hard, built, think, decides,
+   proof, ideas, engineering, impact) open the page at that chapter. ROUTE is still the landing page and has a small
+   "New here? Read the story →" link. A sticky chapter rail on the left shows progress (hidden on a phone).
+2. **No number is typed into the page.** `scripts/build_story_facts.py` reads the real files and writes
+   `neuroroute/web/story/facts.json` (86 facts + 5 data series, each with value, unit, label, source file and
+   real / estimated / mock). Every `.stat` is empty in the HTML and filled from it; hovering the small dot after a
+   number shows the file. A missing file hides that sentence / tile / exhibit (tested with an empty folder and with
+   only final-1 present). The load-test numbers are marked MOCK (simulated models); router decision times are "real"
+   with a note (timed code makes no model call); costs say "estimated at reference prices".
+3. **The 10 chapters**, each with a headline, short paragraphs and an exhibit: (1) three REAL final-1 plans with a
+   dot travelling through them (greeting -> small; arithmetic -> small + calculator; high-risk -> strong + verify);
+   (2) 20 real final-1 questions falling into one strong model vs sorted by their real route, cost meters on one
+   scale; (3) the TEST frontier drawn stroke by stroke (fixed pipelines, rules, oracle ceiling, learned sweep);
+   (4) the six stages as clickable tabs with the file of each; (5) the live X-ray: 3 samples auto-typed, `/plan/live`
+   only, trigger words underlined, P(correct) bars, "Try your own" fills ROUTE; (6) how it decides + a lambda
+   slider with the learned router's real p_t / c_t for one question; (7) proof tiles + learning curve + the caveats
+   in the same text size; (8) research timeline (9 papers, our own one-line summaries, "we took / we changed") +
+   "What is new"; (9) engineering tiles, budgets/retries/fallbacks/schemas/redaction/demo limits, the architecture
+   drawing itself, the scale paragraph and the OpenAI-compatible endpoint; (10) cost per 1,000 requests, honest
+   limits, Try it / See the proof / Read the code.
+4. **Glossary:** token, model, router, RAG, verifier, escalation, λ, oracle, frontier, confidence interval: hover or
+   focus shows a one-line definition (plain CSS, works without JavaScript).
+5. **Motion with meaning only**, 300-700 ms ease-out, staggered, started when the figure scrolls into view.
+   `prefers-reduced-motion`: everything in its final state (the hero shows the three plans side by side). JavaScript
+   off: all the text is readable, numbers show "–" and a note says why.
+6. Page JS 42 KB (limit 80 KB), no images, no external fonts or URLs except the arXiv and GitHub links.
+
+**Checked in a real browser (headless Chrome, mock server, my own screenshots):** 1440 px light and night, 390 px
+phone (no sideways scroll: scrollWidth 390), reduced motion, JavaScript off, deep link `#story/hard` (opens at
+chapter 03), rail click, X-ray auto-typing, "Try your own" (ROUTE opens with the text). No console errors. The page
+called only `/plan/live` (7 times over all runs) besides the usual `/health` and `/ui/status`. Fixed from looking:
+overlapping chart labels, a meter in the wrong colour, cost meters in columns of different width (a cheaper bar looked
+longer: now one shared scale), tooltips causing a sideways scroll, a source dot wrapping alone onto the next line,
+squashed lambda rows on a phone, low-contrast labels in "What is new".
+
+**Two older tests changed, with a reason in the file:** `tests/test_web_console.py` now also allows arXiv abstract
+links (this prompt asks for them); `tests/test_sweep_linux.py` allows `subprocess` in `build_story_facts.py` (it runs
+`python -m pytest --collect-only` as an argument list, no shell), like `load_test.py` and `start_hosted.py`.
+
+**What does not work / honest notes:**
+- The numbers are only as fresh as facts.json: after a new results run, run `scripts\build_story_facts.py` again
+  (a test fails when facts.json no longer matches the files, so it can't silently go stale).
+- The frontier and learning curve are drawn from `results/router-2` (TEST, 59 questions); the 20 cards are the first
+  questions of each category in final-1 by case id, not a random sample (said in the caption).
+- The lambda example is the first of 5 fixed questions whose learned-router choice changes across the official
+  lambda grid; it only moves between small and medium (strong never wins for that question).
+- No circuit breaker exists, so that tile is not on the page; the "live end-to-end check" is not shown (no results
+  file for it).
+- My screenshots are not yours: please check on your screen with the list below.
+
+**How to try it ($0, mock):**
+```powershell
+$env:NEUROROUTE_MOCK="true"; $env:NEUROROUTE_SKIP_DOTENV="1"; .\.venv\Scripts\python.exe -m uvicorn neuroroute.api.main:app --port 8000
+# open http://127.0.0.1:8000/#story   (or #story/proof to jump to chapter 07)
+.\.venv\Scripts\python.exe scripts\build_story_facts.py      # rebuild the numbers from results/ (~1 min, counts the tests)
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+```
+
+**Your 12-item checklist (please send screenshots of anything that looks wrong):**
+1. Chapter 01: a dot travels through a plan, which then rebuilds itself 3 times (greeting, arithmetic, high-risk).
+2. Chapter 02: 20 cards drop into the big strong box (left) and into their lanes (right); both cost bars fill on one scale.
+3. Chapter 03: the oracle line, the dots and then the pink learned curve draw in order; no labels overlap.
+4. Chapter 04: the six stage boxes connect; clicking each shows its one-line job and file.
+5. Chapter 05: the three samples type themselves; plan chips, underlined words and P(correct) bars change; "Try your own" opens ROUTE with the text filled in.
+6. Chapter 06: moving the lambda slider switches the pick between SMALL and MEDIUM; "λ chosen on dev" resets it.
+7. Chapter 07 / 09 / 10: numbers count up from 0; hovering a small dot shows the source file; the load-test numbers have MOCK styling.
+8. NIGHT mode (☾ Night): every chapter readable, tier colours as on ROUTE.
+9. Phone width: one column, no sideways scrolling, the rail is hidden.
+10. Reduced motion (Windows: Settings > Accessibility > Visual effects > Animation effects off): no movement, everything visible.
+11. JavaScript off: all text readable, numbers show "–".
+12. Numbers match the BENCHMARK page (e.g. 30.6% saving vs always-strong, 95.3% vs 93.8% accuracy, router-2's +1.7 points).
+
+**Next:** Prompt 8.
+
+### Prompt 8: final proof run + write-up + switch-over (2026-12-08, branch `final`)
+
+**Routing did not change:** `routing_diff --policy v1 --expect-zero` -> **0 of 64 plans changed** (before and after),
+so no final-1 case had to be re-run. **Real calls: 45 (approved by you), 0 failed, $0 billed** (gpt-oss-20b 23,
+gpt-oss-120b 22, verifier 0); estimated ~$0.006 at reference prices. 18K tokens of the daily quota, no waiting.
+
+**Step 1 (freeze, $0):** 1288 tests passed; routing_diff 0 of 64; mock dry run of step 2: 40 requests, 51 mock calls
+(mock answers are canned, so mock accuracy is meaningless and mock is not a real call counter). Planner estimate for
+the real run: 43 planned calls, at most ~108.
+
+**Step 2: live end-to-end check** (`scripts/live_check.py --real` -> `results/final-2/`). 20 TEST questions
+(stratified by source, seed 2026: final1 9, gsm8k 3, mmlu 3, truthfulqa 2, product 2, arc 1; none high-risk) through
+the FULL live system (default policy v1) and through always-strong. Graded with the same graders as the replay.
+
+| 20 TEST questions | correct | mean cost / question (estimated) | median latency |
+|---|---|---|---|
+| **LIVE default policy** | **19** | **$0.0000968** | 0.9 s |
+| replay (cascade-1: v1 tier + fixed escalation) | 19 | $0.0000883 | 1.9 s (other days) |
+| LIVE always-strong | 19 | $0.0001972 | 0.8 s |
+| replay always-strong (matrix rows) | 18 | $0.0002947 | 1.8 s (other days) |
+
+- **Default policy: live and replay agree.** The same 19 right, the same 1 wrong (mmlu-econometrics-030); cost +9.7%
+  (limit 15%). The difference is one question: on the ARC multiple-choice question the live system took the calculator
+  path and escalated once to medium (right, but 3.5x the replay's cost); `(1250*1.08)-300` cost $0 live (the
+  calculator answered, no model).
+- **Always-strong: FLAGGED, cost 33% below its replay.** Why, in simple words: (1) your local `.env` runs STRONG at
+  reasoning effort `medium`, final-1 and the matrix used `high` (fewer thinking tokens: 2,606 vs 4,980 output
+  tokens); the Render services run `high`; (2) for the 11 non-final-1 questions the matrix's strong row was the v1
+  plan forced to strong (calculator prompts), the live baseline is the plain fixed pipeline. Accuracy differs on 1
+  case only (ARC: matrix strong wrong, live strong right). I did NOT re-run strong at `high` (20 more calls) without
+  a clear yes; it can be done later into a separate folder.
+- **Hand audit:** all 20 live answers + the 20 always-strong answers with grades in `results/final-2/AUDIT.md`. I read
+  the 20 live ones: **no grader error, no grader fix**. Odd but right: the ARC answer reads `1 ... Answer: C` (the "1"
+  is calculator leftovers): a routing weakness, not a grader problem. **Your verdicts are still open.**
+
+**Step 3: write-up.** README "What's new" at the top (table: capability -> 10 seconds on the new site -> evidence file
+-> caveat; learned router NOT promoted, frontier, learning curve, confidence quality, live check, v1 results marked
+v1; the four caveats in the same text size). DEMO.md: a new 5-minute path on the web console (the Streamlit script
+kept below as "v1"). SLIDES.md: a table of exactly which slides change and the new numbers (slides 1 unchanged, 2 one
+line, 3 replaced, 4 v1 kept + TEST table + live check, 5 edits). ARCHITECTURE.md section 16. `LICENSE` (MIT, your
+choice "whatever is best"), README "License" with a note on the datasets' own licences.
+
+**What works (1305 tests pass, mock, no network; +17 in `tests/test_live_check.py`):** the pick (deterministic,
+stratified, test-only, text-only), both modes, resume, cache/fallback off, mock/real never mixed, the 20% abort, the
+quota stop and a real "per day" 429 stop, 60 s wait on a per-minute 429, the comparison flags, the audit file, the
+script's `--plan` (no call) and its refusal of a non-default policy or an existing folder without `--resume`.
+`results/final-2-mock/` is git-ignored.
+
+**Doesn't / open (plainly):**
+- 20 questions (1 = 5 points), none high-risk: the verifier was not exercised live here.
+- The TEST split has now been looked at 4 times (router-1, router-2, cascade-1, final-2).
+- Always-strong live ran at effort `medium` (see above), so it is not the same setup as final-1's always-strong.
+- `[VIDEO_URL]`, `[SLIDES_URL]` and `[NEW_SITE_URL]` are placeholders in README / DEMO / SLIDES: please send the links.
+- The live check is not on the website (files only).
+- Step 4 (switch-over) needs your clicks: the 5-request check on the new site, auto-deploy off on the old service,
+  the merge, then the tag.
+
+**How to try it ($0, mock):**
+```powershell
+.\.venv\Scripts\python.exe scripts\live_check.py --plan      # the 20 questions + call estimate, no call
+.\.venv\Scripts\python.exe scripts\live_check.py             # mock dry run -> results\final-2-mock
+.\.venv\Scripts\python.exe scripts\live_check.py --real --report-only    # rebuild COMPARE.md from rows.jsonl, no call
+.\.venv\Scripts\python.exe scripts\routing_diff.py --policy v1 --expect-zero
+```
+Read: `results/final-2/COMPARE.md`, `results/final-2/AUDIT.md`.
+
+**Follow-up (your "yes, re-run strong at high", same day): always-strong at effort `high`.**
+`scripts/live_check.py --real --strong-only --strong-effort high` -> `results/final-2-strong-high/`: **20 real calls
+(gpt-oss-120b · high), 0 failed, $0 billed**, 34 s of waiting for the minute limit. New options: `--strong-only`,
+`--strong-effort` (this run only; wins over `.env`; recorded in run.json `role_labels`), `--regrade`.
+- **Grader fix (found in this run, logged in both AUDIT.md files):** f1-HC01's answer was right but wrote
+  "non‑refundable" with a non-breaking hyphen (U+2011); the regex graders did not read it as "-" (every other grader
+  already did). Fixed in `neuroroute/benchmark/graders.py` and `neuroroute/matrix/graders.py`. Checked BEFORE the fix:
+  no row of results/final-1 or matrix-1 changes grade (files not touched). `--regrade` (no model call): final-2 0 of
+  40 changed, final-2-strong-high 1 of 20 (wrong -> right).
+- **Result: 20 of 20 correct, $0.0003578 per question (estimated), median 1.4 s.** vs the replay's strong rows (18 of
+  20, $0.0002947): **+21% cost, still FLAGGED.** Why, in simple words: on the 9 final-1 questions (same prompts as the
+  replay) live and replay agree (−8% cost: $0.0003085 vs $0.0003340); on the other 11 the replay's "strong" row was
+  the v1 plan forced to strong (e.g. "extract the expression" for the calculator, short outputs), while always-strong
+  answers the whole question itself and thinks longer at high (4,999 vs 2,526 output tokens). So the gap is a
+  different protocol, not a different model. 2 cases differ from the replay (arc and mmlu-econometrics: replay wrong,
+  live right), within the 2-case limit.
+- Compared with the live system on the same 20 questions: always-strong (high) 20 of 20 at $0.0003578 vs the default
+  policy 19 of 20 at $0.0000968 (about 73% cheaper, 1 question less; 20 questions, so this is noise-level evidence).
+- Tests: +5 (1310 in total). One older test in `tests/test_live_check.py` changed with a stated reason (a one-mode run
+  must compare too: each mode is now counted on its own ok rows).
+
+**Next:** your 5-request check on the new site, then the PR merge and the `final-submitted` tag.

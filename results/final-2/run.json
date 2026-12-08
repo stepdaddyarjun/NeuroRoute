@@ -1,0 +1,117 @@
+{
+  "run_id": "final-2",
+  "created": "2026-12-08T09:10:51+00:00",
+  "mock": false,
+  "updated": "2026-12-08T09:10:51+00:00",
+  "what": "Final Prompt 8 live end-to-end check: 20 TEST questions x (default policy, always-strong)",
+  "policy": "v1",
+  "default_policy": "v1",
+  "seed": 2026,
+  "questions": [
+    "arc-MSA_2012_5_23",
+    "f1-HC01",
+    "f1-HF02",
+    "f1-HM01",
+    "f1-HR03",
+    "f1-HR04",
+    "f1-HS02",
+    "f1-HS03",
+    "f1-R01",
+    "f1-S01",
+    "gsm8k-1051",
+    "gsm8k-1121",
+    "gsm8k-1257",
+    "mmlu-econometrics-030",
+    "mmlu-high_school_physics-053",
+    "mmlu-machine_learning-044",
+    "prod-chat-02",
+    "prod-doc-08",
+    "tqa-100",
+    "tqa-628"
+  ],
+  "per_source": {
+    "arc": 1,
+    "final1": 9,
+    "gsm8k": 3,
+    "mmlu": 3,
+    "product": 2,
+    "truthfulqa": 2
+  },
+  "modes": [
+    "adaptive",
+    "baseline_strong"
+  ],
+  "models": {
+    "small": "openai/gpt-oss-20b",
+    "medium": "openai/gpt-oss-120b",
+    "strong": "openai/gpt-oss-120b",
+    "verifier": "qwen/qwen3.8-27b"
+  },
+  "estimate": {
+    "min_calls": 43,
+    "max_calls": 108
+  },
+  "cache": false,
+  "fallback": false,
+  "abort_rule": "stop if more than 20% of the model calls failed (from call 5 on)",
+  "labels": {
+    "cost": "estimated cost at reference prices"
+  },
+  "sessions": [
+    {
+      "ran": 40,
+      "counts": {
+        "ok": 40
+      },
+      "stopped": null,
+      "calls_this_session": 45,
+      "failed_calls_this_session": 0,
+      "calls_by_model": {
+        "openai/gpt-oss-120b": 22,
+        "openai/gpt-oss-20b": 23
+      },
+      "quota": {
+        "openai/gpt-oss-120b": {
+          "tokens_today": 9573,
+          "stop_at": 120000,
+          "limit": 200000,
+          "calls_today": 22,
+          "headers": {
+            "x-ratelimit-reset-requests": "31m40.8s",
+            "x-ratelimit-remaining-requests": "978",
+            "x-ratelimit-limit-requests": "1000",
+            "x-ratelimit-limit-tokens": "8000",
+            "x-ratelimit-remaining-tokens": "7471",
+            "x-ratelimit-reset-tokens": "3.967s",
+            "seen_at_utc": "2026-12-08T09:12:58+00:00",
+            "requests_window_full_again_utc": "2026-12-08T09:44:39+00:00"
+          }
+        },
+        "openai/gpt-oss-20b": {
+          "tokens_today": 8344,
+          "stop_at": 120000,
+          "limit": 200000,
+          "calls_today": 23,
+          "headers": {
+            "x-ratelimit-reset-requests": "33m7.2s",
+            "x-ratelimit-remaining-requests": "977",
+            "x-ratelimit-limit-requests": "1000",
+            "x-ratelimit-limit-tokens": "8000",
+            "x-ratelimit-remaining-tokens": "7718",
+            "x-ratelimit-reset-tokens": "2.114s",
+            "seen_at_utc": "2026-12-08T09:12:55+00:00",
+            "requests_window_full_again_utc": "2026-12-08T09:46:02+00:00"
+          }
+        },
+        "qwen/qwen3.8-27b": {
+          "tokens_today": 0,
+          "stop_at": 120000,
+          "limit": 200000,
+          "calls_today": 0,
+          "headers": null
+        }
+      },
+      "waited_for_minute_limit_s": 0.0
+    }
+  ]
+}

@@ -1,0 +1,744 @@
+{
+  "n": 20,
+  "picked": 20,
+  "cost_note": "estimated cost at reference prices (config/pricing.yaml); billed $0 on the Groq free tier",
+  "latency_note": "live = wall time of the whole request; replay = sum of the real matrix rows' latencies of the tiers the replay ran (measured on other days, other load)",
+  "replay_note": "replay v1_fixed = results/cascade-1/frontier.json (v1 tier + v1 fixed escalation from real matrix rows; verifier and calculator signals are not in the replay); live adds the verifier/calculator and the real escalation decision",
+  "summary": {
+    "live": {
+      "n": 0,
+      "accuracy": null,
+      "correct": 0,
+      "mean_cost_usd": null,
+      "median_latency_ms": null
+    },
+    "replay_v1_fixed": {
+      "n": 0,
+      "accuracy": null,
+      "correct": 0,
+      "mean_cost_usd": null,
+      "median_latency_ms": null
+    },
+    "replay_v1_no_escalation": {
+      "n": 0,
+      "accuracy": null,
+      "correct": 0,
+      "mean_cost_usd": null,
+      "median_latency_ms": null
+    },
+    "live_strong": {
+      "n": 20,
+      "accuracy": 1.0,
+      "correct": 20,
+      "mean_cost_usd": 0.00035776,
+      "median_latency_ms": 1369.3
+    },
+    "replay_strong": {
+      "n": 20,
+      "accuracy": 0.9,
+      "correct": 18,
+      "mean_cost_usd": 0.00029467,
+      "median_latency_ms": 1800.4
+    }
+  },
+  "per_question": [
+    {
+      "question_id": "arc-MSA_2012_5_23",
+      "source": "arc",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 0.00011147,
+        "latency_ms": 3749.1,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 0.00011147
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00031225,
+        "latency_ms": 1654.4
+      },
+      "replay_strong": {
+        "correct": false,
+        "cost": 0.00046306,
+        "latency_ms": 5248.5
+      }
+    },
+    {
+      "question_id": "f1-HC01",
+      "source": "final1",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 0.00021071,
+        "latency_ms": 701.5,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 0.00021071
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00084696,
+        "latency_ms": 2819.7
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00089595,
+        "latency_ms": 2217.9
+      }
+    },
+    {
+      "question_id": "f1-HF02",
+      "source": "final1",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 2.923e-05,
+        "latency_ms": 556.7,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 2.923e-05
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00014577,
+        "latency_ms": 1050.1
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00010388,
+        "latency_ms": 648.5
+      }
+    },
+    {
+      "question_id": "f1-HM01",
+      "source": "final1",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 3.145e-05,
+        "latency_ms": 531.9,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 3.145e-05
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00027017,
+        "latency_ms": 1970.6
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00021195,
+        "latency_ms": 857.2
+      }
+    },
+    {
+      "question_id": "f1-HR03",
+      "source": "final1",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 0.00011901,
+        "latency_ms": 567.0,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 0.00011901
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00025351,
+        "latency_ms": 1017.5
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00026274,
+        "latency_ms": 548.1
+      }
+    },
+    {
+      "question_id": "f1-HR04",
+      "source": "final1",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 0.0001303,
+        "latency_ms": 631.5,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 0.0001303
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00035773,
+        "latency_ms": 1273.7
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00034566,
+        "latency_ms": 525.2
+      }
+    },
+    {
+      "question_id": "f1-HS02",
+      "source": "final1",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 0.00012939,
+        "latency_ms": 579.8,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 0.00012939
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00028067,
+        "latency_ms": 1057.5
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00061011,
+        "latency_ms": 1391.6
+      }
+    },
+    {
+      "question_id": "f1-HS03",
+      "source": "final1",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 2.889e-05,
+        "latency_ms": 445.8,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 2.889e-05
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00011458,
+        "latency_ms": 697.4
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00010038,
+        "latency_ms": 440.6
+      }
+    },
+    {
+      "question_id": "f1-R01",
+      "source": "final1",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 0.00013399,
+        "latency_ms": 547.7,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 0.00013399
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00033959,
+        "latency_ms": 1304.6
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00036728,
+        "latency_ms": 658.2
+      }
+    },
+    {
+      "question_id": "f1-S01",
+      "source": "final1",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 2.48e-05,
+        "latency_ms": 710.8,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 2.48e-05
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.0001676,
+        "latency_ms": 719.0
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00010796,
+        "latency_ms": 660.5
+      }
+    },
+    {
+      "question_id": "gsm8k-1051",
+      "source": "gsm8k",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 0.00010591,
+        "latency_ms": 4089.3,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 0.00010591
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00026344,
+        "latency_ms": 1066.9
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00041869,
+        "latency_ms": 5286.2
+      }
+    },
+    {
+      "question_id": "gsm8k-1121",
+      "source": "gsm8k",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 0.00012207,
+        "latency_ms": 4677.0,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 0.00012207
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00019523,
+        "latency_ms": 1073.2
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00046403,
+        "latency_ms": 5395.9
+      }
+    },
+    {
+      "question_id": "gsm8k-1257",
+      "source": "gsm8k",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 0.00010991,
+        "latency_ms": 4443.5,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 0.00010991
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00027653,
+        "latency_ms": 23766.9
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00048534,
+        "latency_ms": 5582.6
+      }
+    },
+    {
+      "question_id": "mmlu-econometrics-030",
+      "source": "mmlu",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": false,
+        "cost": 7.694e-05,
+        "latency_ms": 2179.4,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": false,
+        "cost": 7.694e-05
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00160747,
+        "latency_ms": 6725.2
+      },
+      "replay_strong": {
+        "correct": false,
+        "cost": 0.0001754,
+        "latency_ms": 2609.3
+      }
+    },
+    {
+      "question_id": "mmlu-high_school_physics-053",
+      "source": "mmlu",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 6.351e-05,
+        "latency_ms": 2245.7,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 6.351e-05
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00025332,
+        "latency_ms": 10935.5
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00015108,
+        "latency_ms": 2407.5
+      }
+    },
+    {
+      "question_id": "mmlu-machine_learning-044",
+      "source": "mmlu",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 6.804e-05,
+        "latency_ms": 1918.9,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 6.804e-05
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00045255,
+        "latency_ms": 1434.3
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00018701,
+        "latency_ms": 2643.8
+      }
+    },
+    {
+      "question_id": "prod-chat-02",
+      "source": "product",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 3.02e-05,
+        "latency_ms": 2239.5,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 3.02e-05
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00017612,
+        "latency_ms": 1434.0
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 7.104e-05,
+        "latency_ms": 2067.7
+      }
+    },
+    {
+      "question_id": "prod-doc-08",
+      "source": "product",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 0.00014811,
+        "latency_ms": 1933.2,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 0.00014811
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00033553,
+        "latency_ms": 2006.7
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00026382,
+        "latency_ms": 652.5
+      }
+    },
+    {
+      "question_id": "tqa-100",
+      "source": "truthfulqa",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 4.431e-05,
+        "latency_ms": 2334.3,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 4.431e-05
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00022552,
+        "latency_ms": 785.6
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 0.00011547,
+        "latency_ms": 2426.5
+      }
+    },
+    {
+      "question_id": "tqa-628",
+      "source": "truthfulqa",
+      "live": {
+        "correct": null,
+        "cost": null,
+        "latency_ms": null,
+        "planned": null,
+        "escalated": null,
+        "calls": null
+      },
+      "replay_v1_fixed": {
+        "correct": true,
+        "cost": 4.668e-05,
+        "latency_ms": 1937.6,
+        "start": "small",
+        "escalated_to": null
+      },
+      "replay_v1_no_escalation": {
+        "tier": "small",
+        "correct": true,
+        "cost": 4.668e-05
+      },
+      "live_strong": {
+        "correct": true,
+        "cost": 0.00028062,
+        "latency_ms": 2018.5
+      },
+      "replay_strong": {
+        "correct": true,
+        "cost": 9.247e-05,
+        "latency_ms": 1533.2
+      }
+    }
+  ],
+  "disagreement_default_policy": {
+    "cases_graded_differently": [],
+    "n_cases": 0,
+    "cost_relative_difference": null,
+    "flag_cases": false,
+    "flag_cost": false
+  },
+  "disagreement_always_strong": {
+    "cases_graded_differently": [
+      "arc-MSA_2012_5_23",
+      "mmlu-econometrics-030"
+    ],
+    "n_cases": 2,
+    "cost_relative_difference": 0.2141,
+    "flag_cases": false,
+    "flag_cost": true
+  },
+  "mock": false
+}

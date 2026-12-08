@@ -61,6 +61,8 @@ def list_runs(results_dir: Path | None = None) -> list[dict[str, Any]]:
             summ = _read_json(str(sj), _mtime(sj))
         except (OSError, json.JSONDecodeError):
             continue
+        if run.get("protocol") == "forced_tier_v1":    # an outcome-matrix folder (final Prompt 1), not a benchmark
+            continue
         runs.append({"run_id": run.get("run_id", d.name), "dir": str(d), "mock": bool(run.get("mock")),
                      "created": run.get("created"), "total_cases": summ.get("total_cases")})
     return runs

@@ -1,0 +1,32 @@
+{
+  "created": "2026-12-07T10:15:40+00:00",
+  "mock": true,
+  "network": "blocked",
+  "repeats": 50,
+  "plan_live": {
+    "chars": 2000,
+    "inputs": 64,
+    "target_p95_ms": 30,
+    "learned_panel": true,
+    "memory_0": {
+      "n": 320,
+      "p50_ms": 10.395250006695278,
+      "p95_ms": 15.04757500224514,
+      "mean_ms": 10.550147813592048,
+      "max_ms": 41.223499982152134
+    },
+    "memory_5000": {
+      "n": 320,
+      "p50_ms": 76.68554999690969,
+      "p95_ms": 107.87745999114122,
+      "mean_ms": 80.36879281262372,
+      "max_ms": 164.99310001381673
+    }
+  },
+  "machine": {
+    "python": "3.12.6",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel",
+    "system": "Windows"
+  }
+}

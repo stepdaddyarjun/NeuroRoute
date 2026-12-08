@@ -1,0 +1,7 @@
+/* Loaded only when JavaScript is off (<noscript> in index.html): show the STORY text, which is plain HTML.
+   Numbers and exhibits need JavaScript (they come from facts.json); everything else reads as a normal article. */
+#page-story { display: block !important; }
+#page-story .stat:empty::after { content: "–"; font-weight: 400; color: var(--muted); }
+#page-story .st-ex-body:empty { display: none; }
+#page-story .st-rail-in { position: static; }
+.nr-mockbar { display: none !important; }

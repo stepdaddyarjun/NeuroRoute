@@ -13,6 +13,10 @@ What it does, in order:
    Ctrl+C / SIGTERM (the host stopping the service) stops both cleanly.
 
 It never prints environment values (keys live there); it prints only names, ports and exit codes.
+
+Final Prompt 4: NEUROROUTE_UI=console (the second Render service, neuroroute-final) starts ONE process instead:
+uvicorn on 0.0.0.0:$PORT serving the API and the web console together (no Streamlit). Not set (or empty) = exactly
+the behaviour above, so the first service can never be affected. Any other value stops with a clear message.
 """
 from __future__ import annotations
 
@@ -62,6 +66,36 @@ def dashboard_command(port: int) -> list[str]:
             "--server.headless", "true", "--browser.gatherUsageStats", "false",
             # the hosted code never changes while running: don't watch files (saves CPU and memory)
             "--server.fileWatcherType", "none"]
+
+
+def ui_mode(env: dict[str, str] | os._Environ = os.environ) -> str:
+    """'console' (one process: API + web console) or 'streamlit' (today's two processes, the default)."""
+    raw = (env.get("NEUROROUTE_UI") or "").strip().lower()
+    if raw in ("", "streamlit"):
+        return "streamlit"
+    if raw == "console":
+        return "console"
+    raise SystemExit("[start_hosted] NEUROROUTE_UI must be 'console' or left unset")
+
+
+def console_command(port: int) -> list[str]:
+    # One worker: the demo limits, stream slots and ops totals are counted in this one process.
+    return [sys.executable, "-m", "uvicorn", "neuroroute.api.main:app",
+            "--host", "0.0.0.0", "--port", str(port), "--workers", "1"]
+
+
+def run_console(port: int, signals: list[int]) -> int:
+    log(f"starting the API + web console on 0.0.0.0:{port} (public; NEUROROUTE_UI=console, no Streamlit)")
+    proc = subprocess.Popen(console_command(port), cwd=ROOT)
+    name, code = watch({"API + web console": proc}, stopping=lambda: bool(signals))
+    if name:
+        log(f"the {name} stopped (exit code {code})")
+    else:
+        log("stop signal received; stopping the server")
+    stop([proc])
+    if not name:
+        return 0
+    return code if 0 < code < 256 else 1
 
 
 def dashboard_env(base: dict[str, str] | os._Environ = os.environ) -> dict[str, str]:
@@ -133,6 +167,7 @@ def watch(procs: dict[str, subprocess.Popen], stopping, poll_s: float = 1.0, sle
 def main() -> int:
     os.chdir(ROOT)              # Streamlit reads .streamlit/config.toml from the working directory
     port = public_port()
+    mode = ui_mode()
     make_dirs()
     signals: list[int] = []
 
@@ -141,6 +176,8 @@ def main() -> int:
 
     signal.signal(signal.SIGINT, _on_signal)
     signal.signal(signal.SIGTERM, _on_signal)
+    if mode == "console":
+        return run_console(port, signals)
 
     log(f"starting the API on {API_URL} (not public)")
     api = subprocess.Popen(api_command(), cwd=ROOT)
