@@ -49,6 +49,12 @@ Final Prompt 4, the web console:
   DEMO_REQUIRE_ACCESS=true (public API only): /route, /baseline and /route/stream need the right X-Demo-Code
   (403 access_code_required; a wrong code uses one per-visitor slot). /plan/live, /proof and /ops/live stay open.
 
+Final Prompt 7, impact pack (no routing change):
+  POST /replay/estimate         body = CSV (column "prompt") or JSONL, max 1 MB / 2,000 prompts (api/replay.py): plans
+                                every prompt ($0, no model call), projects the bill; in memory only. Public: 3/hour/client.
+  POST /v1/chat/completions     OpenAI-compatible (api/openai_api.py), model "neuroroute-auto", text only, no stream;
+  GET  /v1/models               same code path as /route; public API mode needs the access code as the Bearer token.
+
 Start (PowerShell, repo root):
   .\\.venv\\Scripts\\python.exe -m uvicorn neuroroute.api.main:app --port 8000
 """
@@ -70,13 +76,18 @@ from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from neuroroute.adapters.factory import provider_status
 from neuroroute.analysis.analyzer import InputError
 from neuroroute.api.cache import AnswerCache, cache_key, cacheable, cached_trace
 from neuroroute.api.demo_limits import DemoLimiter, apply_public_caps
 from neuroroute.api.live_plan import PlanLiveRequest, live_plan, load_latency_priors, try_router_model,     always_strong_nodes
+from neuroroute.api import openai_api as oa
 from neuroroute.api.ops import OpsStats
+from neuroroute.api.replay import (DEFAULT_MONTHLY_VOLUME, MAX_REPLAY_BYTES, REPLAY_PER_HOUR, ReplayError,
+                                   ReplayLimiter, parse_traffic, replay)
 from neuroroute.api.proof import ROUTER_RUNS, ProofCache
 from neuroroute.api.webui import register_ui
 from neuroroute.api.public import (SECURITY_HEADERS, ClientLimiter, RateWindow, StreamGate, client_id, code_ok,
@@ -746,6 +757,133 @@ def create_app(settings: Settings | None = None, *, router: NeuroRouter | None =
             return _json({"error": "bad_request",
                           "detail": "this deletes every routing-memory record; call again with ?confirm=true"}, 400)
         return _json({"deleted_records": router.memory.reset(), "store": router.memory.label})
+
+    # ------------------------------------------------------------ Final Prompt 7: traffic replay ($0)
+    replay_limit = ReplayLimiter() if public else None
+
+    @app.post("/replay/estimate")
+    async def replay_estimate(request: Request,
+                              format: str | None = Query(None, pattern="^(csv|jsonl)$"),
+                              monthly_volume: int = Query(DEFAULT_MONTHLY_VOLUME, ge=1, le=1_000_000_000),
+                              budget_preset: str | None = Query(None, max_length=32),
+                              lam: float | None = Query(None, alias="lambda", ge=0.0, le=1e6)) -> JSONResponse:
+        """Body = the CSV / JSONL file itself (max 1 MB, 2,000 prompts). Plans every prompt, calls NO model, keeps
+        the file in memory only (never a file, trace, ops record, cache entry or log line with prompt text)."""
+        if budget_preset is not None and budget_preset not in settings.app.budgets:
+            return _json(error_payload("bad_request", ErrorType.invalid_request,
+                                       f"unknown budget_preset {budget_preset!r}; use one of "
+                                       f"{sorted(settings.app.budgets)}"), 400)
+        if (why := lambda_refused(budget_preset, lam)) is not None:
+            return _json(error_payload("bad_request", ErrorType.invalid_request, why), 400)
+        declared = request.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > MAX_REPLAY_BYTES:
+            return _json(error_payload("bad_input", ErrorType.invalid_request,
+                                       f"the file is {int(declared):,} bytes; the limit is {MAX_REPLAY_BYTES:,} "
+                                       "bytes (1 MB)", limit=MAX_REPLAY_BYTES), 413)
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > MAX_REPLAY_BYTES:
+                return _json(error_payload("bad_input", ErrorType.invalid_request,
+                                           f"the file is larger than {MAX_REPLAY_BYTES:,} bytes (1 MB)",
+                                           limit=MAX_REPLAY_BYTES), 413)
+        try:
+            prompts, blank = parse_traffic(bytes(body), format)
+        except ReplayError as exc:            # the message never contains prompt text
+            return _json(error_payload("bad_input", ErrorType.invalid_request, str(exc), limit=exc.limit),
+                         exc.status)
+        finally:
+            del body
+        if replay_limit is not None:          # public: 3 uploads per hour per visitor (bad files don't count)
+            wait = replay_limit.try_acquire(client_id(request, pd.trust_proxy))
+            if wait is not None:
+                return refusal(ErrorType.client_busy,
+                               f"traffic replay: at most {REPLAY_PER_HOUR} uploads per hour per visitor", wait,
+                               REPLAY_PER_HOUR)
+        model = try_router_model(router.planner)
+        if model is None:
+            return _json(error_payload("configuration", ErrorType.config_error,
+                                       "the traffic replay needs the learned router's model file (models/router/)"),
+                         503)
+        out = await run_in_threadpool(replay, prompts, settings=settings, prices=router.prices, probe=router.probe,
+                                      planner=router.planner, model=model, budget_preset=budget_preset, lam=lam,
+                                      monthly_volume=monthly_volume, blank=blank, max_chars=max_chars)
+        out["mock"] = settings.mock
+        return _json(out)
+
+    # ------------------------------------------------------------ Final Prompt 7: OpenAI-compatible endpoint
+    def v1_error(payload: dict, status: int, wait: float | None = None) -> JSONResponse:
+        resp = _json(payload, status)
+        if wait:
+            resp.headers["Retry-After"] = str(max(1, round(wait)))
+        return resp
+
+    def v1_gate(request: Request) -> JSONResponse | None:
+        """Public API: the access code must come as the Bearer token (no code configured -> refused). A WRONG
+        token uses one of the visitor's per-minute slots, so the code can't be guessed quickly."""
+        if not public_api:
+            return None
+        code = pd.access_code.get_secret_value() if pd.access_code is not None else None
+        token = oa.bearer(request.headers.get("authorization"))
+        if oa.bearer_ok(token, code):
+            return None
+        if token and clients is not None:
+            r = clients.try_acquire(client_id(request, pd.trust_proxy))
+            if r is not None:
+                kind, wait, limit = r
+                return v1_error(oa.openai_error("per-visitor limit (wrong access codes count too)", kind.value,
+                                                kind="rate_limit_error"), 429, wait)
+        return v1_error(oa.openai_error("this server needs its access code as the API key "
+                                        "(Authorization: Bearer <code>)", "access_code_required",
+                                        kind="authentication_error"), 401)
+
+    @app.get("/v1/models")
+    def v1_models(request: Request) -> JSONResponse:
+        if (gate := v1_gate(request)) is not None:
+            return gate
+        return _json(oa.models_list())
+
+    @app.post("/v1/chat/completions")
+    async def v1_chat(request: Request) -> Response:
+        if (gate := v1_gate(request)) is not None:
+            return gate
+        try:
+            raw = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            return v1_error(oa.openai_error("the request body is not valid JSON", "invalid_json"), 400)
+        try:
+            creq = oa.ChatRequest.model_validate(raw)
+            text = oa.question_of(creq)
+            lam = oa.parse_lambda(request.headers.get("x-neuroroute-lambda"))
+        except oa.ChatInputError as exc:
+            return v1_error(oa.openai_error(str(exc), exc.code, param=exc.param), exc.status)
+        except ValidationError as exc:
+            detail = "; ".join(f"{'.'.join(str(x) for x in e.get('loc', ()))}: {e.get('msg', '')}"
+                               for e in exc.errors(include_input=False))[:800]
+            return v1_error(oa.openai_error(detail, "invalid_request"), 400)
+        try:
+            req = RouteRequest(text=text, cost_penalty=lam)
+        except ValidationError as exc:
+            too_long = any(e.get("type") == "string_too_long" for e in exc.errors(include_input=False))
+            limit = next((e.get("ctx", {}).get("max_length") for e in exc.errors(include_input=False)
+                          if e.get("type") == "string_too_long"), None)
+            msg = (f"the question is {len(text)} characters; the limit is {limit}" if too_long
+                   else "; ".join(str(e.get("msg", "")) for e in exc.errors(include_input=False)))
+            return v1_error(oa.openai_error(msg, "input_too_long" if too_long else "invalid_request"), 400)
+        if (bad := rejected(req)) is not None:
+            return v1_error(oa.from_route_error(json.loads(bad.body), bad.status_code), bad.status_code)
+        resp = await run_in_threadpool(answer, request, req, Mode.adaptive,
+                                       lambda h: router.route(req, view_token_sha256=h))
+        body = json.loads(resp.body)
+        if resp.status_code != 200:
+            wait = body.get("retry_after_s") or (body.get("error_info") or {}).get("retry_after_s")
+            return v1_error(oa.from_route_error(body, resp.status_code), resp.status_code, wait)
+        if body.get("final_answer") is None:      # never fabricate an answer after a failed call
+            return v1_error(oa.from_route_error(body, 502), 502)
+        out, headers = oa.completion(body)
+        resp = _json(out)                         # key redaction, as every response
+        resp.headers.update(headers)
+        return resp
 
     # Final Prompt 4 redesign: the console's pages in the dashboard's design (formatting only, no model call)
     register_ui(app, models=ui_models, json_response=_json, error_payload=error_payload, trust_proxy=pd.trust_proxy)

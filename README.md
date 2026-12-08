@@ -86,6 +86,38 @@ Dashboard sections are those of the Route page (01 Request … 07 Node details) 
 
 More in [Limitations](#limitations).
 
+### For teams
+
+**What would it do with YOUR traffic? ($0, no model call.)** Drop a CSV (column `prompt`) or JSONL file of up to
+2,000 prompts on the **YOUR TRAFFIC** page (or `POST /replay/estimate`). Every prompt is planned by the same $0
+planner as the live preview, and you get the tier mix, the tools it would use, the high-risk prompts with the words
+that triggered them, and an **estimated** bill per 1,000 requests and per month vs always-small / -medium / -strong
+(10th-90th percentile band from the real token spread in the outcome matrix), plus a **predicted** accuracy from the
+learned router's p_t. The file is processed in memory only: never written to disk, traces or logs. Two
+**synthetic example** files are on the page. On the synthetic support-desk sample it projects NeuroRoute cheaper than
+always-strong but MORE expensive than always-small and always-medium (the verifier on high-risk prompts is most of the
+difference). Evidence: [`neuroroute/api/replay.py`](neuroroute/api/replay.py),
+[`tests/test_replay.py`](tests/test_replay.py), [samples](neuroroute/web/samples/).
+
+**One-line integration.** Any OpenAI client works: change `base_url` and use model `neuroroute-auto`
+([`examples/openai_client.py`](examples/openai_client.py)):
+```python
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="your-access-code-or-anything-locally")
+reply = client.chat.completions.create(model="neuroroute-auto", messages=[{"role": "user", "content": "What is 18% of 2,450?"}])
+```
+Text only, no streaming (`stream=true` -> 400). Response headers `X-NeuroRoute-Route`, `-Cost-USD` (estimated),
+`-P-Correct`, `-Request-Id`; optional request header `X-NeuroRoute-Lambda`. Same limits, caps, traces and redaction
+as `/route`; on the public demo the access code is the API key. Tested with the official SDK:
+[`tests/test_openai_endpoint.py`](tests/test_openai_endpoint.py).
+
+**Load numbers (MOCK providers sleeping 300 +/- 100 ms, one local process, this laptop; not real latencies).** 0
+errors at 1, 10 and 50 concurrent clients; router overhead (end to end minus time in providers) p50 78 ms at 1
+client and 128 ms at 10; at 50 clients the single process saturates at ~10.6 requests/s and requests queue (overhead
+p50 3.1 s). Groq's free tier, throttled at 25 requests/minute, allows about 0.42 requests/s even at one call per
+request: provider quotas are the bottleneck, not the router. Learned-router kNN at 100,000 synthetic records: p50
+1.6 ms; routing-memory lookup at 100,000: p50 1.3 s (the live store is capped at 5,000). Evidence:
+[`results/load-1/REPORT.md`](results/load-1/REPORT.md), [`scripts/load_test.py`](scripts/load_test.py).
+
 ---
 
 ## Overview

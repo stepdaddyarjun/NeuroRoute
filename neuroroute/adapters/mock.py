@@ -1,13 +1,18 @@
 """Deterministic MockAdapter: no network, same input -> same output, always marked "[MOCK]".
 
 Session 2: transcribe() always "hears" MOCK_TRANSCRIPT (4.0 s), except for a SILENT WAV (every sample below 2% of
-full scale), which gives an empty transcript - so tests (and a mock demo) can show the "no speech" stop."""
+full scale), which gives an empty transcript - so tests (and a mock demo) can show the "no speech" stop.
+
+Final Prompt 7 (load test): NEUROROUTE_MOCK_LATENCY_MS="300,100" makes every mock complete() sleep a uniform
+300 +/- 100 ms, like a real provider. Unset (the default) = no sleep, so nothing else changes."""
 from __future__ import annotations
 
 import array
 import hashlib
 import io
 import json
+import os
+import random
 import re
 import sys
 import time
@@ -22,6 +27,24 @@ MOCK_AUDIO_SECONDS = 4.0
 SILENCE_PEAK = 0.02     # a WAV whose loudest sample is below 2% of full scale counts as silence
 _TOOL_RESULT = re.compile(r"using exactly this result: (\S+)")
 _EXPR = re.compile(r"\(?\s*\d+(?:\.\d+)?(?:\s*(?:\*\*|[-+*/%])\s*\(?\s*\d+(?:\.\d+)?\s*\)?)+")
+
+
+MOCK_LATENCY_ENV = "NEUROROUTE_MOCK_LATENCY_MS"
+
+
+def mock_latency_s() -> float:
+    """Seconds to sleep for one mock call, from NEUROROUTE_MOCK_LATENCY_MS="mean[,jitter]" (0 when unset)."""
+    raw = os.environ.get(MOCK_LATENCY_ENV, "").strip()
+    if not raw:
+        return 0.0
+    try:
+        parts = [float(x) for x in raw.split(",")]
+    except ValueError:
+        raise ValueError(f"{MOCK_LATENCY_ENV} must look like 300 or 300,100 (milliseconds)") from None
+    mean, jitter = parts[0], (parts[1] if len(parts) > 1 else 0.0)
+    if len(parts) > 2 or mean < 0 or jitter < 0 or jitter > mean or mean > 60000:
+        raise ValueError(f"{MOCK_LATENCY_ENV} must look like 300 or 300,100 (milliseconds, 0 <= jitter <= mean)")
+    return random.uniform(mean - jitter, mean + jitter) / 1000.0
 
 
 def _approx_tokens(text: str) -> int:
@@ -53,6 +76,8 @@ class MockAdapter:
                  retry_guard: RetryGuard | None = None) -> LLMCallResult:   # a mock never retries
         guard_image(self.role, messages)
         start = time.perf_counter()
+        if (delay := mock_latency_s()) > 0:     # load test only: pretend to be a provider
+            time.sleep(delay)
         prompt = message_text(messages)
         common = dict(role=self.role, provider=self.provider, model=self.model, mock=True,
                       reasoning_effort=self.reasoning_effort,

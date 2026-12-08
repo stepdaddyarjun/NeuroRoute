@@ -625,3 +625,35 @@ probability ≥ threshold and no blocking heuristic failure; otherwise VoC picks
 `escalation.decide(target_tier=...)`; at most one escalation, budget-checked; "not worth it" stops with
 `termination_reason=not_worth_escalating`. high_risk and bare arithmetic keep the v1 rules. Under any other policy
 both are attached with `decides=false` (information only); errors there are logged, never raised.
+
+
+## 14. Impact pack (Final Prompt 7): traffic replay, OpenAI-compatible endpoint, load test
+
+Routing did not change (`routing_diff --policy v1 --expect-zero`: 0 of 64). Nothing here calls a model on its own.
+
+| part | file | what it does |
+|---|---|---|
+| traffic replay | `api/replay.py`, `POST /replay/estimate` | body = a CSV (column `prompt`) or JSONL file, max 1 MB / 2,000 prompts; every prompt is planned like `/plan/live` (active policy, no memory, no model call); tier mix, tools, high-risk count + trigger words, cost per 1,000 and per month for NeuroRoute vs always small / medium / strong, predicted accuracy from p_t |
+| YOUR TRAFFIC page | `web/js/traffic.js`, `web/samples/*_synthetic.*` | drag-and-drop, stacked tier bar, strategy table, monthly-volume box (rescales in the browser), CSV/JSON download built in the browser, two samples labelled "synthetic example" |
+| OpenAI endpoint | `api/openai_api.py`, routes in `api/main.py` | `POST /v1/chat/completions` + `GET /v1/models` (`neuroroute-auto`); last user message = the question; runs through `/route`'s own code path |
+| example | `examples/openai_client.py` | the "change base_url" client |
+| load test | `scripts/load_test.py`, `results/load-1/` | local mock server, mock calls sleep 300 ± 100 ms (`NEUROROUTE_MOCK_LATENCY_MS`, mock only, off by default), 1 / 10 / 50 clients; kNN timing at 10K / 100K synthetic records |
+
+**Replay cost model (estimates at reference prices).** One model call at tier t costs the learned router's c_t for
+that prompt (kNN-weighted median REAL tokens of similar matrix questions x reference prices). NeuroRoute = one c_t per
+text-model call on the plan's primary path + the planner's estimate for a verifier call (escalations not included);
+always-X = one tier-X call per prompt. Band = each call's c_t x (p10 / median) and (p90 / median) of the real
+per-question cost of that tier over the router's training items. Predicted accuracy = mean p_t of the tier each
+strategy uses (95% bootstrap over the uploaded prompts); p_t is not calibrated, so it is labelled "predicted".
+
+**Privacy.** The replay reads the body into memory, plans, returns, and drops it: no trace, no ops record, no cache
+entry, no file; parse errors name line numbers only; a prompt that fails to plan is counted, not logged. Public mode:
+3 uploads per hour per visitor (a file that can't be parsed does not count).
+
+**OpenAI endpoint.** Text only (any image/audio/file part -> 400), `stream=true` -> 400 `stream_not_supported`,
+unknown model -> 404. `X-NeuroRoute-Lambda` = lambda (same range and public guard as `/route`). Response headers:
+`X-NeuroRoute-Route` (executed steps), `-Cost-USD` (estimated), `-P-Correct` (learned confidence of the final answer,
+calibrated on dev; `unknown` if none), `-Request-Id`, `-Mock`. Same cache, caps, demo limits, per-visitor limits,
+trace and key redaction as `/route` (shared `answer()`). Public API mode: every `/v1` request needs the access code
+as `Authorization: Bearer <code>` (no code configured -> 401: fails closed); a wrong token uses one per-visitor slot.
+Errors are OpenAI-shaped `{"error": {message, type, param, code}}` with NeuroRoute's plain card under `neuroroute`.

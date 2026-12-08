@@ -310,6 +310,22 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; background: v
   .nr-flow .right { min-height: 420px; }
   .nr-chartgrid, .nr-twocol, .nr-sides, .nr-sides.n4, .nr-sides.n2 { grid-template-columns: minmax(0, 1fr); }
 }
+/* Final Prompt 7: YOUR TRAFFIC page */
+.nr-drop { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; border: 2px dashed var(--line);
+  padding: 28px 24px; margin: 16px 0; cursor: pointer; background: var(--bg); transition: background 150ms var(--ease); }
+.nr-drop:hover, .nr-drop.over, .nr-drop:focus-visible { background: var(--accent-soft); border-color: var(--accent); }
+.nr-drop small { font-family: var(--mono); font-size: 11px; opacity: 0.8; }
+.nr-stack { display: flex; height: 28px; border: 1px solid var(--line); margin: 12px 0; overflow: hidden; }
+.nr-stack .seg { display: block; height: 100%; }
+.nr-stack .seg.c-small, .nr-stacklegend .sw.c-small { background: var(--c-small); }
+.nr-stack .seg.c-medium, .nr-stacklegend .sw.c-medium { background: var(--c-medium); }
+.nr-stack .seg.c-strong, .nr-stacklegend .sw.c-strong { background: var(--c-strong); }
+.nr-stack .seg.c-tool, .nr-stacklegend .sw.c-tool { background: var(--c-tool); }
+.nr-stacklegend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--mono); font-size: 12px; }
+.nr-stacklegend .sw { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
+.nr-wordlist { margin: 8px 0 0; padding-left: 18px; font-family: var(--mono); font-size: 12px; columns: 2; }
+.nr-table tr.hl td { background: var(--accent-soft); font-weight: 700; }
+
 @media (max-width: 760px) {
   .nr-page { padding: 0 16px 56px 16px; }
   .nr-topbar { box-shadow: -16px 0 0 var(--bg), 16px 0 0 var(--bg); }

@@ -8,9 +8,10 @@ import * as route from "./route.js";
 import * as bench from "./bench.js";
 import * as traces from "./traces.js";
 import * as ops from "./ops.js";
+import * as traffic from "./traffic.js";
 
-const PAGES = { route, benchmark: bench, traces, ops };
-const TITLES = { route: "Route", benchmark: "Benchmark", traces: "Traces", ops: "Ops" };
+const PAGES = { route, benchmark: bench, traces, ops, traffic };
+const TITLES = { route: "Route", benchmark: "Benchmark", traces: "Traces", ops: "Ops", traffic: "Your traffic" };
 const WAKE_RETRY_MS = 3000;
 const WAKE_MAX_MS = 120000;
 

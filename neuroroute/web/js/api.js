@@ -83,6 +83,14 @@ export async function postJSON(path, body, { signal } = {}) {
 
 // POST + Server-Sent Events (EventSource can only GET). onEvent(type, data) for every event; resolves with the
 // `final` event's data, rejects with ApiError on an `error` event, a refused request or a connection that ends early.
+// Final Prompt 7: send a file's text as the request body (the traffic replay). The file never leaves this request.
+export async function postText(path, text, contentType, { signal } = {}) {
+  const hdrs = { Accept: "application/json", "Content-Type": contentType };
+  if (accessCode) hdrs["X-Demo-Code"] = accessCode;
+  const resp = await send(path, { method: "POST", headers: hdrs, body: text, signal });
+  return resp.json();
+}
+
 export async function stream(path, body, onEvent, { signal } = {}) {
   const resp = await send(path, { method: "POST", headers: headers(false), body: JSON.stringify(body), signal });
   const reader = resp.body.getReader();
