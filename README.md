@@ -2,7 +2,7 @@
 
 ## What's new (branch `final`, 2026-12-08)
 
-**New website: [NEW_SITE_URL]** (the Render service `neuroroute-final`; the first load can take ~1 minute). The
+**New website: https://neuroroute-final.onrender.com** (the Render service `neuroroute-final`; the first load can take ~1 minute). The
 original submission (`v1`, tag `v1-submitted`) stays below under [For judges](#for-judges); its numbers are marked
 **v1**.
 
@@ -38,7 +38,7 @@ Every number below is read from the file in the "Evidence" column. Costs are **e
 
 ## For judges
 
-**Live demo: https://neuroroute-ym1l.onrender.com · Demo video: [VIDEO_URL] · Slides: [SLIDES_URL]**
+**Live demo (v1, Streamlit): https://neuroroute-ym1l.onrender.com · New website: https://neuroroute-final.onrender.com · Demo video and slides: linked on the submission page**
 
 Free hosting: the first load can take ~1 minute while the server wakes up. The demo is rate-limited to stay free.
 

@@ -2324,7 +2324,7 @@ Read: `results/final-2/COMPARE.md`, `results/final-2/AUDIT.md`.
 
 **After the switch-over (same day):** PR #1 merged (5db70a8); tag `final-submitted` pushed on it. **Your hand audit of
 the 20 live final-2 answers: 20 of 20 agree** with the grade (`results/final-2/AUDIT.md`; the always-strong rows were
-not audited). README caveat updated. Still open: the links (`[NEW_SITE_URL]`, `[VIDEO_URL]`, `[SLIDES_URL]`), your
+not audited). README caveat updated. New site URL filled in: https://neuroroute-final.onrender.com (checked: /health ok, real mode, policy v1, strong · high; the page has STORY and YOUR TRAFFIC). The README says video and slides are linked on the submission page; SLIDES.md keeps `[VIDEO_URL]` / `[SLIDES_URL]`. Still open: your
 5-request check on the new site, the outcome-matrix audit sheet.
 
 **Next:** your 5-request check on the new site and the three links.
