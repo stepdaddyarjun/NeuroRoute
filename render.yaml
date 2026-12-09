@@ -1,6 +1,6 @@
-# Render Blueprint on branch `final` (Final Prompt 4): the SECOND service, neuroroute-final. It runs ONE process:
+# Render Blueprint for the service neuroroute-final, built from branch `final`. It runs ONE process:
 # uvicorn on 0.0.0.0:$PORT serving the API and the web console (NEUROROUTE_UI=console; no Streamlit).
-# The first service ("neuroroute", from branch main) uses main's copy of this file and is not affected by this one.
+# Pushing to branch `final` redeploys the live site.
 # Values match .env.example, except STRONG_LLM_REASONING_EFFORT=high (as in the final-1 benchmark), the Gemini
 # *_FALLBACK_* backups, and the public-API settings below (NEUROROUTE_UI, NEUROROUTE_PUBLIC_API, NEUROROUTE_TRUST_PROXY,
 # DEMO_REQUIRE_ACCESS).
@@ -29,7 +29,7 @@ services:
         value: "false"
       - key: NEUROROUTE_PUBLIC_DEMO
         value: "true"
-      # --- Final Prompt 4: one process (API + web console), the API faces the internet directly
+      # --- One process (API + web console), the API faces the internet directly
       - key: NEUROROUTE_UI
         value: console
       - key: NEUROROUTE_PUBLIC_API
