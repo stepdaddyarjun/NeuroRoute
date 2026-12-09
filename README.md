@@ -92,6 +92,103 @@ and a plain Python executor runs the graph. Only these node types can run:
 Details: [ARCHITECTURE.md](ARCHITECTURE.md). Models and prices:
 [docs/RESULTS.md](docs/RESULTS.md#model-ladder-and-pricing-assumptions).
 
+## Architecture
+
+```
+ clients:  web console (/)  |  Streamlit dashboard  |  any OpenAI SDK (/v1)  |  curl (/route, /route/stream)
+                                         |
+                                         v
+ +------------------------------- FastAPI (one process) ---------------------------------+
+ |  demo limits (global, per client) -> answer cache (1 h) -> NeuroRouter                |
+ |                                                                                       |
+ |  LangGraph outer loop                                                                 |
+ |   analyze ------> plan ---------> execute ---------> evaluate ----> finalize          |
+ |   modality,       rule tier,      DAG executor,      heuristic        trace + memory  |
+ |   estimator,      routing memory, topological order, confidence,                      |
+ |   (transcribe)    budget fit,     budget check       verifier verdict                 |
+ |                   validated plan  per model call          |                           |
+ |                        ^                                  | low confidence            |
+ |                        +------ escalate (max 1, priced) <-+ and budget allows         |
+ +---------------------------------------------------------------------------------------+
+        |                     |                         |                      |
+        v                     v                         v                      v
+ model adapter           BM25 index              ast calculator         JSONL traces
+ (openai SDK: Groq,      (data/docs/)            (whitelist)            data/traces/
+  Gemini, any compat;                                                   routing memory
+  retries, RPM throttle,                                                data/memory/
+  backup model, mock)
+```
+
+### Request lifecycle
+
+1. **Admit.** The API validates the body, applies the demo limits, and returns a cached answer for a repeated
+   question (0 calls, $0).
+2. **Analyze.** Detect modality and task type. Audio is checked, budget-checked and transcribed first (`n0`).
+3. **Estimate.** Rule-based features give a score 0-1, a category and reasons. A cheap BM25 probe says whether the
+   documents are likely relevant. No LLM call.
+4. **Plan.** Category -> tier (`trivial/simple` small, `moderate` medium, `complex` strong, `high_risk` strong +
+   verify). Routing memory may move the tier by one; then the plan is fitted to the budget and validated.
+5. **Execute.** Nodes run in topological order. Conditions (`if_retrieval_relevant`, `if_tool_failed`, ...) choose
+   branches. The budget is checked before every model call.
+6. **Evaluate.** Weighted confidence signals (retrieval relevance, tool success, hedging, overlap, verifier) give a
+   score that is compared with the threshold.
+7. **Escalate or stop.** Failed signals map to a fix (one tier up, wider retrieval, add a verifier, or strong model with the evidence). The
+   amended plan is priced first; if it does not fit, stop with `budget_exhausted`. At most one escalation.
+8. **Finalize.** Write one trace line, update routing memory, return the answer, plan(s), costs and stop reason.
+
+### Components
+
+| layer | modules | responsibility |
+|---|---|---|
+| API | `api/main.py`, `api/openai_api.py`, `api/public.py`, `api/cache.py` | HTTP + SSE, OpenAI-compatible endpoint, limits, cache, security headers |
+| Orchestration | `execution/graph.py` | LangGraph state machine: analyze, plan, execute, evaluate, escalate, finalize |
+| Analysis | `analysis/analyzer.py`, `analysis/estimator.py`, `analysis/audio.py` | modality, task type, complexity score + reasons |
+| Planning | `planning/planner.py`, `planning/registry.py`, `planning/budget.py` | deterministic plan, node registry, budget accounting |
+| Execution | `execution/executor.py` | plain Python DAG runner, per-node results |
+| Tools | `components/retrieval.py`, `components/calculator.py` | BM25 retrieval with a relevance gate, safe calculator |
+| Evaluation | `evaluation/confidence.py`, `evaluation/verifier.py`, `evaluation/escalation.py` | confidence, cross-family verification, escalation fixes |
+| Providers | `adapters/` | one adapter on the `openai` SDK, mock adapter, throttle, backup model |
+| Learning | `learning/memory.py`, `learning/router_model.py` | routing memory (on by default), learned router (experimental, not promoted) |
+| Observability | `observability/tracing.py`, `core/events.py`, `api/ops.py` | JSONL traces, run events, live ops totals |
+| Core | `core/schemas.py`, `core/config.py`, `core/pricing.py`, `core/redact.py` | Pydantic v2 schemas, config, cost, key redaction |
+
+### Execution plan
+
+A plan is a strict Pydantic v2 model (`extra="forbid"`): nodes (`id`, `type`, `depends_on`, `condition`,
+`params`), the answer node, the budget, a pre-run cost estimate and one `{decision, choice, reason}` per routing
+choice. A plan is rejected if a node type is not registered, an ID repeats, a dependency is missing, the graph has a
+cycle, a condition has no matching ancestor, or `max_escalations > 1`. An escalation creates a new plan that points
+to the original (`amends_plan_id`); both are kept in the trace.
+
+### Design decisions
+
+| decision | why | trade-off |
+|---|---|---|
+| Rule-based estimator, no LLM | free, ~ms latency, explainable reasons | misses nuance a model would catch |
+| Deterministic planner + schema validation | same input -> same plan; nothing unregistered can run | less flexible than LLM-generated plans |
+| LangGraph only for the outer loop | clear state machine for escalation; plain DAG inside is easy to test | two execution layers |
+| One `openai`-SDK adapter, no LiteLLM | few dependencies; Groq, Gemini and others speak the same API | provider-specific features unused |
+| BM25, no vector DB | no embedding downloads, no extra service | weaker on paraphrases |
+| Verifier from a different model family | errors are less correlated than self-checking | one more call on high-risk requests |
+| Max one escalation, priced first | bounded cost and latency | cannot fix every wrong answer |
+| JSONL files for traces and memory | no database to run; easy to read and replay | single-instance only |
+
+### Reliability and security
+
+- **Failures:** 30 s timeout, up to 2 retries on 429/5xx with exponential backoff and `Retry-After`, per-provider
+  RPM throttle, optional backup model per role (one try, budget-checked). A failed call is never replaced by a
+  made-up answer, and mock mode is never a silent fallback.
+- **Budget:** every model call is priced before it is sent; presets and per-request knobs can only tighten limits.
+- **Safety:** calculator is an `ast` whitelist (no `eval`/`exec`); plans hold no code; images go only to the vision
+  role.
+- **Public API:** global and per-client rate limits, stream cap, view tokens for traces, admin endpoints off,
+  self-only CSP, key redaction in logs, traces and responses. Prompts and audio are never stored in ops data.
+
+### Deployment
+
+One Render web service (`render.yaml`): `uvicorn` serves the API and the web console from the same process. Groq is
+the primary provider and Gemini the backup, both on free tiers. Locally, mock mode needs no key and no network.
+
 ## Mapping to the brief
 
 The brief is [`docs/PROBLEM_STATEMENT.md`](docs/PROBLEM_STATEMENT.md).
