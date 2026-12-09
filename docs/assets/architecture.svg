@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+  <style>
+    .bg{fill:#0d1117}
+    .box{fill:#161b22;stroke:#30363d;stroke-width:1.5}
+    .panel{fill:none;stroke:#30363d;stroke-width:1.5;stroke-dasharray:4 4}
+    .t{fill:#e6edf3;font-size:14px;font-weight:600;text-anchor:middle}
+    .s{fill:#8b949e;font-size:11.5px;text-anchor:middle}
+    .lab{fill:#8b949e;font-size:12px;letter-spacing:1.5px}
+    .wire{stroke:#30363d;stroke-width:2;fill:none}
+    .flow{stroke:#58a6ff;stroke-width:2;fill:none;stroke-dasharray:6 8;animation:dash 1.2s linear infinite}
+    .esc{stroke:#d29922;stroke-width:2;fill:none;stroke-dasharray:6 8;animation:dash 1.2s linear infinite}
+    .io{stroke:#3fb950;stroke-width:1.6;fill:none;stroke-dasharray:3 6;animation:dash 1.6s linear infinite}
+    @keyframes dash{to{stroke-dashoffset:-28}}
+    .stage{fill:#161b22;stroke:#30363d;stroke-width:1.5;animation:glow 6s linear infinite}
+    @keyframes glow{0%{stroke:#58a6ff;stroke-width:3;fill:#0f2a4a}12%{stroke:#30363d;stroke-width:1.5;fill:#161b22}100%{stroke:#30363d;stroke-width:1.5;fill:#161b22}}
+    .g1{animation-delay:1.05s}.g2{animation-delay:2.02s}.g3{animation-delay:2.99s}
+    .g4{animation-delay:3.96s}.g5{animation-delay:4.93s}.g6{animation-delay:5.9s}
+    .gate{animation:gate 6s linear infinite;animation-delay:.55s}
+    @keyframes gate{0%{stroke:#58a6ff}10%{stroke:#30363d}100%{stroke:#30363d}}
+  </style>
+  <rect class="bg" x="0" y="0" width="1000" height="560" rx="14"/>
+
+  <text class="lab" x="40" y="40">CLIENTS</text>
+  <rect class="box" x="40" y="54" width="200" height="44" rx="8"/><text class="t" x="140" y="81">Web console  /</text>
+  <rect class="box" x="280" y="54" width="200" height="44" rx="8"/><text class="t" x="380" y="81">OpenAI SDK  /v1</text>
+  <rect class="box" x="520" y="54" width="200" height="44" rx="8"/><text class="t" x="620" y="81">Streamlit dashboard</text>
+  <rect class="box" x="760" y="54" width="200" height="44" rx="8"/><text class="t" x="860" y="81">/route  /route/stream</text>
+  <path class="wire" d="M140 98V140M380 98V140M620 98V140M860 98V140"/>
+
+  <rect class="box gate" x="40" y="140" width="920" height="44" rx="8"/>
+  <text class="t" x="500" y="167">FastAPI  ·  demo limits  →  answer cache (1 h, 0 calls)  →  NeuroRouter</text>
+
+  <text class="lab" x="40" y="222">LANGGRAPH OUTER LOOP</text>
+  <rect class="panel" x="36" y="230" width="928" height="160" rx="12"/>
+  <path class="wire" d="M117 184V250"/>
+
+  <rect class="stage g1" x="52"  y="250" width="130" height="70" rx="10"/><text class="t" x="117" y="280">Analyze</text><text class="s" x="117" y="299">modality · audio</text>
+  <rect class="stage g2" x="208" y="250" width="130" height="70" rx="10"/><text class="t" x="273" y="280">Estimate</text><text class="s" x="273" y="299">rules, no LLM</text>
+  <rect class="stage g3" x="364" y="250" width="130" height="70" rx="10"/><text class="t" x="429" y="280">Plan</text><text class="s" x="429" y="299">tier · budget fit</text>
+  <rect class="stage g4" x="520" y="250" width="130" height="70" rx="10"/><text class="t" x="585" y="280">Execute</text><text class="s" x="585" y="299">DAG, topo order</text>
+  <rect class="stage g5" x="676" y="250" width="130" height="70" rx="10"/><text class="t" x="741" y="280">Evaluate</text><text class="s" x="741" y="299">confidence</text>
+  <rect class="stage g6" x="832" y="250" width="130" height="70" rx="10"/><text class="t" x="897" y="280">Finalize</text><text class="s" x="897" y="299">trace · memory</text>
+
+  <path class="flow" d="M182 285H208M338 285H364M494 285H520M650 285H676M806 285H832"/>
+  <path class="esc" d="M741 320V362H429V320"/>
+  <rect x="470" y="352" width="230" height="20" rx="4" fill="#0d1117"/>
+  <text x="585" y="366" fill="#d29922" font-size="12" text-anchor="middle">escalate · max 1 · priced first</text>
+
+  <text class="lab" x="40" y="420">BACKENDS</text>
+  <path class="io" d="M585 390V430M140 430H895M140 430V444M380 430V444M620 430V444M860 430V444"/>
+  <rect class="box" x="40"  y="444" width="200" height="60" rx="8"/><text class="t" x="140" y="470">Model adapter</text><text class="s" x="140" y="489">Groq · Gemini · retries · RPM</text>
+  <rect class="box" x="280" y="444" width="200" height="60" rx="8"/><text class="t" x="380" y="470">BM25 retrieval</text><text class="s" x="380" y="489">data/docs · relevance gate</text>
+  <rect class="box" x="520" y="444" width="200" height="60" rx="8"/><text class="t" x="620" y="470">Calculator</text><text class="s" x="620" y="489">ast whitelist · no eval</text>
+  <rect class="box" x="760" y="444" width="200" height="60" rx="8"/><text class="t" x="860" y="470">Traces + memory</text><text class="s" x="860" y="489">JSONL · one line / request</text>
+
+  <circle r="7" fill="#58a6ff">
+    <animateMotion dur="6s" repeatCount="indefinite" path="M117 98V285H897"/>
+  </circle>
+  <circle r="5" fill="#58a6ff" opacity=".35">
+    <animateMotion dur="6s" begin="-.12s" repeatCount="indefinite" path="M117 98V285H897"/>
+  </circle>
+  <circle r="6" fill="#d29922">
+    <animateMotion dur="9s" begin="1.5s" repeatCount="indefinite" path="M117 98V285H741V362H429V285H897"/>
+  </circle>
+
+  <circle cx="54" cy="535" r="6" fill="#58a6ff"/><text x="66" y="539" fill="#8b949e" font-size="12">request, accepted first time</text>
+  <circle cx="264" cy="535" r="6" fill="#d29922"/><text x="276" y="539" fill="#8b949e" font-size="12">request with low confidence → one escalation</text>
+  <path class="io" d="M578 535H612"/><text x="620" y="539" fill="#8b949e" font-size="12">tool / model / trace calls from Execute</text>
+</svg>

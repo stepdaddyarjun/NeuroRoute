@@ -94,32 +94,48 @@ Details: [ARCHITECTURE.md](ARCHITECTURE.md). Models and prices:
 
 ## Architecture
 
-```
- clients:  web console (/)  |  Streamlit dashboard  |  any OpenAI SDK (/v1)  |  curl (/route, /route/stream)
-                                         |
-                                         v
- +------------------------------- FastAPI (one process) ---------------------------------+
- |  demo limits (global, per client) -> answer cache (1 h) -> NeuroRouter                |
- |                                                                                       |
- |  LangGraph outer loop                                                                 |
- |   analyze ------> plan ---------> execute ---------> evaluate ----> finalize          |
- |   modality,       rule tier,      DAG executor,      heuristic        trace + memory  |
- |   estimator,      routing memory, topological order, confidence,                      |
- |   (transcribe)    budget fit,     budget check       verifier verdict                 |
- |                   validated plan  per model call          |                           |
- |                        ^                                  | low confidence            |
- |                        +------ escalate (max 1, priced) <-+ and budget allows         |
- +---------------------------------------------------------------------------------------+
-        |                     |                         |                      |
-        v                     v                         v                      v
- model adapter           BM25 index              ast calculator         JSONL traces
- (openai SDK: Groq,      (data/docs/)            (whitelist)            data/traces/
-  Gemini, any compat;                                                   routing memory
-  retries, RPM throttle,                                                data/memory/
-  backup model, mock)
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="Animated NeuroRoute architecture: clients, FastAPI gate, the LangGraph loop (analyze, estimate, plan, execute, evaluate, finalize) with one priced escalation, and the backends" width="100%">
+</p>
+
+**Routing in action.** Each request gets its own plan. These are real plans from the planner's dry run:
+
+<p align="center">
+  <img src="docs/assets/routing.svg" alt="Animated routing examples: a greeting goes to the small model, arithmetic to the calculator, a policy question to BM25 retrieval and the medium model, complex and high-risk questions to the strong model plus a verifier" width="100%">
+</p>
+
+> Want to click around? The live console draws the plan for **your** question before it runs (no model call), then
+> streams each node as it executes: [neuroroute-final.onrender.com/#route](https://neuroroute-final.onrender.com/#route).
+
+### Control loop
+
+GitHub lets you zoom and pan this diagram.
+
+```mermaid
+flowchart LR
+    A([request]) --> G{cached?}
+    G -- yes --> Z([answer, 0 calls])
+    G -- no --> AN[analyze<br/>modality, audio]
+    AN --> E[estimate<br/>rules, no LLM]
+    E --> P[plan<br/>tier, memory, budget fit]
+    P --> X[execute<br/>DAG in topo order]
+    X --> C{confidence<br/>above threshold?}
+    C -- yes --> F[finalize<br/>trace + memory]
+    C -- no --> B{escalated already<br/>or over budget?}
+    B -- no --> P2[amended plan<br/>tier up / wider retrieval / verify]
+    P2 --> X
+    B -- yes --> L[stop: low_confidence<br/>budget_exhausted / max_escalations]
+    L --> F
+    F --> Z2([answer + plan + cost + stop reason])
+
+    classDef warn fill:#3a2a0a,stroke:#d29922,color:#f0d48a
+    classDef ok fill:#0f2a1a,stroke:#3fb950,color:#b8f0c4
+    class P2,L warn
+    class Z,Z2 ok
 ```
 
-### Request lifecycle
+<details>
+<summary><b>Request lifecycle</b> (8 steps)</summary>
 
 1. **Admit.** The API validates the body, applies the demo limits, and returns a cached answer for a repeated
    question (0 calls, $0).
@@ -136,7 +152,10 @@ Details: [ARCHITECTURE.md](ARCHITECTURE.md). Models and prices:
    amended plan is priced first; if it does not fit, stop with `budget_exhausted`. At most one escalation.
 8. **Finalize.** Write one trace line, update routing memory, return the answer, plan(s), costs and stop reason.
 
-### Components
+</details>
+
+<details>
+<summary><b>Components</b></summary>
 
 | layer | modules | responsibility |
 |---|---|---|
@@ -152,7 +171,10 @@ Details: [ARCHITECTURE.md](ARCHITECTURE.md). Models and prices:
 | Observability | `observability/tracing.py`, `core/events.py`, `api/ops.py` | JSONL traces, run events, live ops totals |
 | Core | `core/schemas.py`, `core/config.py`, `core/pricing.py`, `core/redact.py` | Pydantic v2 schemas, config, cost, key redaction |
 
-### Execution plan
+</details>
+
+<details>
+<summary><b>Execution plan</b></summary>
 
 A plan is a strict Pydantic v2 model (`extra="forbid"`): nodes (`id`, `type`, `depends_on`, `condition`,
 `params`), the answer node, the budget, a pre-run cost estimate and one `{decision, choice, reason}` per routing
@@ -160,7 +182,10 @@ choice. A plan is rejected if a node type is not registered, an ID repeats, a de
 cycle, a condition has no matching ancestor, or `max_escalations > 1`. An escalation creates a new plan that points
 to the original (`amends_plan_id`); both are kept in the trace.
 
-### Design decisions
+</details>
+
+<details>
+<summary><b>Design decisions</b></summary>
 
 | decision | why | trade-off |
 |---|---|---|
@@ -173,7 +198,10 @@ to the original (`amends_plan_id`); both are kept in the trace.
 | Max one escalation, priced first | bounded cost and latency | cannot fix every wrong answer |
 | JSONL files for traces and memory | no database to run; easy to read and replay | single-instance only |
 
-### Reliability and security
+</details>
+
+<details>
+<summary><b>Reliability and security</b></summary>
 
 - **Failures:** 30 s timeout, up to 2 retries on 429/5xx with exponential backoff and `Retry-After`, per-provider
   RPM throttle, optional backup model per role (one try, budget-checked). A failed call is never replaced by a
@@ -184,10 +212,15 @@ to the original (`amends_plan_id`); both are kept in the trace.
 - **Public API:** global and per-client rate limits, stream cap, view tokens for traces, admin endpoints off,
   self-only CSP, key redaction in logs, traces and responses. Prompts and audio are never stored in ops data.
 
-### Deployment
+</details>
+
+<details>
+<summary><b>Deployment</b></summary>
 
 One Render web service (`render.yaml`): `uvicorn` serves the API and the web console from the same process. Groq is
 the primary provider and Gemini the backup, both on free tiers. Locally, mock mode needs no key and no network.
+
+</details>
 
 ## Mapping to the brief
 

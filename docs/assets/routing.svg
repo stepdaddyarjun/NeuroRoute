@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 500" width="1000" height="500" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+  <style>
+    .bg{fill:#0d1117}
+    .h{fill:#8b949e;font-size:12px;letter-spacing:1.5px}
+    .q{fill:#e6edf3;font-size:14px}
+    .c{font-size:13px;font-weight:600;text-anchor:middle}
+    .n{fill:#e6edf3;font-size:13.5px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+    .card{fill:#161b22;stroke:#30363d;stroke-width:1.5}
+    .row{opacity:.28;animation:lit 12.5s linear infinite}
+    @keyframes lit{0%{opacity:.28}2%{opacity:1}18%{opacity:1}20%{opacity:.28}100%{opacity:.28}}
+    .r1{animation-delay:0s}.r2{animation-delay:2.5s}.r3{animation-delay:5s}.r4{animation-delay:7.5s}.r5{animation-delay:10s}
+    .line{fill:none;stroke-width:2;stroke-dasharray:6 7;animation:dash 1s linear infinite}
+    @keyframes dash{to{stroke-dashoffset:-26}}
+  </style>
+  <rect class="bg" width="1000" height="500" rx="14"/>
+  <text class="h" x="30" y="38">REQUEST</text>
+  <text class="h" x="392" y="38">ESTIMATOR (NO LLM)</text>
+  <text class="h" x="580" y="38">PLAN THAT RUNS</text>
+
+  <g class="row r1">
+    <rect class="card" x="30" y="56" width="320" height="58" rx="10"/>
+    <text class="q" x="46" y="90">"hi there, how are you?"</text>
+    <path class="line" stroke="#3fb950" d="M350 85H390M520 85H570"/>
+    <rect x="390" y="68" width="130" height="34" rx="17" fill="#12261a" stroke="#3fb950"/><text class="c" x="455" y="90" fill="#3fb950">trivial</text>
+    <rect class="card" x="570" y="56" width="400" height="58" rx="10" stroke="#3fb950"/>
+    <text class="n" x="590" y="90">llm_small</text>
+  </g>
+  <g class="row r2">
+    <rect class="card" x="30" y="136" width="320" height="58" rx="10"/>
+    <text class="q" x="46" y="170">"What is 18% of 2,450?"</text>
+    <path class="line" stroke="#39c5cf" d="M350 165H390M520 165H570"/>
+    <rect x="390" y="148" width="130" height="34" rx="17" fill="#0e2a2c" stroke="#39c5cf"/><text class="c" x="455" y="170" fill="#39c5cf">simple · math</text>
+    <rect class="card" x="570" y="136" width="400" height="58" rx="10" stroke="#39c5cf"/>
+    <text class="n" x="590" y="162">llm_small → calculator → llm_small</text><text x="590" y="181" fill="#8b949e" font-size="12">if the tool fails: llm_medium instead</text>
+  </g>
+  <g class="row r3">
+    <rect class="card" x="30" y="216" width="320" height="58" rx="10"/>
+    <text class="q" x="46" y="241">"Explain who is eligible for Acme's</text><text class="q" x="46" y="260">parental leave and how long it lasts."</text>
+    <path class="line" stroke="#58a6ff" d="M350 245H390M520 245H570"/>
+    <rect x="390" y="228" width="130" height="34" rx="17" fill="#0f2a4a" stroke="#58a6ff"/><text class="c" x="455" y="250" fill="#58a6ff">moderate</text>
+    <rect class="card" x="570" y="216" width="400" height="58" rx="10" stroke="#58a6ff"/>
+    <text class="n" x="590" y="242">retrieve (BM25) → llm_medium</text><text x="590" y="261" fill="#8b949e" font-size="12">if docs are not relevant: llm_strong instead</text>
+  </g>
+  <g class="row r4">
+    <rect class="card" x="30" y="296" width="320" height="58" rx="10"/>
+    <text class="q" x="46" y="321">"Write a Python function to parse a</text><text class="q" x="46" y="340">CSV file, then analyze its complexity..."</text>
+    <path class="line" stroke="#bc8cff" d="M350 325H390M520 325H570"/>
+    <rect x="390" y="308" width="130" height="34" rx="17" fill="#221a33" stroke="#bc8cff"/><text class="c" x="455" y="330" fill="#bc8cff">complex</text>
+    <rect class="card" x="570" y="296" width="400" height="58" rx="10" stroke="#bc8cff"/>
+    <text class="n" x="590" y="322">llm_strong → verify</text><text x="590" y="341" fill="#8b949e" font-size="12">verifier is a different model family</text>
+  </g>
+  <g class="row r5">
+    <rect class="card" x="30" y="376" width="320" height="58" rx="10"/>
+    <text class="q" x="46" y="401">"An employee on medical leave was</text><text class="q" x="46" y="420">fired. Does Acme's policy allow this?..."</text>
+    <path class="line" stroke="#f85149" d="M350 405H390M520 405H570"/>
+    <rect x="390" y="388" width="130" height="34" rx="17" fill="#2d1416" stroke="#f85149"/><text class="c" x="455" y="410" fill="#f85149">high_risk</text>
+    <rect class="card" x="570" y="376" width="400" height="58" rx="10" stroke="#f85149"/>
+    <text class="n" x="590" y="402">llm_strong → verify</text><text x="590" y="421" fill="#8b949e" font-size="12">escalates once if the verifier disagrees</text>
+  </g>
+
+  <!-- travelling request dots, one per row, in turn -->
+  <circle r="7" fill="#3fb950" opacity="0"><animateMotion dur="12.5s" begin="0s" repeatCount="indefinite" path="M350 85H570" keyPoints="0;1;1" keyTimes="0;.12;1" calcMode="linear"/><animate attributeName="opacity" dur="12.5s" begin="0s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;.12;.13;1"/></circle>
+  <circle r="7" fill="#39c5cf" opacity="0"><animateMotion dur="12.5s" begin="2.5s" repeatCount="indefinite" path="M350 165H570" keyPoints="0;1;1" keyTimes="0;.12;1" calcMode="linear"/><animate attributeName="opacity" dur="12.5s" begin="2.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;.12;.13;1"/></circle>
+  <circle r="7" fill="#58a6ff" opacity="0"><animateMotion dur="12.5s" begin="5s" repeatCount="indefinite" path="M350 245H570" keyPoints="0;1;1" keyTimes="0;.12;1" calcMode="linear"/><animate attributeName="opacity" dur="12.5s" begin="5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;.12;.13;1"/></circle>
+  <circle r="7" fill="#bc8cff" opacity="0"><animateMotion dur="12.5s" begin="7.5s" repeatCount="indefinite" path="M350 325H570" keyPoints="0;1;1" keyTimes="0;.12;1" calcMode="linear"/><animate attributeName="opacity" dur="12.5s" begin="7.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;.12;.13;1"/></circle>
+  <circle r="7" fill="#f85149" opacity="0"><animateMotion dur="12.5s" begin="10s" repeatCount="indefinite" path="M350 405H570" keyPoints="0;1;1" keyTimes="0;.12;1" calcMode="linear"/><animate attributeName="opacity" dur="12.5s" begin="10s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;.12;.13;1"/></circle>
+
+  <text x="500" y="486" fill="#8b949e" font-size="12" text-anchor="middle">Real plans from the planner's dry run (no model call, routing memory off). Conditional branches run only when their condition holds.</text>
+</svg>
